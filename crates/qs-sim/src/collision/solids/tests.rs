@@ -379,6 +379,41 @@ fn a_move_along_a_face() {
         out.startsolid && out.allsolid,
         "it ends on the face: {out:?}"
     );
+    let still = trace(on_top, on_top);
+    assert!(
+        still.startsolid && still.allsolid,
+        "it stays on the face: {still:?}"
+    );
+}
+
+// spec FTEBI-47.3: a capsule that rises meets what is above it with its upper end
+#[test]
+fn a_capsule_meets_a_ceiling_with_its_top() {
+    let solids = one(Listed::default());
+    // 20 above its middle and 12 below it, which its box's own middle makes 16 each way.
+    let size = Bounds::new(Vec3::new(-4.0, -4.0, -12.0), Vec3::new(4.0, 4.0, 20.0));
+    let movement = Movement {
+        shape: MoverShape::Capsule,
+        ..moving([8.0, 8.0, -100.0], [8.0, 8.0, 0.0], size)
+    };
+    let end = solids.stop(&movement, None).trace.endpos.z();
+    assert!(is_near(end, -20.0 - 1.0 / 32.0), "{end}");
+}
+
+// spec FTEBI-47.1: a point in two brushes has the contents of both
+#[test]
+fn a_point_in_two_brushes_has_both_contents() {
+    let water = Listed {
+        contents: WATER,
+        high: [32.0; 3],
+        ..Listed::default()
+    };
+    let solids = read(list(0, &[Listed::default(), water]))
+        .remove(&0)
+        .unwrap();
+    let at = |x: f32| solids.contents_at(Vec3::new(x, 8.0, 8.0));
+    assert_eq!(at(8.0), Contents::SOLID | Contents::WATER);
+    assert_eq!(at(20.0), Contents::WATER);
 }
 
 // spec FTEBI-47.3: a move into an edge stops at the first of its two planes

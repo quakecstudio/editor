@@ -178,6 +178,7 @@ mod tests {
         let found = grid.near(at(0.0, 1000.0));
         assert_eq!(found.iter().filter(|n| **n == 6).count(), 1);
         grid.unlink(2);
+        assert_eq!(grid.portals(), [3]);
         assert_eq!(grid.near(at(100.0, 1.0)), [4, 5, 1, 6]);
         grid.unlink(4);
         grid.unlink(3);

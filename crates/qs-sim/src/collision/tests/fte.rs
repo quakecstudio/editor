@@ -393,6 +393,145 @@ fn hexen2_has_no_corpses() {
     };
     // A trigger is stopped by bodies, and not by corpses.
     assert!(!met_by(Game::Quake, Solid::Trigger));
+    assert!(!met_by(Game::Quake, Solid::Corpse));
     assert!(met_by(Game::Hexen2, Solid::Trigger));
     assert!(met_by(Game::Quake, Solid::BBox));
+}
+
+// spec FTEBI-21.9: what is filled as a corpse is stops a mover of `solid` 5 in Hexen II alone
+#[test]
+fn a_corpse_passes_what_is_filled_as_one() {
+    let met_by_five = |game: Game| {
+        let filled = Body {
+            origin: Vec3::new(0.0, 0.0, 50.0),
+            ..body()
+        };
+        let mover = Body {
+            solid: Solid::Corpse,
+            ..body()
+        };
+        let mut host = host(&MapSpec::default(), vec![filled, mover]);
+        let profile = GameProfile::new(game, Engine::Fteqw).unwrap();
+        host.collision = Collision::for_profile(&bsp(&MapSpec::default()), profile);
+        let corpse = FteBody {
+            skin: -19.0,
+            ..FteBody::default()
+        };
+        host.fte.insert(1, corpse);
+        link(&mut host, 1);
+        let line = ([100.0, 0.0, 50.0], [-100.0, 0.0, 50.0]);
+        stop(&host, Bounds::at(Vec3::ZERO), line, 2).x() > -99.0
+    };
+    assert_eq!([Game::Quake, Game::Hexen2].map(met_by_five), [false, true]);
+}
+
+// spec FTEBI-21.8: a move that starts in an entity and leaves it names the entity
+#[test]
+fn a_move_out_of_an_entity_names_it() {
+    let solid = Body {
+        origin: Vec3::new(0.0, 0.0, 50.0),
+        ..body()
+    };
+    let mut host = host(&MapSpec::default(), vec![solid]);
+    link(&mut host, 1);
+    let (start, end) = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(100.0, 0.0, 50.0));
+    let line = (start, Vec3::ZERO, Vec3::ZERO, end);
+    let trace = sv_move(&host, line, MoveKind::Normal, None).unwrap();
+    assert!(trace.startsolid && !trace.allsolid);
+    assert_eq!(trace.ent, Some(1));
+}
+
+// spec FTEBI-21.2: the hull that a mover asks for is the map's alone
+#[test]
+fn an_entity_is_met_by_the_hull_of_the_movers_size() {
+    let platform = Body {
+        solid: Solid::Bsp,
+        pusher: true,
+        modelindex: 2.0,
+        origin: Vec3::new(0.0, 0.0, 50.0),
+        ..body()
+    };
+    let size = body_of(&asks_for(0.0), 1).bounds;
+    let mover = Body {
+        bounds: size,
+        ..body()
+    };
+    let spec = MapSpec {
+        submodels: vec![([-64.0, -64.0, 0.0], [64.0, 64.0, 16.0])],
+        ..told_by_hull(BspVersion::Valve, [36.0, 32.0, 18.0])
+    };
+    let mut host = host(&spec, vec![mover, platform]);
+    let asking = FteBody {
+        hull: 1.0,
+        ..FteBody::default()
+    };
+    host.fte.insert(1, asking);
+    link(&mut host, 2);
+    let (start, end) = (Vec3::new(0.0, 0.0, 200.0), Vec3::new(0.0, 0.0, 60.0));
+    let line = (start, size.mins(), size.maxs(), end);
+    let trace = sv_move(&host, line, MoveKind::Normal, Some(1)).unwrap();
+    // The platform's floor is 10 up for the hull of its size, and 0 up for a point's.
+    assert_eq!((trace.endpos.z() + size.mins().z()).round(), 60.0);
+}
+
+// spec FTEBI-21.3: a part of a move that is past a plane is not looked for on the near side of it
+#[test]
+fn a_move_past_a_corner_is_not_stopped() {
+    // Solid is where x is above 0 and y below 0.
+    let spec = MapSpec {
+        planes: vec![
+            plane([1.0, 0.0, 0.0], 0.0, 0),
+            plane([0.0, 1.0, 0.0], 0.0, 1),
+        ],
+        nodes: vec![node(0, [1, -2]), node(1, [-2, -1])],
+        ..MapSpec::default()
+    };
+    let host = host(&spec, Vec::new());
+    let point = Bounds::at(Vec3::ZERO);
+    let past = [-10.0, -5.0, 0.0];
+    assert_eq!(
+        stop(&host, point, ([10.0, 10.0, 0.0], past), 0),
+        Vec3::from(past)
+    );
+    let into = stop(&host, point, ([10.0, 10.0, 0.0], [5.0, -10.0, 0.0]), 0);
+    assert!((0.0..0.1).contains(&into.y()), "{into:?}");
+}
+
+// spec WORLD-5.2, FTEBI-21.6: what a box may meet is found in id's halves on each side that the
+// box goes past, and in the squares of FTE's grid that it is over
+#[test]
+fn what_is_near_is_found_by_either_engine() {
+    let at = |x: f32, y: f32| Body {
+        origin: Vec3::new(x, y, 50.0),
+        ..body()
+    };
+    // The world is split at x 0, and each half at y -250.
+    let bodies = vec![
+        at(0.0, 0.0),
+        at(300.0, 0.0),
+        at(-300.0, 0.0),
+        at(300.0, -400.0),
+    ];
+    let spec = MapSpec::default();
+    let near = |mut host: TestHost| {
+        for n in 1..=4 {
+            link(&mut host, n);
+        }
+        [
+            ([-400.0, -500.0], [400.0, 400.0]),
+            ([0.0, 0.0], [20.0, 20.0]),
+            ([-20.0, 0.0], [0.0, 20.0]),
+            ([10.0, -400.0], [20.0, -300.0]),
+        ]
+        .map(|([left, low], [right, high])| {
+            let reach = Bounds::new(Vec3::new(left, low, 0.0), Vec3::new(right, high, 100.0));
+            let mut found = host.collision.linked_near(reach);
+            found.sort_unstable();
+            found
+        })
+    };
+    let ids = near(TestHost::new(&spec, bodies.clone()));
+    assert_eq!(ids, [vec![1, 2, 3, 4], vec![1, 2], vec![1, 3], vec![1, 4]]);
+    let ftes = near(host(&spec, bodies));
+    assert_eq!(ftes, [vec![1, 2, 3, 4], vec![1], vec![1], vec![]]);
 }

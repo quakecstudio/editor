@@ -11,7 +11,7 @@
 //! What fills a place in FTE's world: a set of bits, where a Quake map has one number
 //! (FTEBI-21.1).
 
-use core::ops::{BitAnd, BitOr, BitOrAssign};
+use core::ops::{BitOr, BitOrAssign};
 
 /// `FTECONTENTS_*`: what fills a place, or what a move stops at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -192,14 +192,6 @@ impl BitOrAssign for Contents {
     }
 }
 
-impl BitAnd for Contents {
-    type Output = Self;
-
-    fn bitand(self, other: Self) -> Self {
-        Self(self.0 & other.0)
-    }
-}
-
 const CONTENTS_EMPTY: i32 = -1;
 const CONTENTS_SOLID: i32 = -2;
 const CONTENTS_WATER: i32 = -3;
@@ -259,5 +251,50 @@ impl From<i32> for LeafContents {
             CONTENTS_CORPSE => Self::Corpse,
             _ => Self::Unknown,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Contents, LeafContents};
+
+    /// What a leaf of this number has for a point, and what a move meets there.
+    fn leaf(number: i32) -> [Contents; 2] {
+        let leaf = LeafContents::from(number);
+        [Contents::of_leaf(leaf), Contents::of_branch(leaf)]
+    }
+
+    // spec FTEBI-21.1: a leaf's number says what is in it, and a point and a move differ on some
+    #[test]
+    fn a_leafs_number_says_what_is_in_it() {
+        let clipped_sky = Contents::SKY | Contents::PLAYER_CLIP | Contents::MONSTER_CLIP;
+        assert_eq!(leaf(-1), [Contents::EMPTY; 2]);
+        assert_eq!(leaf(-2), [Contents::SOLID; 2]);
+        assert_eq!(leaf(-6), [clipped_sky, Contents::SKY]);
+        assert_eq!(leaf(-7), [Contents::SOLID; 2]);
+        assert_eq!(leaf(-15), [Contents::EMPTY, Contents::WINDOW]);
+        assert_eq!(leaf(-20), [Contents::SOLID, Contents::EMPTY]);
+        assert_ne!(clipped_sky, Contents::SKY);
+    }
+
+    // spec FTEBI-21.1: the sets that a move is asked about by one name
+    #[test]
+    fn a_set_has_each_of_its_parts() {
+        let liquids = [
+            Contents::WATER,
+            Contents::SLIME,
+            Contents::LAVA,
+            Contents::SKY,
+        ];
+        assert!(liquids.iter().all(|part| Contents::FLUID.meets(*part)));
+        let stops_a_player = [
+            Contents::SOLID,
+            Contents::PLAYER_CLIP,
+            Contents::WINDOW,
+            Contents::BODY,
+        ];
+        let stopped = |part: &Contents| Contents::PLAYER_SOLID.meets(*part);
+        assert!(stops_a_player.iter().all(stopped));
+        assert!(!stopped(&Contents::MONSTER_CLIP) && !Contents::FLUID.meets(Contents::SOLID));
     }
 }

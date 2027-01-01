@@ -274,6 +274,7 @@ fn the_nearest_face_is_found() {
             (&[102.0, 101.0, 100.0], 100.25, 2),
             (&[100.0, 104.0], 102.0, 0),
             (&[-100.0, -104.0], -103.0, 1),
+            (&[100.0, 100.3], 101.5, 1),
         ] {
             let found = floors(version, heights).nearest(Vec3::new(40.0, 20.0, z));
             assert_eq!(found, Some(expected), "{version:?} {heights:?}");
@@ -312,4 +313,21 @@ fn a_face_past_the_last_is_none() {
     let surfaces = Floor::default().surfaces();
     assert!(surfaces.surface(0).is_some() && surfaces.surface(1).is_none());
     assert_eq!(surfaces.nearest(Vec3::ZERO), Some(0));
+}
+
+// spec FTEBI-20.3: a texture is moved along the face by its offsets
+#[test]
+fn a_texture_has_its_offsets() {
+    let textures = [Some(Painted::default())];
+    let floor = Floor {
+        textures: &textures,
+        ..Floor::default()
+    };
+    let mut bsp = floor.bsp();
+    bsp.texinfo[0].vecs = [[1.0, 0.0, 0.0, 16.0], [0.0, -1.0, 0.0, 8.0]];
+    let surfaces = Surfaces::new(&Arc::new(Shape::new(&bsp)), &bsp.models[0]);
+    let surface = surfaces.surface(0).unwrap();
+    let place = surfaces.attribute(surface, 0, Attribute::Texture).unwrap();
+    // The first corner is at the origin, in a texture of 64 by 32.
+    assert_eq!(place.get(), [0.25, 0.25, 0.0]);
 }

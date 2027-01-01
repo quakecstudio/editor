@@ -633,6 +633,63 @@ mod tests {
         assert_eq!(taken(48.0, 40.0), 5);
     }
 
+    /// What becomes of a move from `start` to `end` that `stopped` is the trace of, at a portal
+    /// 128 wide at the origin that looks along x, and whether the portal's plane stops it.
+    fn at_portal(stopped: Trace, start: [f32; 3], end: [f32; 3]) -> (Trace, bool) {
+        let hole = Hole {
+            place: Place::default(),
+            width: 128.0,
+        };
+        let mut trace = stopped;
+        let line = (start.into(), end.into());
+        let is_portals = hole.lengthen(&mut trace, line, Bounds::at(Vec3::ZERO));
+        (trace, is_portals)
+    }
+
+    fn is_near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.001
+    }
+
+    // spec FTEBI-21.12: a move that a wall stopped goes on to the portal, 1/8 further
+    #[test]
+    fn a_move_into_a_hole_ends_at_the_portal() {
+        let (start, end) = ([100.0, 0.0, 0.0], [-100.0, 0.0, 0.0]);
+        let stopped = Trace {
+            fraction: 0.4998,
+            startsolid: false,
+            allsolid: false,
+            ..Trace::new(Vec3::new(0.04, 0.0, 0.0))
+        };
+        let (trace, is_portals) = at_portal(stopped, start, end);
+        assert!(is_portals && is_near(trace.endpos.x(), -0.125), "{trace:?}");
+    }
+
+    // spec FTEBI-21.12: a move that starts in the hole ends at the hole's edge, 24 less than half
+    // of the portal's width away, and is not stopped when it comes out in front
+    #[test]
+    fn a_move_in_a_hole_ends_at_its_edge() {
+        let in_wall = Trace {
+            fraction: 1.0,
+            startsolid: true,
+            allsolid: true,
+            ..Trace::new(Vec3::ZERO)
+        };
+        for way in [
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        ] {
+            let (trace, is_portals) = at_portal(in_wall, [0.0; 3], way.map(|part| part * 100.0));
+            let edge = Vec3::from(way) * 40.0;
+            let missed = (trace.endpos - edge).get();
+            assert!(missed.iter().all(|part| is_near(*part, 0.0)), "{trace:?}");
+            assert!(!is_portals && !trace.startsolid && !trace.allsolid);
+        }
+        let (out, is_portals) = at_portal(in_wall, [0.0; 3], [100.0, 0.0, 0.0]);
+        assert!(!is_portals && !out.startsolid && is_near(out.fraction, 1.0));
+    }
+
     // spec FTEBI-48.1: a hull that starts past the last node is not there
     #[test]
     fn a_model_can_lack_a_hull() {
