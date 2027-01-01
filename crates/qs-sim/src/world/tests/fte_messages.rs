@@ -798,6 +798,63 @@ fn hexen2s_boxes() {
     assert_eq!(box_of("models/none.mdl", "0"), ([1.0; 3], [2.0; 3]));
 }
 
+// spec FTEBI-30.3, FTEBI-31.4: the model of a piece of a puzzle is given by the piece's name alone
+#[test]
+fn a_piece_of_a_puzzle_has_a_model() {
+    let source = "string(string s) precache_puzzle_model = #90;\n\
+        void(entity e, string s) setpuzzlemodel = #87;\n\
+        void() ticker = { precache_puzzle_model(\"gem\"); setpuzzlemodel(self, \"gem\"); };\n";
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let entities = entity("ticker", "0 0 0", "");
+    let run = hexen2_with(&hexen2_ledge(), source, &entities, Vec::new(), options);
+    let engine = run.world.server.builtins.engine();
+    let number = engine.precache_index(Precache::Model, "models/puzzle/gem.mdl");
+    let number = f32::from(u16::try_from(number.unwrap()).unwrap());
+    let given = (1..run.num_edicts())
+        .filter_map(|n| usize::try_from(n).ok())
+        .filter(|n| run.world.float(*n, "modelindex") == number);
+    assert_eq!(given.count(), 1);
+    let out = String::from_utf8_lossy(&run.world.server.console_out);
+    assert!(!out.contains("not precached"), "{out}");
+}
+
+// spec FTEBI-31.4: an entity without a model has the null string
+#[test]
+fn an_entity_loses_its_model() {
+    let calls = "setmodel(second, \"progs/player.mdl\"); setmodel(second, \"\");";
+    let mut told = calling(calls).played();
+    told.go();
+    assert_eq!(told.run.world.float(P + 1, "model").to_bits(), 0);
+    assert_eq!(told.run.world.float(P + 1, "modelindex"), 0.0);
+}
+
+// spec FTEBI-31.5: in a game of QuakeWorld's a model gives no size, unless a setting says so
+#[test]
+fn a_model_gives_no_size_in_quakeworld() {
+    let bytes = quake_world_progs_with(
+        "self.maxs = '1 2 3'; setmodel(self, \"progs/player.mdl\");",
+        "void(entity e, string s) setmodel = #3;",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let maxs = |setting: &str| {
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap(),
+            settings: vec![(
+                "sv_gameplayfix_setmodelsize_qw".to_owned(),
+                setting.to_owned(),
+            )],
+            ..LoadOptions::default()
+        };
+        let world = settled_with(&progs, 1, checked_models(), options);
+        world.vector(0, "maxs")
+    };
+    assert_eq!(maxs("0"), [1.0, 2.0, 3.0]);
+    assert_eq!(maxs("1"), [16.0; 3]);
+}
+
 /// Names `count` of each thing that the clients are told of.
 fn naming(count: i32) -> String {
     format!(
