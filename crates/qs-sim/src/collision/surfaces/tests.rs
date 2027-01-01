@@ -6,7 +6,8 @@
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    reason = "test code: a failed unwrap or index is a failed test"
+    clippy::arithmetic_side_effects,
+    reason = "test code: a failed unwrap or index is a failed test, and the numbers are small"
 )]
 
 use qs_bsp::{BSP_MAXLIGHTMAPS, Face, MipLevels};
