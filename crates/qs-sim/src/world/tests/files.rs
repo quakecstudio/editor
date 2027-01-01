@@ -299,3 +299,17 @@ fn an_empty_setting_has_its_own_meaning() {
     assert_eq!(read(Engine::VkQuake, &blank, Setting::EdgeFriction), 0.0);
     assert_eq!(read(Engine::VkQuake, &blank, Setting::Pausable), 0.0);
 }
+
+// spec FTEBI-11.13: an address opens no connection, and is not a name that is refused
+#[test]
+fn an_address_opens_nothing() {
+    let folder = quake("address");
+    for address in ["tcp://localhost:80", "tls://localhost", "ws:x", "wss:x"] {
+        let body = format!("answer = fopen(\"{address}\", -1);");
+        let mut run = level(&folder, Engine::Fteqw, &body, None);
+        assert_eq!(global_float(&run, "answer"), -1.0, "{address}");
+        run.world.shut_down_server();
+        let console = String::from_utf8_lossy(&run.world.server.console_out);
+        assert!(!console.contains("Access denied"), "{address}: {console}");
+    }
+}

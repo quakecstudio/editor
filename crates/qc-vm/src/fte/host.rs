@@ -73,7 +73,7 @@ impl Machine {
     }
 
     /// The `size` bytes from `address`, which a program's pointer names; `None` when they are not
-    /// all in memory, or start at address 0 (FTEBI-9.2).
+    /// all in memory, or start at address 0 (FTEBI-9.3).
     #[must_use]
     pub fn read_memory(&self, address: u32, size: usize) -> Option<Vec<u8>> {
         let range = self.in_memory(address, size)?;
@@ -82,7 +82,7 @@ impl Machine {
     }
 
     /// Stores `bytes` from `address`; `None` when there is no room for them all, and then none is
-    /// stored (FTEBI-9.2).
+    /// stored (FTEBI-9.3).
     pub fn write_memory(&mut self, address: u32, bytes: &[u8]) -> Option<()> {
         self.in_memory(address, bytes.len())?;
         let memory = *self.edicts.layout().fte_memory()?;

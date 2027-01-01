@@ -11,6 +11,7 @@
 
 use qc_progs::{Game, GameProfile};
 
+use crate::fte::guarded::is_secret;
 use crate::fte::settings::first_name;
 use crate::info::{HighChars, InfoTable, QuakeWorldInfo};
 use crate::math::q_atof;
@@ -85,7 +86,7 @@ enum Maker {
 pub enum Access {
     /// It may.
     Open,
-    /// `CVAR_NOUNSAFEEXPAND`: it may not (FTEBI-8.4).
+    /// `CVAR_NOUNSAFEEXPAND`: it may not (FTEBI-8.6).
     Private,
 }
 
@@ -137,10 +138,13 @@ impl Setting {
         }
     }
 
-    /// Whether a program may read it.
+    /// Whether a program may not read it (FTEBI-8.6).
     #[must_use]
-    pub const fn access(&self) -> Access {
-        self.access
+    pub fn is_hidden(&self) -> bool {
+        match self.access {
+            Access::Private => true,
+            Access::Open => is_secret(&self.name),
+        }
     }
 }
 

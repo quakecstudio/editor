@@ -633,14 +633,21 @@ What is added later is searched first, as in id's engine (FS-1).
   out: one that is encrypted, one that is a patch, and one packed in another way than as it is or
   with deflate.
 
+  A file in a zip was written at the time that one of these gives, the first that is there: the time
+  of Unix in its extra fields (`0x5455`), that of NTFS in them, and its date and time by the clock on
+  the wall of the one who made the zip.
+
   A pack that cannot be read is left out, and FTE says so: `%s is not a pak` or
   `Failed opening zipfile "%s" corrupt?`.
 
-  There are two differences on purpose:
+  There are four differences on purpose:
   - FTE loses count of the files when a zip has a name in UTF-8, and refuses most such zips. This is
     a mistake in FTE, and QuakeC Studio reads them.
   - FTE also reads zip64 files, files in several parts, FTE's own encryption, and files packed with
     deflate64 or bzip2. QuakeC Studio does not.
+  - When a file has both the times of Unix and of NTFS, FTE takes the one that stands last. They
+    are the same moment.
+  - FTE reads the month of the clock on the wall as the one after it. This is a mistake in FTE.
 - **FS-8.6** QuakeC Studio looks for packs in packs 8 deep. FTE has no limit, and never comes to the
   end of a pack that holds itself.
 - **FS-8.7** For a folder that `quakespasm.pak` belongs to (FS-7.5), that pack of the base directory

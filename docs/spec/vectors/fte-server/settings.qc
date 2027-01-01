@@ -12,6 +12,9 @@ string(float) ftos = #0;
 void(string text,...) print = #0;
 float(string name, string value, optional float flags) registercvar = #0;
 
+// The bits of `cvar_type` but 16, for a setting that FTE describes.
+const float WITHOUT_TEXT = 47;
+
 void(float n) line = { print(ftos(n), "\n"); };
 void(string s) quoted = { print("[", s, "]\n"); };
 
@@ -43,11 +46,18 @@ void() test =
 	// FTEBI-8.5: these ask for a builtin's number
 	line(cvar("pr_checkextension")); line(cvar("pr_builtin_find")); line(cvar("pr_map_builtin"));
 	line(cvar("halflifebsp"));
+	// but not when a setting of the name is 0
+	cvar_set("pr_checkextension", "0"); line(cvar("pr_checkextension")); cvar_set("pr_checkextension", "1"); line(cvar("pr_checkextension"));
 	// FTEBI-8.6: some of the engine's are not for programs
 	string before = cvar_string("log_name");
 	cvar_set("log_name", "changed"); line(cvar_string("log_name") == before); line((cvar_type("Log_Name") & 4) != 0);
 	cvar_set("addon15", "changed"); quoted(cvar_string("addon15")); line((cvar_type("addon15") & 4) != 0);
 	cvar_set("rcon_password", "5"); quoted(cvar_string("rcon_password")); line(cvar("rcon_password"));
 	line((cvar_type("rcon_password") & 4) != 0);
+	// FTEBI-8.7: nothing sets some of them
+	cvar_set("pr_tempstringsize", "5"); quoted(cvar_string("pr_tempstringsize")); line(cvar_type("pr_tempstringsize") & WITHOUT_TEXT);
+	cvar_setf("PR_TempStringSize", 5); quoted(cvar_string("pr_tempstringsize"));
+	// FTEBI-2.8: a second name is the same setting
+	cvar_set("sv_stepheight", "20"); quoted(cvar_string("pm_stepheight")); line(cvar_type("SV_StepHeight") & WITHOUT_TEXT);
 	cvar_set("developer", "1");
 };

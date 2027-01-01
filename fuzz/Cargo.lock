@@ -379,6 +379,7 @@ dependencies = [
 name = "qc-builtins"
 version = "2026.12.1"
 dependencies = [
+ "jiff",
  "qc-edict",
  "qc-progs",
  "qc-types",
@@ -590,6 +591,7 @@ dependencies = [
  "qs-map",
  "qs-map-bsp",
  "qs-sim",
+ "qs-vfs",
 ]
 
 [[package]]
@@ -695,6 +697,7 @@ dependencies = [
 name = "qs-sim"
 version = "2026.12.1"
 dependencies = [
+ "jiff",
  "qc-builtins",
  "qc-edict",
  "qc-progs",

@@ -336,12 +336,18 @@ pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box
 /// server does not write them to its standard output.
 fn without_colours(line: &str) -> String {
     let mut parts = line.split("^&");
-    let first = parts.next().unwrap_or_default().to_owned();
+    let mut text = parts.next().unwrap_or_default().to_owned();
     let is_colour = |letter: char| letter == '-' || letter.is_ascii_hexdigit();
-    parts.fold(first, |text, part| match part.split_at_checked(2) {
-        Some((colours, after)) if colours.chars().all(is_colour) => text + after,
-        _ => text + "^&" + part,
-    })
+    for part in parts {
+        match part.split_at_checked(2) {
+            Some((colours, after)) if colours.chars().all(is_colour) => text.push_str(after),
+            _ => {
+                text.push_str("^&");
+                text.push_str(part);
+            }
+        }
+    }
+    text
 }
 
 /// FTE's dedicated server and the folder it runs in.
@@ -539,12 +545,14 @@ mod tests {
     }
 
     // spec FTEBI-2.1: FTE's first values
+    // spec FTEBI-2.8: a setting by its second name
     // spec FTEBI-8.1: a setting that its first use makes, and the names that none can have
     // spec FTEBI-8.2: a name in any case, and the numbers that `cvar_setf` writes
     // spec FTEBI-8.3: what `registercvar` reads and gives
     // spec FTEBI-8.4: the bits of `cvar_type`, and a private setting
     // spec FTEBI-8.5: the names that stand for a builtin
     // spec FTEBI-8.6: the settings that are only the player's, and those that no program reads
+    // spec FTEBI-8.7: a setting that nothing sets
     #[test]
     fn settings_are_what_ftes_are() {
         prints_what_ftes_printed("settings");

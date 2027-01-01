@@ -48,6 +48,8 @@ WARNING: Unknown flags passed to registercvar(\"odd\", \"5\", 1)
 100
 220
 0
+0
+99
 1
 1
 []
@@ -55,3 +57,10 @@ WARNING: Unknown flags passed to registercvar(\"odd\", \"5\", 1)
 []
 0
 1
+variable pr_tempstringsize is readonly
+[4096]
+41
+variable pr_tempstringsize is readonly
+[4096]
+[20]
+9

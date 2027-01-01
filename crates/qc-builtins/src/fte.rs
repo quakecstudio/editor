@@ -295,7 +295,7 @@ impl Numbers {
 
     /// `PR_EnableEBFSBuiltin (name, 0)`: gives the builtin `name` its extension number and returns
     /// the number. It is -1 for a builtin that has none, and 0 when another builtin keeps it or FTE
-    /// has no such builtin (FTEBI-8.2).
+    /// has no such builtin (FTEBI-8.5).
     pub(crate) fn enable_extension(&mut self, name: &str, taken: Taken) -> i32 {
         let Some(row) = Row::named(name.as_bytes()) else {
             return 0;

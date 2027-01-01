@@ -129,7 +129,7 @@ pub(crate) fn is_secret(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_only_players, is_secret};
+    use super::{is_only_players, is_read_only, is_secret};
 
     // spec FTEBI-8.6: names match in either case, and there are sixteen addons
     #[test]
@@ -144,5 +144,16 @@ mod tests {
         assert!(!is_secret("rcon"));
         let both = "tls_ignorecertificateerrors";
         assert!(is_secret(both) && is_only_players(both));
+    }
+
+    // spec FTEBI-8.7: the names of the settings that nothing sets, in either case
+    #[test]
+    fn the_read_only_settings_are_known_by_name() {
+        for name in ["fs_gamepath", "PR_TempStringSize"] {
+            assert!(is_read_only(name), "{name}");
+        }
+        for name in ["", "fs_game", "pr_tempstring"] {
+            assert!(!is_read_only(name), "{name}");
+        }
     }
 }

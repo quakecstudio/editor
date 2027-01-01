@@ -1093,29 +1093,12 @@ profile (DIFF-12.19); everything else runs under id's.
   Any other byte, a `%` without two digits among them, is copied. A `%00` ends the text.
 - **BUILTIN-18.35** `wasfreed(e)` (#353) is `PF_WasFreed`: `e` through `G_EDICT` (BUILTIN-2.7),
   then 1 when the edict is free and 0 when not.
-- **BUILTIN-18.36** `fopen(name, mode)` (#110) is `PF_fopen`: `name` through `G_STRING`, the mode
-  through `(int)`, and -1 ("assume failure") unless a file opens. `QC_FixFileName` refuses an empty
-  name and one holding `:`, `\` or `..` or starting with `/`. Otherwise the file is `data/<name>`,
-  and a read may also fall back to `<name>` itself. The exception is a name whose extension is `cfg`
-  in any case, outside `configs/`, `particles/`, `huds/` and `models/`. The extension is
-  `COM_FileGetExtension`'s: the bytes after the last `.` that is not the name's last byte, none when
-  they hold a `/`. Mode 0 reads, mode 1 appends and mode 2 writes; any other mode opens nothing. The
-  mock's game directory starts empty, so a file opens to read only when QuakeC wrote it in this run;
-  writing and appending (`w+b`, then a seek to the end) make the file at once and empty it. A file
-  opened is given the lowest free slot, and the handle is the slot plus 1 (`QC_FILE_BASE`).
-- **BUILTIN-18.37** `fgets(handle)` (#112), `fputs(handle, s, ...)` (#113) and `fclose(handle)`
-  (#111) are `PF_fgets`, `PF_fputs` and `PF_fclose`. The slot is C's `size_t` of the float less 1,
-  so a handle from just above 0 to below 2 is the first, and one that is not an open file does
-  nothing but warn. `fgets` on a file open to read gives the next line as a new string. That is its
-  bytes up to a line feed or the end, less a carriage return at its end. At most the first 1023 of
-  them are given (`s` stops at the buffer's last byte, which the terminator then overwrites). It is
-  0 when nothing is left, and on any other handle 0. `fputs` joins the strings from the second
-  (`PF_VarString (1)`, each checked) and, on a file open to write or append, writes them. The mock
-  holds what a file is written until it is closed, when the file holds it, as stdio's buffer holds a
-  short write, and a read sees the file as it was when it was opened. `fclose` closes the file.
-- **BUILTIN-18.38** `whichpack(name)` (#503) is `PF_whichpack`: when `COM_FileExists` finds the
-  name, which for the mock is a file QuakeC wrote, its search path's directory without the base
-  directory and leading slashes, `id1`, as a new string; else 0.
+- **BUILTIN-18.36** **Withdrawn** 2026-12-31: it gave a program only the files that QuakeC wrote in
+  the same run. Replaced by BUILTIN-18.52.
+- **BUILTIN-18.37** **Withdrawn** 2026-12-31: it did not say that the end of a program closes its
+  files. Replaced by BUILTIN-18.53.
+- **BUILTIN-18.38** **Withdrawn** 2026-12-31: it found only the files that QuakeC wrote. Replaced by
+  BUILTIN-18.54.
 - **BUILTIN-18.39** The string buffers are `NUMSTRINGBUFS` 64 lists of strings, a slot of which may
   be a hole; a handle is the buffer's number plus 1 (`BUFSTRBASE`), and a handle is read as C reads
   the float less 1: `unsigned int` (the low 32 bits of a 64-bit truncation) for `buf_del`,
@@ -1186,8 +1169,8 @@ profile (DIFF-12.19); everything else runs under id's.
   is passed over. The server simulation drops the slot so under vkQuake's profile.
 - **BUILTIN-18.47** The statements above say what the mock answers, for a program run on its own. A
   program played on the server simulation under vkQuake's profile is told of that server, and
-  BUILTIN-18.48 to BUILTIN-18.51 change its answers. Its messages are the server's (NET-1.2,
-  NET-6.5):
+  BUILTIN-18.48, BUILTIN-18.50, BUILTIN-18.51 and BUILTIN-18.55 change its answers. Its messages are
+  the server's (NET-1.2, NET-6.5):
   - The datagrams and the multicast buffer hold the protocol's size when that is less than
     vkQuake's 64000 bytes.
   - There is one signon buffer, of the protocol's size. A write that does not fit in it is
@@ -1221,19 +1204,8 @@ profile (DIFF-12.19); everything else runs under id's.
   Every kind then empties the multicast buffer. A client's own datagram is "simply ignored on
   overflow". It follows the server's datagram in the client's packet when it fits there, and it is
   emptied every frame.
-- **BUILTIN-18.49** On a played server `checkextension` is 1 only for an extension whose whole
-  behaviour the server has. This differs from vkQuake, which has all of BUILTIN-18.14's. The setting
-  `pr_ext_NAME` still turns one off. The extensions are:
-  - `DP_QC_CVAR_STRING`, `DP_QC_MINMAXBOUND`, `DP_QC_MULTIPLETEMPSTRINGS`, `DP_QC_SPRINTF`,
-    `DP_QC_STRING_CASE_FUNCTIONS`, `DP_QC_TOKENIZEBYSEPARATOR`, `DP_QC_TRACEBOX`,
-    `DP_QC_URI_ESCAPE`, `DP_REGISTERCVAR`, `DP_SV_BOTCLIENT`, `DP_SV_DROPCLIENT`,
-    `FTE_FORCEINFOKEY`, `FTE_QC_INFOKEY` and `FTE_QC_MULTICAST`.
-  - `DP_ENT_ALPHA` under protocols 666 and 999.
-  - `DP_ENT_SCALE` under protocol 999.
-
-  The server has no files for a program to write. So `fopen`, `fclose`, `fgets`, `fputs` and
-  `whichpack` are its error for a builtin with no function (BUILTIN-18.2), and a mod does not lose
-  what it saves without being told.
+- **BUILTIN-18.49** **Withdrawn** 2026-12-31: it said that a played server has no files for a
+  program to write. Replaced by BUILTIN-18.55.
 - **BUILTIN-18.50** On a played server a client's info is the server's. It is read before `infokey`,
   `forceinfokey` and `clientcommand` run:
   - `name`, `topcolor`, `bottomcolor` and `team` are from the client's name and colours as the player
@@ -1248,6 +1220,49 @@ profile (DIFF-12.19); everything else runs under id's.
 - **BUILTIN-18.51** On a played server `tracebox` traces the box through the map and its entities,
   as `traceline` traces a point (BUILTIN-14.1), and sets the trace globals (BUILTIN-14.2). A NaN in
   the start or the end makes it 0 0 0 as in BUILTIN-18.42.
+- **BUILTIN-18.52** `fopen(name, mode)` (#110) is `PF_fopen`: `name` through `G_STRING`, the mode
+  through `(int)`, and -1 ("assume failure") unless a file opens. `QC_FixFileName` refuses an empty
+  name and one holding `:`, `\` or `..` or starting with `/`. Otherwise the file is `data/<name>`,
+  and a read may also fall back to `<name>` itself. The exception is a name whose extension is `cfg`
+  in any case, outside `configs/`, `particles/`, `huds/` and `models/`. The extension is
+  `COM_FileGetExtension`'s: the bytes after the last `.` that is not the name's last byte, none when
+  they hold a `/`. Mode 0 reads, mode 1 appends and mode 2 writes; any other
+  mode opens nothing. A file opened is given the lowest free slot, and the handle is the slot plus 1
+  (`QC_FILE_BASE`).
+
+  The files are those of the game that runs, as its search path finds them (FS-1). A program that
+  runs on its own starts with none, and has those that it wrote. Writing and appending make the file
+  at once in the game's own folder and empty it, because vkQuake appends with `w+b`. The handle is -1
+  when the file cannot be written. Ours makes the folder `data` when it is missing. vkQuake does not,
+  so there `fopen` fails until someone makes it.
+- **BUILTIN-18.53** `fgets(handle)` (#112), `fputs(handle, s, ...)` (#113) and `fclose(handle)`
+  (#111) are `PF_fgets`, `PF_fputs` and `PF_fclose`. The slot is C's `size_t` of the float less 1,
+  so a handle from just above 0 to below 2 is the first, and one that is not an open file does
+  nothing but warn. `fgets` on a file open to read gives the next line as a new string. That is its
+  bytes up to a line feed or the end, less a carriage return at its end. At most the first 1023 of
+  them are given (`s` stops at the buffer's last byte, which the terminator then overwrites). It is
+  0 when nothing is left, and on any other handle 0. `fputs` joins the strings from the second
+  (`PF_VarString (1)`, each checked) and, on a file open to write or append, writes them. What a
+  file is written is in it once it is closed, as stdio's buffer holds a short write, and a read sees
+  the file as it was when it was opened. `fclose` closes the file. The end of the program closes
+  those that it left open (`PF_frikfile_shutdown`), so the next level's program reads what this one
+  wrote.
+- **BUILTIN-18.54** `whichpack(name)` (#503) is `PF_whichpack`: when `COM_FileExists` finds the
+  name, its search path's directory without the base directory and leading slashes, such as `id1`,
+  as a new string; else 0. A file in a pack gives the folder that the pack is in. For a program that
+  runs on its own the folder is `id1`.
+- **BUILTIN-18.55** On a played server `checkextension` is 1 only for an extension whose whole
+  behaviour the server has. This differs from vkQuake, which has all of BUILTIN-18.14's. The setting
+  `pr_ext_NAME` still turns one off. The extensions are:
+  - `DP_QC_CVAR_STRING`, `DP_QC_MINMAXBOUND`, `DP_QC_MULTIPLETEMPSTRINGS`, `DP_QC_SPRINTF`,
+    `DP_QC_STRING_CASE_FUNCTIONS`, `DP_QC_TOKENIZEBYSEPARATOR`, `DP_QC_TRACEBOX`,
+    `DP_QC_URI_ESCAPE`, `DP_QC_WHICHPACK`, `DP_REGISTERCVAR`, `DP_SV_BOTCLIENT`, `DP_SV_DROPCLIENT`,
+    `FRIK_FILE`, `FTE_FORCEINFOKEY`, `FTE_QC_INFOKEY` and `FTE_QC_MULTICAST`.
+  - `DP_ENT_ALPHA` under protocols 666 and 999.
+  - `DP_ENT_SCALE` under protocol 999.
+- **BUILTIN-18.56** `stov(s)` (#117) is `PF_stov`: the vector of C's `atof` of the first three words
+  that `COM_Parse` reads from `s` (BUILTIN-18.23). A word that is missing, or that starts with no
+  number, is 0. `'` is a word of its own, so the x of `'1 2 3'` is 0 and its y is 1.
 
 ## Test vectors
 

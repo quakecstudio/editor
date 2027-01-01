@@ -14,7 +14,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 use super::{Call, Outcome};
 use crate::engine_state::{Access, Setting};
 use crate::error::BuiltinError;
-use crate::fte::guarded::{is_only_players, is_read_only, is_secret};
+use crate::fte::guarded::{is_only_players, is_read_only};
 use crate::fte::settings::REFUSED;
 use crate::fte::{Function, Taken};
 
@@ -50,11 +50,6 @@ fn written(value: f32) -> String {
 /// `!var->ival`.
 fn is_off(value: f32) -> bool {
     float_to_int(value) == 0
-}
-
-/// Whether a program may not read `setting` (FTEBI-8.6).
-fn is_hidden(setting: &Setting) -> bool {
-    setting.access() == Access::Private || is_secret(setting.name())
 }
 
 impl Call<'_, '_, '_> {
@@ -98,7 +93,7 @@ impl Call<'_, '_, '_> {
         self.engine.cvars.setting(name).cloned()
     }
 
-    /// `PF_cvar` (FTEBI-8.2).
+    /// `PF_cvar` (FTEBI-8.5).
     fn cvar(&mut self) -> Outcome {
         let name = self.name(0)?;
         let builtin = match name.as_str() {
@@ -119,7 +114,7 @@ impl Call<'_, '_, '_> {
     fn cvar_value(&mut self, name: &str) -> Outcome {
         let setting = self
             .found_or_made(name)
-            .filter(|setting| !is_hidden(setting));
+            .filter(|setting| !setting.is_hidden());
         let value = setting.and_then(|setting| self.engine.cvars.value(setting.name()));
         self.return_float(value.unwrap_or(0.0))
     }
@@ -137,7 +132,7 @@ impl Call<'_, '_, '_> {
     ) -> Outcome {
         let text = self
             .found_or_made(name)
-            .filter(|setting| !is_hidden(setting))
+            .filter(|setting| !setting.is_hidden())
             .and_then(|setting| read(&setting));
         match text {
             Some(text) => self.return_string(text.into_bytes()),
@@ -145,7 +140,7 @@ impl Call<'_, '_, '_> {
         }
     }
 
-    /// `PF_cvar_type` (FTEBI-8.5).
+    /// `PF_cvar_type` (FTEBI-8.4).
     fn cvar_type(&mut self) -> Outcome {
         let name = self.name(0)?;
         let cvars = &self.engine.cvars;
@@ -155,7 +150,7 @@ impl Call<'_, '_, '_> {
         let name = setting.name();
         let told = [
             (SAVED, cvars.saved().iter().any(|saved| saved == name)),
-            (PRIVATE, is_hidden(setting) || is_only_players(name)),
+            (PRIVATE, setting.is_hidden() || is_only_players(name)),
             (ENGINE, setting.is_engines()),
             (READ_ONLY, is_read_only(name)),
         ];
@@ -174,7 +169,7 @@ impl Call<'_, '_, '_> {
         self.store(&name, &written(value))
     }
 
-    /// Sets the setting `name`, which is made when there is none (FTEBI-8.7).
+    /// Sets the setting `name`, which is made when there is none (FTEBI-8.1, FTEBI-8.7).
     fn store(&mut self, name: &str, value: &str) -> Outcome {
         let Some(setting) = self.found_or_made(name) else {
             return Ok(());

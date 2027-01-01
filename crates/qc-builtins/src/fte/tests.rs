@@ -340,7 +340,7 @@ fn the_lasting_table_stays() {
     assert_eq!(table.get(b"name", None, 0), Some(&text));
 }
 
-// spec FTEBI-8.2: a builtin that a setting stands for gets its extension number
+// spec FTEBI-8.5: a builtin that a setting stands for gets its extension number
 #[test]
 fn a_setting_enables_a_builtin() {
     let mut numbers = Numbers::new(Game::Quake);

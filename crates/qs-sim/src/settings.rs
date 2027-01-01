@@ -698,7 +698,7 @@ const FTE_SETTINGS: [(&str, &str); 115] = [
     ("watervis", ""),
 ];
 
-/// The settings of FTE's server that it declares `CVAR_ARCHIVE` (FTEBI-8.5). It declares `sv_progs`
+/// The settings of FTE's server that it declares `CVAR_ARCHIVE` (FTEBI-8.4). It declares `sv_progs`
 /// so too. Ours is left out, because a game that the IDE starts is told its program each time.
 const FTE_SAVED: [&str; 8] = [
     "pr_ext_dp_qc_getsurface",
