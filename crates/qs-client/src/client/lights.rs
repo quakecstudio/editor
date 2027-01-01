@@ -24,6 +24,8 @@ pub(super) struct DLight {
     pub(super) minlight: f32,
     pub(super) key: i32,
     pub(super) color: [f32; 3],
+    /// How much of each colour it loses in a second, as FTE's lights do (FTENET-11.4).
+    pub(super) fade: [f32; 3],
     pub(super) kind: LightKind,
 }
 
@@ -74,6 +76,11 @@ impl Lights {
                 continue;
             }
             dl.radius = (dl.radius - time * dl.decay).max(0.0);
+            for (part, fade) in dl.color.iter_mut().zip(dl.fade) {
+                if fade > 0.0 {
+                    *part = (*part - time * fade).max(0.0);
+                }
+            }
         }
     }
 }

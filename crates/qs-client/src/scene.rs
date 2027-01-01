@@ -23,7 +23,7 @@ pub struct PoseBlend {
 }
 
 /// An entity's slot, `cl_entities`' index; 0 for a temporary or a static entity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EntitySlot(usize);
 
 impl EntitySlot {

@@ -3115,6 +3115,7 @@ mod clients;
 mod debug;
 mod engine;
 mod files;
+mod fte_effects;
 mod fte_entities;
 mod fte_map;
 mod fte_messages;

@@ -392,6 +392,7 @@ impl Client {
             infos.push(Some(info));
         }
         self.finish_model_list(names, infos, events)?;
+        self.load_effect_models(models);
         self.demo_level();
         Ok(())
     }

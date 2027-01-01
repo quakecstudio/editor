@@ -74,7 +74,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// A place or a size in parameter `n`.
-    fn parm_place(&self, n: u16) -> Vec3 {
+    pub(crate) fn parm_place(&self, n: u16) -> Vec3 {
         Vec3::from(self.vm.parm_vector(n))
     }
 

@@ -61,7 +61,7 @@ const SPECTATOR_BIT: i32 = 128;
 const NET_TIMINGS: usize = NET_GRAPH_SIZE[0];
 /// The models the client loads itself, `Mod_ForName (..., true)`: the beams' and the explosion
 /// sprite, after the server's (QW-14.6).
-const EXPLOSION_SPRITE: &str = "progs/s_explod.spr";
+pub(super) const EXPLOSION_SPRITE: &str = "progs/s_explod.spr";
 /// `progs/player.mdl`, whose entities wear their client's colours.
 const PLAYER_MODEL: &str = "progs/player.mdl";
 /// The models whose file's CRC the client sends the server, each with its userinfo key:

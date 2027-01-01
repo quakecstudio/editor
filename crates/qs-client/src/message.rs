@@ -142,6 +142,15 @@ impl<'a> Reader<'a> {
         rest
     }
 
+    /// The next `count` bytes as a message of their own.
+    pub(crate) fn part(&mut self, count: usize) -> Self {
+        Self {
+            bytes: self.bytes(count),
+            at: 0,
+            ..self.clone()
+        }
+    }
+
     /// `MSG_ReadChar`: a signed byte, -1 past the end.
     pub fn char(&mut self) -> i32 {
         self.take(1)

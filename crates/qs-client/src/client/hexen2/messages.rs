@@ -8,7 +8,7 @@
 
 //! Hexen II's messages, `cl_parse.c`: what each `svc_` command changes (H2-18).
 
-use crate::client::hexen2::effect_run::EffectSlot;
+use crate::client::hexen2::effect_run::{EffectSlot, H2_CLIENT_MODELS};
 use crate::client::hexen2::{
     ANGLE_STEPS, BE_ON, GAME_DEATHMATCH, H2_MAX_MODELS, H2_MAX_SOUNDS, Hexen2, Intro,
     SCOREBOARD_NAME, StringLine, standardize,
@@ -448,7 +448,9 @@ impl Client {
                     drop(r.string());
                 }
                 other => {
-                    if let Some(moved) = self.read_fteqw(other, &mut r, models, events)? {
+                    if let Some(moved) =
+                        self.read_fteqw(other, &mut r, (&mut *models, &mut *rand), events)?
+                    {
                         h2.follow_model(moved);
                     }
                 }
@@ -519,7 +521,8 @@ impl Client {
             .model_names
             .get(1)
             .and_then(|world| models.leafs(world));
-        self.load_client_models(models);
+        self.load_client_models(H2_CLIENT_MODELS, models);
+        self.load_effect_models(models);
         h2.slot_mut(0);
         Ok(())
     }

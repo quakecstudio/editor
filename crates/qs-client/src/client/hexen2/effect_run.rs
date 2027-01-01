@@ -787,10 +787,13 @@ impl Client {
         ))
     }
 
-    /// The models of [`H2_CLIENT_MODELS`] `models` has, added to the model list after the
-    /// server's (H2-21.1).
-    pub(super) fn load_client_models(&mut self, models: &mut dyn Models) {
-        for name in H2_CLIENT_MODELS {
+    /// Those of `names` that `models` has, added to the model list after the server's (H2-21.1).
+    pub(in crate::client) fn load_client_models(
+        &mut self,
+        names: impl IntoIterator<Item = &'static str>,
+        models: &mut dyn Models,
+    ) {
+        for name in names {
             if self.level.model_names.iter().any(|n| n == name) {
                 continue;
             }

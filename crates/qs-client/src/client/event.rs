@@ -88,6 +88,9 @@ pub enum Event {
         /// Its name.
         name: String,
     },
+    /// FTE's `svcfte_showpic` and `svcfte_updatepic` (FTEBI-29): the file of a picture that the
+    /// screen shows now, which the host reads when it has not.
+    Picture(String),
     /// `svc_signonnum`: the stage the server reached; the host answers it (CLIENT-1.5).
     Signon(i32),
     /// `svc_disconnect`.

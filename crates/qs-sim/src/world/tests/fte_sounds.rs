@@ -51,7 +51,7 @@ const NETQUAKE_DATAGRAM: u16 = 1024;
 const DEVELOPER: [(&str, &str); 1] = [("developer", "1")];
 
 /// The coordinates of a message: eighths, in two bytes each.
-fn at(place: [i16; 3]) -> Vec<u8> {
+pub(super) fn at(place: [i16; 3]) -> Vec<u8> {
     let part = |part: i16| (part * 8).to_le_bytes();
     place.into_iter().flat_map(part).collect()
 }
@@ -290,7 +290,7 @@ fn is_heard(mut run: Running) -> bool {
     holds(&sent, &[6, 0, low, high, 1])
 }
 
-fn played_by(profile: GameProfile) -> LoadOptions {
+pub(super) fn played_by(profile: GameProfile) -> LoadOptions {
     LoadOptions {
         profile,
         ..LoadOptions::default()
@@ -400,12 +400,10 @@ fn a_quiet_sound_of_hexen2() {
 }
 
 /// What a player of a QuakeWorld game and a spectator are sent by `call`, where the spectator
-/// says `watching` first.
-fn sent_in_quake_world(call: &str, watching: &str) -> [Vec<u8>; 2] {
+/// says `watching` first. The program has `more`.
+pub(super) fn sent_in_quake_world(more: &str, call: &str, watching: &str) -> [Vec<u8>; 2] {
     let more = format!(
-        "string(string s) precache_sound = #19;\nentity(entity e) nextent = #47;\n\
-         void(entity e, float c, string s, float v, float a) sound = #8;\n\
-         void(entity e, float c, string s, float v, float a, float p, float f) flagged = #8;\n\
+        "{more}string(string s) precache_sound = #19;\nentity(entity e) nextent = #47;\n\
          void() StartFrame = {{ local entity e; e = nextent(world); if (!e.frags) return; \
          e.frags = 0; msg_entity = e; {call} }};"
     );
@@ -425,6 +423,9 @@ fn sent_in_quake_world(call: &str, watching: &str) -> [Vec<u8>; 2] {
     [first(), second()].map(|id| world.take_messages(id).packets.concat())
 }
 
+const SINGERS: &str = "void(entity e, float c, string s, float v, float a) sound = #8;\n\
+    void(entity e, float c, string s, float v, float a, float p, float f) flagged = #8;\n";
+
 // spec FTEBI-26.4: QuakeWorld's own message, and FTE's for what that has no room for
 // spec FTEBI-26.5: the bit 8 of a channel is none of its number
 #[test]
@@ -438,7 +439,7 @@ fn a_sound_of_quakeworld() {
         ("sound(world, 11, \"a.wav\", 1, 1);", &[6, 3, 0, 1]),
         ("sound(world, 18, \"a.wav\", 1, 1);", &[55, 8, 0, 0, 10, 1]),
     ] {
-        let sent = sent_in_quake_world(call, "");
+        let sent = sent_in_quake_world(SINGERS, call, "");
         assert!(holds(&sent[0], message), "{call}");
     }
 }
@@ -448,7 +449,7 @@ fn a_sound_of_quakeworld() {
 fn a_sound_for_one_client_is_for_who_follows_it() {
     let call = "flagged(world, 3, \"a.wav\", 1, 1, 0, 256);";
     for (watching, is_heard) in [("ptrack 0", true), ("ptrack", false)] {
-        let sent = sent_in_quake_world(call, watching);
+        let sent = sent_in_quake_world(SINGERS, call, watching);
         let heard = sent.map(|sent| holds(&sent, &[6, 3, 0, 1]));
         assert_eq!(heard, [true, is_heard], "{watching}");
     }

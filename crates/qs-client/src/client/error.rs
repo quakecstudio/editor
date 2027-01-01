@@ -48,6 +48,8 @@ pub enum ParseError {
     Stat(i32),
     /// `CL_ParseTEnt: bad type`.
     TempEntity(i32),
+    /// `Custom temp type 255 isn't valid` of FTE's (FTENET-8.1).
+    CustomEffect,
     /// `CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES` (QW-14.12).
     PacketEntities,
     /// A QuakeWorld message read by a client of another game, which has no QuakeWorld state.
@@ -101,6 +103,7 @@ impl core::fmt::Display for ParseError {
             Self::Signon(n, at) => write!(f, "Received signon {n} when at {at}"),
             Self::Stat(n) => write!(f, "svc_updatestat: {n} is invalid"),
             Self::TempEntity(n) => write!(f, "CL_ParseTEnt: bad type ({n})"),
+            Self::CustomEffect => write!(f, "Custom temp type 255 isn't valid"),
             Self::PacketEntities => {
                 write!(f, "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES")
             }

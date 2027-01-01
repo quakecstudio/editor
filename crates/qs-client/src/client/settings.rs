@@ -3,8 +3,8 @@
 
 //! What the host sets the client to, which a new level keeps.
 
-use crate::client::Client;
 use crate::client::hud::Scores;
+use crate::client::{Client, EffectSettings};
 use crate::entity::LerpSettings;
 use crate::hud::{CenterWrap, Layout};
 use crate::particles::PART_GRAVITY;
@@ -24,6 +24,8 @@ pub(super) struct Settings {
     pub(super) gravity: f32,
     /// The server's `teamplay`, which Rogue's face reads (HUD-5.4).
     pub(super) teamplay: f32,
+    /// How the effects of FTE's server look (FTENET-7.3).
+    pub(super) effects: EffectSettings,
 }
 
 impl Default for Settings {
@@ -35,6 +37,7 @@ impl Default for Settings {
             layout: Layout::GlQuake,
             gravity: PART_GRAVITY,
             teamplay: 0.0,
+            effects: EffectSettings::default(),
         }
     }
 }
@@ -103,6 +106,11 @@ impl Client {
     /// variable: Rogue draws its team colours in teams 4 to 6 (HUD-5.4).
     pub const fn set_teamplay(&mut self, teamplay: f32) {
         self.settings.teamplay = teamplay;
+    }
+
+    /// How the effects of FTE's server look (FTENET-7.3, FTENET-7.7).
+    pub const fn set_effect_settings(&mut self, settings: EffectSettings) {
+        self.settings.effects = settings;
     }
 
     /// The 2D layout the host draws the screen in, its look's (REND-13.10).

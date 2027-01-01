@@ -325,9 +325,14 @@ impl Client {
             Branch::Ordinary => self.pictures(),
         };
         self.screen.state.count_frame();
+        // `SCR_ShowPics_Draw`, in no intermission.
+        let shown = match self.level.intermission {
+            0 => self.placed_pictures(screen),
+            _ => Vec::new(),
+        };
         Hud {
             bar,
-            overlay,
+            overlay: overlay.into_iter().chain(shown).collect(),
             center,
             bar_layout,
             console: Vec::new(),
