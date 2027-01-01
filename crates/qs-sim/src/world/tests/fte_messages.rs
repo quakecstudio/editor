@@ -333,6 +333,27 @@ fn a_player_answers_with_its_moves() {
     assert_eq!(told.run.world.vector(P, "velocity")[0], 0.0);
 }
 
+// spec FTEBI-25.12: a move of just 100 is a key, and one that stays down counts once
+#[test]
+fn a_slow_move_answers_too() {
+    let setup = Setup {
+        calls: WHICH,
+        more: "void() PlayerPostThink = { if (self.impulse) { print(\"chose \", \
+               ftos(self.impulse), \"\\n\"); self.impulse = 0; } };",
+        ..Setup::default()
+    };
+    let mut told = setup.played();
+    told.go();
+    assert!(holds(&told.push(-100.0, 0.0), b"^a[[ Two ]]^a"));
+    assert!(!holds(&told.push(-100.0, 0.0), b"Which?"));
+    assert!(holds(&told.push(100.0, 0.0), b"^a[[ One ]]^a"));
+    assert!(!holds(&told.push(100.0, 0.0), b"Which?"));
+    told.push(0.0, 100.0);
+    told.push(0.0, 100.0);
+    told.push(0.0, 0.0);
+    assert_eq!(told.printed(), "chose 11\n");
+}
+
 // spec FTEBI-25.11: the question is shown again each second, until it is taken away
 #[test]
 fn a_question_stays_until_it_is_taken_away() {
@@ -981,6 +1002,20 @@ fn a_quakeworld_player_comes_in_to_many_names() {
     let [_, _, effect, style] = last_named(301);
     assert!(holds(&sent, effect.as_bytes()));
     assert!(holds(&sent, style.as_bytes()));
+}
+
+// spec FTEBI-30.3: a player that comes in later has the late name in its list, and only there
+#[test]
+fn a_later_player_reads_a_late_name_once() {
+    let mut told = calling("precache_sound(\"late.wav\");").loaded();
+    told.run.connect();
+    told.run.frames(2, TIC).unwrap();
+    assert_eq!(who(&told.go(), b"late.wav"), FIRST);
+    told.run.connect();
+    told.run.frames(4, TIC).unwrap();
+    let [_, second] = told.sent();
+    let names = second.windows(8).filter(|window| window == b"late.wav");
+    assert_eq!(names.count(), 1);
 }
 
 // spec FTEBI-2.2: FTE's lists are as long under any of Quake's protocols
