@@ -76,10 +76,9 @@ impl Spawner<'_, '_> {
             .enter_level(edict, parser.entity_text(), inhibit)
             .map_err(LoadError::Run)?;
         self.flush_signon().map_err(LoadError::Spawn)?;
-        let is_in = self.is_in_level(edict) && !classname.is_empty();
         Ok(LoadedEntity {
             classname,
-            edict: is_in.then_some(edict),
+            edict: self.is_in_level(edict).then_some(edict),
             counted: SpawnCounts::now(self).since(before),
         })
     }

@@ -19,6 +19,7 @@ use super::{Running, compile_for_fteqw, ledge, quake_on};
 use crate::fixtures::bsp;
 use crate::messages::{Message, Overflow};
 use crate::world::EditError;
+use crate::world::MapPlace;
 use crate::world::quakeworld::tests::{checked_models, quake_world_progs_with, settled_with};
 use crate::{LoadOptions, World, WorldError};
 
@@ -665,6 +666,22 @@ fn an_added_entitys_text_is_read_as_the_maps() {
         run.world.spawn_entity(&read(&bytes), &pairs).unwrap();
         assert_eq!(late(&said(&mut run.world)), wanted, "{raw}");
     }
+}
+
+// spec BRIDGE-4.18: the editor finds an entity of the map whose class the program gave it, and not
+// one that left the level
+#[test]
+fn the_editor_finds_the_entities_that_are_in_the_level() {
+    let run = Level {
+        source: "void() SV_OnEntityPreSpawnFunction = {\n\
+                 if (self.classname == \"\") self.classname = \"thing\"; };\n\
+                 void() brief = { remove(self); };\n",
+        entities: "{\n\"number\" \"1\"\n}\n{\n\"classname\" \"brief\"\n}\n",
+        ..Level::default()
+    }
+    .run();
+    let is_found = |place| run.world.map_edict(MapPlace::new(place)).is_some();
+    assert_eq!([0, 1, 2].map(is_found), [true, true, false]);
 }
 
 // spec FTEBI-49.7: an entity that removes itself, or that the settings leave out, was still spawned
