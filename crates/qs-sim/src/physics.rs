@@ -192,6 +192,8 @@ pub struct Sound {
 /// What a move of an entity met.
 struct Met {
     impact: Impact,
+    /// Where the move was to end, on the side of a portal that it came to.
+    end: Vec3,
     /// How far along it a portal was, for one that went on through it (PRULE-2.19).
     portal: Option<f32>,
 }
@@ -538,6 +540,7 @@ impl ServerCall<'_, '_, '_> {
                         trace: self.trace(line, kind, ent)?,
                         contents: Contents::EMPTY,
                     },
+                    end,
                     portal: None,
                 })
             }
@@ -563,7 +566,11 @@ impl ServerCall<'_, '_, '_> {
                 _ => MoveKind::Normal,
             },
         };
-        let Met { mut impact, portal } = self.move_to(ent, end, kind)?;
+        let Met {
+            mut impact,
+            end: far_end,
+            portal,
+        } = self.move_to(ent, end, kind)?;
         if let Some(first) = portal {
             impact.trace.fraction = first + (1.0 - first) * impact.trace.fraction;
         }
@@ -593,7 +600,7 @@ impl ServerCall<'_, '_, '_> {
                 }
             }
             MoveTypes::Fteqw if self.is_phased_at(ent, &impact.trace) => {
-                let beyond = self.beyond(ent, impact.trace.endpos, end)?;
+                let beyond = self.beyond(ent, impact.trace.endpos, far_end)?;
                 self.set_vector(ent, "origin", impact.trace.endpos);
                 self.link_and_touch(ent)?;
                 self.impact(ent, &impact)?;
@@ -1007,7 +1014,7 @@ impl ServerCall<'_, '_, '_> {
                 StillSlide::Ends | StillSlide::Traces => {}
             }
             let end = self.vector(ent, "origin").scaled_add(time_left, velocity);
-            let Met { impact, portal } = self.move_to(ent, end, MoveKind::Normal)?;
+            let Met { impact, portal, .. } = self.move_to(ent, end, MoveKind::Normal)?;
             if let Some(first) = portal {
                 // The portal has turned it, and the slide begins again on the other side.
                 time_left -= time_left * first;

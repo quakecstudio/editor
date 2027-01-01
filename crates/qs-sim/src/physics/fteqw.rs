@@ -76,6 +76,11 @@ impl FteFrames {
     pub(super) fn begin(&mut self) {
         self.ran.clear();
     }
+
+    /// The program is another one, in which the engine has found nothing yet (WORLD-10.7).
+    pub(crate) const fn forget_program(&mut self) {
+        self.program = None;
+    }
 }
 
 impl ServerCall<'_, '_, '_> {

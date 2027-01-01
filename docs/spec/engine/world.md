@@ -396,6 +396,8 @@ preview host loads one over the running map, keeping its state as a savegame kee
     they are, with what is in them.
     A string whose value is an address in one keeps it too.
   - A null pointer and a pointer to an engine string or temporary string keep their bits.
+- **WORLD-10.7** What the engine calls by name, such as FTE's `EndFrame` (FTEBI-21.68), is looked for
+  again in the new progs.
 
 ## Constants
 

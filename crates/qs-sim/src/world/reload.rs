@@ -159,6 +159,7 @@ impl World {
         self.machine = machine;
         self.server.table = table;
         self.number_builtins(new);
+        self.server.frames.forget_program();
         self.server.profile.clear();
         self.set_debugger(None);
         Ok(migration)

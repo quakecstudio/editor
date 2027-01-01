@@ -7,7 +7,8 @@ use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 
 use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::host::on_fteqw;
-use super::{Running, entity};
+use super::{Running, compile_for_fteqw, entity};
+use crate::rerelease::BuiltinTable;
 use crate::world::quakeworld::tests::{checked_models, quake_world_progs_with, settled_with};
 use crate::{LoadOptions, MaxPlayers, World};
 
@@ -210,6 +211,47 @@ fn a_phased_missile_goes_through_a_monster() {
         assert!((run.world.vector(missile, "origin")[0] - stops).abs() < 2.0);
         assert_eq!(run.world.float(missile, "health"), 1.0);
     }
+}
+
+/// A portal at '0 0 50' that looks along x, and `SHOWN`, what it does with a move.
+const PORTAL: &str = ".vector(vector, vector) camera_transform;\n\
+    void(float x) portal = { local entity e = spawn(); e.solid = 21; \
+    setsize(e, '-4 -64 -64', '4 64 64'); setorigin(e, '0 0 50' + x * '1 0 0'); SHOWN };\n";
+
+// spec FTEBI-21.23: it goes on from the far side of a portal, to where the portal sends it
+#[test]
+fn a_phased_missile_goes_on_past_a_portal() {
+    let source = PORTAL.replace("SHOWN", "e.camera_transform = far;");
+    let source = format!(
+        "vector(vector from, vector facing) far = {{ return '200 0 50'; }};\n{source}\
+         void() ticker = {{ local entity e = spawn(); e.solid = 2; e.flags = 32; \
+         setsize(e, '-8 -8 -8', '8 8 8'); setorigin(e, '230 0 50'); portal(-100); \
+         self.solid = 5; self.movetype = 9; self.frags = 7; self.velocity = '2000 0 0'; }};\n"
+    );
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let entities = entity("ticker", "-200 0 50", "");
+    let mut run = hexen2_with(&hexen2_ledge(), &source, &entities, Vec::new(), options);
+    run.frames(1, 0.1).unwrap();
+    let missile = marked(&run.world);
+    // 96 of the 200 are before the portal.
+    let place = run.world.vector(missile, "origin")[0];
+    assert!((place - 304.0).abs() < 2.0, "{place}");
+}
+
+// spec FTEVM-15.1: a portal with no function to say where it leads does not stop the game
+#[test]
+fn a_portal_may_lead_nowhere() {
+    let source = format!(
+        "{}void() ticker = {{ $small portal(20); self.solid = 2; self.movetype = 5; \
+         self.velocity = '1000 0 0'; }};\n",
+        PORTAL.replace("SHOWN", "")
+    );
+    let run = level(&source, LoadOptions::default());
+    let line = "PR_ExecuteProgram: NULL function from exe\n";
+    assert_eq!(console(&run).matches(line).count(), 2, "{}", console(&run));
 }
 
 // spec FTEBI-21.25: out of a liquid too, and the setting may name no sound
@@ -483,6 +525,28 @@ fn a_program_may_lack_what_the_engine_calls() {
     assert!(console(&run).contains(line), "{}", console(&run));
     run.set_raw_global("StartFrame", 0);
     run.frames(1, 0.1).unwrap();
+}
+
+// spec WORLD-10.7: what the engine calls by name is looked for again in a program loaded again
+#[test]
+fn a_program_loaded_again_has_its_own_end_frame() {
+    let source = |before: &str, step: &str| {
+        format!(
+            "{before}void() EndFrame = {{ local entity e = nextent(nextent(world)); \
+             e.frags = e.frags + {step}; }};\nvoid() ticker = {{}};\n"
+        )
+    };
+    let mut run = level(&source("", "1"), LoadOptions::default());
+    let before = run.world.float(TICKER, "frags");
+    // `another` has the number that `EndFrame` had.
+    let text = source("void() another = {};\n", "10");
+    let new = compile_for_fteqw(&format!("{CALLS}{text}"));
+    let old = core::mem::replace(&mut run.progs, new);
+    let old = Progs::read(&old).unwrap();
+    let new = Progs::read(&run.progs).unwrap();
+    let _migration = run.world.reload(&old, &new, BuiltinTable::Id).unwrap();
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.float(TICKER, "frags"), before + 10.0);
 }
 
 // spec FTEBI-21.68: `EndFrame` runs for the world once all has moved, at the time the frame ends

@@ -41,14 +41,17 @@ impl ServerCall<'_, '_, '_> {
         let Some(portal) = portal else {
             return Ok(Met {
                 impact,
+                end,
                 portal: None,
             });
         };
         let at = impact.trace.endpos;
         let (from, rest) = self.portal_transform(ent, portal, (at, end - at))?;
-        let line = (from, mins, maxs, from + rest);
+        let end = from + rest;
+        let line = (from, mins, maxs, end);
         Ok(Met {
             impact: self.world_move(line, flags, ent)?,
+            end,
             portal: Some(impact.trace.fraction),
         })
     }
