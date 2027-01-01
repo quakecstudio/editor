@@ -355,7 +355,8 @@ impl Fteqcc<'_, '_> {
                 let mark = self.copies.len();
                 let test = self.jump_of(condition, read, op, NotBefore::Kept, LiveCall::Copied)?;
                 let etype = condition.typed.etype.ok_or(gap)?;
-                let by_size = if etype.words() >= VECTOR_WORDS {
+                let words = self.arm_words(condition, etype).ok_or(gap)?;
+                let by_size = if words >= VECTOR_WORDS {
                     Op::StoreV
                 } else {
                     Op::StoreF
@@ -368,19 +369,8 @@ impl Fteqcc<'_, '_> {
         } else {
             let mut from = value;
             if value == Name::Return {
-                // `QCC_ClobberDef` copies the call's whole value, by its size.
-                let op = match self.live.take() {
-                    Some(VECTOR_WORDS) => Op::StoreV,
-                    Some(_) => Op::StoreF,
-                    None => by_size,
-                };
-                let copy = Name::Made(self.next());
-                self.push(BodyStatement {
-                    a: Some(Name::Return),
-                    b: Some(copy),
-                    ..BodyStatement::bare(op)
-                });
-                from = copy;
+                let returned = self.live.or(self.returned).ok_or(gap)?;
+                from = self.copy_return(returned);
             }
             let result = Name::Made(self.next());
             let at = self.body.statements.len();

@@ -13,6 +13,7 @@ use qc_sema::{DefId, DefKind, Etype, FunctionType, Type};
 
 use super::Fteqcc;
 use super::arguments::{Call, KeptSelf};
+use super::call_value::CallValue;
 use super::constants::float_immediate;
 use super::gap::{Gap, Lowered};
 use super::opcodes::stored_by;
@@ -85,15 +86,7 @@ impl<'t> Fteqcc<'t, '_> {
             _ => return Err(gap.into()),
         };
         let index = self.function.index;
-        // The words of the call's value, by its type's layout (`QCC_ClobberDef` copies the
-        // whole of it, FTE-18.13).
-        let returned = match index.etype(&function.ret).ok_or(gap)? {
-            Etype::Void => None,
-            Etype::Struct | Etype::Union => {
-                Some(index.struct_shape(&function.ret).ok_or(gap)?.words)
-            }
-            etype => Some(etype.words()),
-        };
+        let returned = self.call_value(&function.ret).ok_or(gap)?;
         let op = node.typed.opcode.ok_or(gap)?;
         if let Some(random) = Random::of(op) {
             return self.random((node, callee), random, args, gap);
@@ -158,7 +151,7 @@ impl<'t> Fteqcc<'t, '_> {
             });
         }
         self.store_back(function, args, gap)?;
-        self.live = returned;
+        self.returns(returned);
         Ok(Name::Return)
     }
 
@@ -375,7 +368,7 @@ impl<'t> Fteqcc<'t, '_> {
             ..BodyStatement::bare(Op::StoreEnt)
         });
         // The new entity is still to be read: the next call copies it out of `RETURN`.
-        self.live = Some(1);
+        self.returns(Some(CallValue::of(Etype::Entity)));
         let mark = self.copies.len();
         self.clobber();
         self.push(BodyStatement {

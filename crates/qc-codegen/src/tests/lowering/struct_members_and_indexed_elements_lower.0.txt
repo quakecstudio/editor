@@ -93,13 +93,14 @@ z: Ok(Body { statements: [
     BodyStatement { op: Call1, a: Some(Def(DefId(31), 0)), b: None, c: None },
     BodyStatement { op: StoreF, a: Some(Made(3)), b: Some(Parameter(0)), c: None },
     BodyStatement { op: StoreF, a: Some(Return), b: Some(Parameter(1)), c: None },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Made(7)), c: None },
     BodyStatement { op: Call2, a: Some(ArraySet(DefId(11))), b: None, c: None },
     BodyStatement { op: StoreF, a: Some(Def(DefId(18), 0)), b: Some(Parameter(0)), c: None },
     BodyStatement { op: Call1, a: Some(Def(DefId(31), 0)), b: None, c: None },
     BodyStatement { op: StoreF, a: Some(Return), b: Some(Parameter(0)), c: None },
     BodyStatement { op: Call1, a: Some(ArrayGet(DefId(11))), b: None, c: None },
     BodyStatement { op: StoreF, a: Some(Return), b: Some(Def(DefId(18), 0)), c: None },
-    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 1363), (8, 1382)] })
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 1363), (9, 1382)] })
 vw: Ok(Body { statements: [
     BodyStatement { op: MulF, a: Some(Def(DefId(18), 0)), b: Some(Immediate(Immediate { kind: Float, words: [1082130432, 0, 0] })), c: Some(Made(0)) },
     BodyStatement { op: AddF, a: Some(Made(0)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Made(1)) },

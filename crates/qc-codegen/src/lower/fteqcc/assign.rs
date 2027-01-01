@@ -49,9 +49,16 @@ impl Fteqcc<'_, '_> {
         let by_words = self.assigned_by_words(node, target)?;
         let store = node.typed.opcode.filter(|_| !by_words);
         let Some(store) = store else {
-            return self.struct_assign(node, (target, value));
+            let value = self.struct_assign(node, (target, value))?;
+            // FTEF-27.20: the two stores an `OP_STORE_I64` is written as do not free the value
+            // (`STFL_PRESERVEA`), so the next statement copies a call's out of `RETURN`.
+            let split = matches!(target_etype, Some(Etype::Int64 | Etype::Uint64))
+                && !self.context_target(node).valid(Op::StoreI64);
+            if split && value == Name::Return && used == ValueUse::Discarded {
+                self.unfreed = self.returned;
+            }
+            return Ok(self.assigned(value, used));
         };
-        let words = if store == Op::StoreV { VECTOR_WORDS } else { 1 };
         // FTEF-27.9: an `OP_STORE_I` the target lacks is written as `OP_STORE_F`.
         let written = match emulation(store) {
             Emulation::Replaced(other) if !self.context_target(node).valid(store) => other,
@@ -98,14 +105,14 @@ impl Fteqcc<'_, '_> {
         }
         if self.through_pointer(target)? {
             let value = self.pointer_store(node, (target, value), cast)?;
-            return Ok(self.assigned(value, used, words));
+            return Ok(self.assigned(value, used));
         }
         if target.kind == Kind::Expr(Expr::Index) && self.character(target)?.is_some() {
             return self.character_store(target, value);
         }
         if self.by_global_number(target)? {
             let value = self.global_store(node, (target, value), cast)?;
-            return Ok(self.assigned(value, used, words));
+            return Ok(self.assigned(value, used));
         }
         // FTEF-31.34: and an element of a struct field's member array at an index that is no
         // constant.
@@ -120,7 +127,7 @@ impl Fteqcc<'_, '_> {
                 .ok_or(Gap::Store)?
                 .storep(&self.context_target(target));
             self.write_field(target, (entity, field), value, through);
-            return Ok(self.assigned(value, used, words));
+            return Ok(self.assigned(value, used));
         }
         // FTEF-31.33, FTEF-6.34: an element of an entity's array of fields, or a member of a
         // struct a field holds, is written as a field is.
@@ -143,15 +150,15 @@ impl Fteqcc<'_, '_> {
         }
         if addressed {
             let value = self.indexed_store(node, (target, value), cast)?;
-            return Ok(self.assigned(value, used, words));
+            return Ok(self.assigned(value, used));
         }
         if field {
             let value = self.field_store(node, (target, value), cast)?;
-            return Ok(self.assigned(value, used, words));
+            return Ok(self.assigned(value, used));
         }
         if self.set_by_function(target)? {
             // FTEF-19.78: the assignment's value is the value stored, read again.
-            return self.array_set((node, target), value, (store, used), cast);
+            return self.array_set((node, target), value, store, cast);
         }
         let target = self.assigned_place(target)?;
         let read = self.value(value)?;
@@ -176,7 +183,7 @@ impl Fteqcc<'_, '_> {
             b: Some(target),
             ..BodyStatement::bare(written)
         });
-        Ok(self.assigned(value, used, words))
+        Ok(self.assigned(value, used))
     }
 
     /// Whether the assignment `node` copies its value to `target` by its words, whichever store
@@ -215,11 +222,11 @@ impl Fteqcc<'_, '_> {
         Ok(by_words || accessor || self.copied_whole(node, target)?)
     }
 
-    /// The value of an assignment of `words` words, `value`. FTE-18.13: one that is read is
-    /// still the call's, in `RETURN`.
-    fn assigned(&mut self, value: Name, used: ValueUse, words: u32) -> Name {
+    /// The value of an assignment, `value`. FTE-18.13: one that is read is still the call's, in
+    /// `RETURN`.
+    fn assigned(&mut self, value: Name, used: ValueUse) -> Name {
         if value == Name::Return && used == ValueUse::Read {
-            self.live = Some(words);
+            self.live = self.returned;
         }
         value
     }

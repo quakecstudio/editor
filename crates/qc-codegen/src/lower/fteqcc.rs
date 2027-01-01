@@ -16,6 +16,7 @@ mod arguments;
 mod array_functions;
 mod assign;
 mod call;
+mod call_value;
 mod constants;
 mod convert;
 mod element;
@@ -41,11 +42,11 @@ mod update;
 mod value;
 mod variadic;
 
+use call_value::CallValue;
 use flow::{Case, Loop};
 pub(crate) use function::{Function, Part, RetLocal};
 pub use gap::Gap;
 use gap::Lowered;
-use sizes::VECTOR_WORDS;
 
 use crate::ir::{BodyStatement, Immediate, ImmediateKind, Name};
 use qc_progs::Op;
@@ -74,15 +75,17 @@ struct Fteqcc<'t, 'f> {
     this: Option<DefId>,
     function: &'f Function<'f>,
     body: Body,
-    /// The words of a call's value still to be read from `RETURN`, which a later call
-    /// overwrites (FTE-18.13).
-    live: Option<u32>,
-    /// The words of a call's value an operator read word by word and freed not, which the
-    /// next statement copies out of `RETURN` (FTE-19.12, FTE-18.13).
-    unfreed: Option<u32>,
-    /// The words of the call's value the last `NOT_*`, of it or of a word of it, read: live
-    /// again if a short `IF` drops the `NOT` (FTEF-34.16).
-    not_of_return: Option<u32>,
+    /// What the last call left in `RETURN`.
+    returned: Option<CallValue>,
+    /// The call's value still to be read from `RETURN`, which a later call overwrites
+    /// (FTE-18.13).
+    live: Option<CallValue>,
+    /// The call's value an operator read word by word and freed not, which the next statement
+    /// copies out of `RETURN` (FTE-19.12, FTE-18.13).
+    unfreed: Option<CallValue>,
+    /// The call's value the last `NOT_*`, of it or of a word of it, read: live again if a
+    /// short `IF` drops the `NOT` (FTEF-34.16).
+    not_of_return: Option<CallValue>,
     /// Each copy of a call's value out of `RETURN`, in order.
     copies: Vec<Name>,
     /// The loops the statement is in, the innermost last; a `switch` is one for its `break`s.
@@ -154,16 +157,8 @@ impl Fteqcc<'_, '_> {
         self.body.origins.push((at, node.span.start));
         // One the statement before read word by word and freed not is copied out of `RETURN`
         // by this statement's `QCC_ClobberDef(NULL)`.
-        if let Some(words) = self.unfreed.take() {
-            self.push(BodyStatement {
-                a: Some(Name::Return),
-                b: Some(Name::Made(at)),
-                ..BodyStatement::bare(if words == VECTOR_WORDS {
-                    Op::StoreV
-                } else {
-                    Op::StoreF
-                })
-            });
+        if let Some(value) = self.unfreed.take() {
+            self.copy_return(value);
         }
         let Kind::Stmt(stmt) = node.kind else {
             return Err(Internal::Unlowered.into());

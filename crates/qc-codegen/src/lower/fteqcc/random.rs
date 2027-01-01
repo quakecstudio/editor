@@ -11,6 +11,7 @@ use qc_sema::tree::{Node, NodeId};
 use qc_sema::{Etype, SimpleType, Type};
 
 use super::Fteqcc;
+use super::call_value::CallValue;
 use super::constants::Val;
 use super::gap::{Gap, Lowered};
 use super::sizes::VECTOR_WORDS;
@@ -24,8 +25,6 @@ pub(super) struct Random {
     args: usize,
     /// Their type and its value's.
     of: SimpleType,
-    /// Its value's size.
-    words: u32,
 }
 
 impl Random {
@@ -40,16 +39,7 @@ impl Random {
             Op::Randv2 => (2, SimpleType::Vector),
             _ => return None,
         };
-        let words = match of {
-            SimpleType::Vector => VECTOR_WORDS,
-            _ => 1,
-        };
-        Some(Self {
-            op,
-            args,
-            of,
-            words,
-        })
+        Some(Self { op, args, of })
     }
 }
 
@@ -97,7 +87,10 @@ impl Fteqcc<'_, '_> {
         if !hexen2 {
             return Ok(made);
         }
-        self.live = Some(random.words);
+        self.returns(Some(CallValue::of(match random.of {
+            SimpleType::Vector => Etype::Vector,
+            _ => Etype::Float,
+        })));
         Ok(Name::Return)
     }
 
@@ -203,7 +196,7 @@ impl Fteqcc<'_, '_> {
             }
         }
         let Some(low) = low else {
-            self.live = Some(VECTOR_WORDS);
+            self.returns(Some(CallValue::of(Etype::Vector)));
             return Ok(Name::Return);
         };
         Ok(self.made(Op::AddV, Name::Return, low))

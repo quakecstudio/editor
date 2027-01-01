@@ -265,6 +265,24 @@ impl Effect {
             other => other,
         }
     }
+
+    /// Whether it is a block, which goes where the statement whose value it is goes.
+    #[must_use]
+    pub const fn is_block(self) -> bool {
+        matches!(self, Self::Block(_) | Self::BlockFor { .. })
+    }
+
+    /// The effect of a statement moved `by` statements on: the value a block is for moves too.
+    #[must_use]
+    pub const fn moved(self, by: u32) -> Self {
+        match self {
+            Self::BlockFor { value, words } => Self::BlockFor {
+                value: value.saturating_add(by),
+                words,
+            },
+            other => other,
+        }
+    }
 }
 
 /// One statement of a whole body as the semantic model generated it: its opcode and what each

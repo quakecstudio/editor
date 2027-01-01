@@ -843,6 +843,20 @@ name (QC-10.3), and nothing follows the name.
   writes the same for `==` and `%`. It writes no copy for `f() + 2`, where no call follows: `ADD_F`
   of the return global and the constant. `qc-codegen` does the same (FTE-18.13). The rerelease's
   `dog_bite` (`rerelease/monsters/rottweiler.qc`) sums `random() + random() + random()`.
+
+  The copy's statement depends on the type that the called function returns:
+
+  - a vector and a variant: `STORE_V`, of three words;
+  - an `__int64`, a `__uint64` and a `__double`, through a typedef or an enum too: `STORE_I64`, of
+    two words, or two `STORE_FLD` on a target without `STORE_I64` (FTEF-27.20);
+  - every other type: `STORE_F`, of one word.
+
+  The last item includes a struct, a union and an accessor type of any size. So a word of them past
+  the first is lost when a later call overwrites the return global. This compiler copies the same.
+  The temporary has all the words of the type. `vectors/dialect-fteqcc-rerelease/call-values.qc`
+  has a case for each type (DIFF-14.15). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_GetAliasTemp`, `QCC_ClobberDef`.
 - **FTE-18.6** A QC function with `...` copies the parameter slots after its named ones into a
   static array of 24 vectors, `__va_list`, as its first statements, for `va_arg` to read
   (`QCC_PR_ParseImmediateStatements`: `int maxvacount = 24;`, `va_list = QCC_PR_GetSRef(type_vector,
@@ -944,8 +958,8 @@ name (QC-10.3), and nothing follows the name.
   `QCC_PR_StatementFlags`, `QCC_CollapseStore`.
 - **FTE-18.13** A call's value is an alias of the return global (`QCC_GetAliasTemp`), read in place
   until a clobber copies it: `QCC_ClobberDef` copies every alias still referenced to a temporary of
-  its type (`STORE_F` or `STORE_V` from the return global) and points its later reads at the
-  temporary. The clobbers are:
+  its type, by the statement FTE-18.5 names, and points its later reads at the temporary. The
+  clobbers are:
   - Before a function call is generated (`QCC_ClobberDef(&def_ret)` and `QCC_LockActiveTemps` in
     `QCC_PR_GenerateFunctionCallSref`, after that call's argument stores).
   - Before a statement a caller asks for, a patched `IF`, `IFNOT` or `GOTO` (`if (outstatement)
@@ -961,6 +975,12 @@ name (QC-10.3), and nothing follows the name.
   - An assignment expression keeps its value readable (`QCC_StoreSRefToRef` with `readable`). So
     `while ((line = fgets(f)))` copies before its `IFNOT`, but a `for`'s condition reads the value
     itself.
+  - The two `STORE_FLD` that an `OP_STORE_I64` is written as (FTEF-27.20) do not free the alias. So
+    after `x = f();` of an `__int64` the next statement copies the value once more.
+  - A value stored to an array by its setter is still live when the setter is called, so the call
+    copies it, whether the program reads it again or not. An index that is still a call's value is
+    read by the store or the call, and is not copied. So `arr[f()] = x` copies nothing, and
+    `arr[f()] = g()` copies both.
   - A dropped `NOT` (FTEF-34.16) gives the alias back to the `IF` (`QCC_ForceUnFreeDef(var_a.sym)`).
     So `if (!f())` is `CALL0`, `STORE_F` of the return global to a temporary and `IF` of it.
   - The `^` emulation (FTE-19.12) frees only one of an operand's two references. So `seedval ^=

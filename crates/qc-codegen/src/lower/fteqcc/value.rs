@@ -322,7 +322,8 @@ impl Fteqcc<'_, '_> {
     fn sizeof_value(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Sizeof);
         let before = self.body.statements.len();
-        let (live, unfreed, copies) = (self.live, self.unfreed, self.copies.len());
+        let (returned, live, unfreed) = (self.returned, self.live, self.unfreed);
+        let copies = self.copies.len();
         for &child in &node.children {
             let child = self.node(child)?;
             if matches!(child.kind, Kind::Expr(_)) {
@@ -345,7 +346,7 @@ impl Fteqcc<'_, '_> {
                 .flat_map(|(index, statement)| statement.effects(StatementIndex::new(index)))
                 .map(|effect| (at, effect));
             self.body.effects.extend(made);
-            (self.live, self.unfreed) = (live, unfreed);
+            (self.returned, self.live, self.unfreed) = (returned, live, unfreed);
             self.copies.truncate(copies);
         }
         self.literal(node)

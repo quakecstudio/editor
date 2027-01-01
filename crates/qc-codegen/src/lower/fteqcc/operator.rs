@@ -15,6 +15,7 @@ use qc_sema::{
 };
 
 use super::Fteqcc;
+use super::call_value::CallValue;
 use super::constants::{Val, float_immediate, int_value, uint_value};
 use super::gap::{Gap, Lowered};
 use super::logic::{LOGIC, Taken};
@@ -495,7 +496,7 @@ impl Fteqcc<'_, '_> {
     /// first; a call's value read so is freed not, and the next statement copies it.
     fn by_word(&mut self, word_op: Op, (lhs, rhs): (Val, Val), gap: Gap) -> Lowered<Val> {
         if lhs.0 == Name::Return || rhs.0 == Name::Return {
-            self.unfreed = Some(VECTOR_WORDS);
+            self.unfreed = self.returned;
         }
         let first = self.next();
         self.body.effects.push((first, Effect::Block(VECTOR_WORDS)));
@@ -517,7 +518,7 @@ impl Fteqcc<'_, '_> {
     /// products' temporaries, so none of them is one of its words.
     fn cross(&mut self, (lhs, rhs): (Val, Val), gap: Gap) -> Lowered<Val> {
         if lhs.0 == Name::Return || rhs.0 == Name::Return {
-            self.unfreed = Some(VECTOR_WORDS);
+            self.unfreed = self.returned;
         }
         const FIRST_SUB: u32 = 2;
         let product = self.next().saturating_add(FIRST_SUB);
@@ -847,7 +848,7 @@ impl Fteqcc<'_, '_> {
             c,
             ..BodyStatement::bare(op)
         });
-        self.live = Some(1);
+        self.returns(Some(CallValue::of(Etype::Float)));
         Name::Return
     }
 }

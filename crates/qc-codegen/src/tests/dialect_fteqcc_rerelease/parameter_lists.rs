@@ -11,7 +11,7 @@ use qc_progs::opcode::Opcode::{
 use crate::ir::{Name, StatementIndex};
 use crate::tests;
 use crate::tests::fixtures::body_statements::Module;
-use crate::tests::fixtures::fteqcc::{names_of, opcodes, ops};
+use crate::tests::fixtures::fteqcc::{names_in, names_of, opcodes, ops};
 use crate::tests::fixtures::lowering::fteqcc_report;
 use crate::tests::{body, compile_fteqcc, fte_progs, global, immediate, st, string};
 
@@ -317,6 +317,174 @@ fn a_bare_return_returns_the_ret_local() {
     assert_eq!(returns, [ret, ret, ret]);
     assert_eq!(opcodes(&f), ops(&[IfNot, Return, Return, Return, Done]));
     assert_eq!(body(&p, "g")[0], st(Return, 0, 0, 0));
+}
+
+/// Functions of each type, and what takes their values.
+const CALLS: &str = "typedef struct { float a; float b; } two_t;\n\
+    float i, x; vector v; __int64 k; __uint64 u; two_t w; float arr[4];\n\
+    float() one = #1; vector() vec = #2; __int64() big = #3; __uint64() ubig = #4;\n\
+    two_t() pair = #5; void(float a, float b) take = #6;\n\
+    void(two_t a, two_t b, two_t c) pairs = #7; void(__int64 a, __int64 b) bigs = #8;\n";
+
+/// The statements of each body of `bodies` among [`CALLS`] for `target`, by their opcodes.
+fn check_bodies(target: &str, bodies: &[(&str, &[&str])]) {
+    for &(text, expected) in bodies {
+        let p = fte_progs(&format!(
+            "#pragma target {target}\n{CALLS}void() t = {{ {text} }};\n"
+        ));
+        assert_eq!(names_in(&p, "t"), expected, "{text} for {target}");
+    }
+}
+
+// spec FTE-18.13: a call's value an operator read word by word is copied by the next statement,
+// whichever operand it is, and nothing is copied when neither is one
+// spec FTEF-27.20: so is one stored as two words where the target lacks `OP_STORE_I64`
+// The statements are read from the pinned FTEQCC's progs of the same sources.
+#[test]
+fn a_call_value_read_in_words_is_copied_by_the_next_statement() {
+    let and = ["BITAND"; 3];
+    let cross = ["MUL_F", "MUL_F", "SUB_F"].repeat(3);
+    let of = |parts: &[&[&'static str]]| parts.concat();
+    for target in ["id", "fte_5768"] {
+        let read = |words: &[&'static str]| {
+            of(&[
+                &["CALL0"],
+                words,
+                &["STORE_V", "STORE_V", "CALL0", "STORE_F"],
+            ])
+        };
+        let own = |words: &[&'static str]| {
+            of(&[
+                &["CALL0", "STORE_F"],
+                words,
+                &["STORE_V", "CALL0", "STORE_F"],
+            ])
+        };
+        check_bodies(
+            target,
+            &[
+                ("v = vec() & v; x = one();", &read(&and)),
+                ("v = v & vec(); x = one();", &read(&and)),
+                ("x = one(); v = v & v; x = one();", &own(&and)),
+                ("v = vec() >< v; x = one();", &read(&cross)),
+                ("v = v >< vec(); x = one();", &read(&cross)),
+                ("x = one(); v = v >< v; x = one();", &own(&cross)),
+            ],
+        );
+    }
+    let split = of(&[&["CALL0"], &["STORE_FLD"; 4], &["CALL0", "STORE_F"]]);
+    check_bodies(
+        "id",
+        &[
+            ("k = big(); x = one();", &split),
+            ("u = ubig(); x = one();", &split),
+            (
+                "big(); k = k; x = one();",
+                &["CALL0", "STORE_FLD", "STORE_FLD", "CALL0", "STORE_F"],
+            ),
+            (
+                "w = pair(); x = one();",
+                &["CALL0", "STORE_F", "STORE_F", "CALL0", "STORE_F"],
+            ),
+        ],
+    );
+    let whole = ["CALL0", "STORE_I64", "CALL0", "STORE_F"];
+    check_bodies(
+        "fte_5768",
+        &[
+            ("k = big(); x = one();", &whole),
+            ("u = ubig(); x = one();", &whole),
+            ("w = pair(); x = one();", &whole),
+        ],
+    );
+}
+
+// spec FTE-18.5: a 64-bit value is copied by `OP_STORE_I64` where the target has it, and a
+// struct's copy, one word of it, has a temporary of all its words
+// The statements are read from the pinned FTEQCC's progs of the same sources.
+#[test]
+fn a_call_value_is_copied_to_a_temporary_of_its_words() {
+    check_bodies(
+        "fte_5768",
+        &[
+            (
+                "bigs(big(), big());",
+                &["CALL0", "STORE_I64", "CALL0", "CALL2H"],
+            ),
+            (
+                "bigs(k = big(), big());",
+                &["CALL0", "STORE_I64", "STORE_I64", "CALL0", "CALL2H"],
+            ),
+        ],
+    );
+    let p = fte_progs(&format!(
+        "#pragma target id\n{CALLS}void() t = {{ pairs(pair(), pair(), pair()); }};\n"
+    ));
+    assert_eq!(
+        names_in(&p, "t"),
+        [
+            "CALL0", "STORE_F", "CALL0", "STORE_F", "CALL0", "STORE_V", "STORE_V", "STORE_V",
+            "CALL3"
+        ]
+    );
+    let t = body(&p, "t");
+    assert_eq!(
+        t[3].b,
+        t[1].b + 2,
+        "the second copy is after the first's two words"
+    );
+}
+
+// spec FTE-18.13: an assignment's value that is no call's is read where it is
+// The statements are read from the pinned FTEQCC's progs of the same source.
+#[test]
+fn an_assignments_own_value_is_not_copied() {
+    check_bodies(
+        "id",
+        &[(
+            "one(); pairs(w = w, pair(), pair());",
+            &[
+                "CALL0", "STORE_F", "STORE_F", "CALL0", "STORE_F", "CALL0", "STORE_V", "STORE_V",
+                "STORE_V", "CALL3",
+            ],
+        )],
+    );
+}
+
+// spec FTE-18.13: the value stored to an array's element is copied before its setter is called,
+// and an index that is still a call's value is read where it is
+// The statements are read from the pinned FTEQCC's progs of the same sources.
+#[test]
+fn a_call_value_an_arrays_setter_takes_is_copied_first() {
+    check_bodies(
+        "id",
+        &[
+            ("arr[one()] = x;", &["CALL0", "STORE_F", "STORE_F", "CALL2"]),
+            (
+                "arr[one()] = one();",
+                &[
+                    "CALL0", "STORE_F", "CALL0", "STORE_F", "STORE_F", "STORE_F", "CALL2",
+                ],
+            ),
+            (
+                "take(arr[one()] = one(), one());",
+                &[
+                    "CALL0", "STORE_F", "CALL0", "STORE_F", "STORE_F", "STORE_F", "CALL2", "CALL0",
+                    "STORE_F", "STORE_F", "CALL2",
+                ],
+            ),
+        ],
+    );
+    check_bodies(
+        "h2",
+        &[
+            ("arr[one()] = x;", &["CALL0", "CALL2"]),
+            (
+                "x = arr[one()] = x; one();",
+                &["CALL0", "CALL2", "STORE_F", "CALL0"],
+            ),
+        ],
+    );
 }
 
 // spec FTE-18.13: a field argument's entity that is a call's value stays referenced until

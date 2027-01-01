@@ -7,8 +7,8 @@
 //! The get and set functions of an `accessor` type's members.
 
 use qc_progs::Op;
+use qc_sema::DefId;
 use qc_sema::tree::{Accessor, Constant, Expr, Kind, Node};
-use qc_sema::{DefId, Etype};
 
 use super::Fteqcc;
 use super::gap::{Gap, Lowered};
@@ -161,10 +161,8 @@ impl Fteqcc<'_, '_> {
             c,
             ..BodyStatement::bare(op)
         });
-        self.live = match index.etype(&called.ret).ok_or(gap)? {
-            Etype::Void => None,
-            etype => Some(etype.words()),
-        };
+        let returned = self.call_value(&called.ret).ok_or(gap)?;
+        self.returns(returned);
         Ok(())
     }
 }
