@@ -12,7 +12,7 @@
 use qs_bsp::{BSP_MAXLIGHTMAPS, Face, MipLevels};
 
 use super::*;
-use crate::fixtures::{MapSpec, bsp};
+use crate::fixtures::{MapSpec, bsp, plane};
 
 /// A texture of the file.
 #[derive(Clone, Copy)]
@@ -231,6 +231,79 @@ fn a_point_goes_onto_a_face_of_half_lifes() {
         onto(BspVersion::Valve, [48.0, 16.0, -5.0]),
         [48.0, 16.0, 0.0]
     );
+}
+
+/// The faces of a map of `version` whose floors of 64 are at each of `heights`.
+fn floors(version: BspVersion, heights: &[f32]) -> Surfaces {
+    let floor = Floor {
+        version,
+        ..Floor::default()
+    };
+    let mut bsp = floor.bsp();
+    let square = bsp.vertexes.clone();
+    (bsp.vertexes, bsp.edges) = (Vec::new(), vec![[0, 0]]);
+    (bsp.surfedges, bsp.planes) = (Vec::new(), Vec::new());
+    let face = bsp.faces.remove(0);
+    for (number, &height) in heights.iter().enumerate() {
+        let first = bsp.vertexes.len();
+        bsp.planes.push(plane([0.0, 0.0, 1.0], height, 2));
+        bsp.vertexes
+            .extend(square.iter().map(|&[x, y, _]| [x, y, height]));
+        for corner in 0..square.len() {
+            let next = (corner + 1) % square.len();
+            bsp.surfedges.push(i32::try_from(bsp.edges.len()).unwrap());
+            bsp.edges
+                .push([corner, next].map(|n| u32::try_from(first + n).unwrap()));
+        }
+        bsp.faces.push(Face {
+            planenum: number,
+            firstedge: first,
+            ..face
+        });
+    }
+    bsp.models[0].numfaces = heights.len();
+    Surfaces::new(&Arc::new(Shape::new(&bsp)), &bsp.models[0])
+}
+
+// spec FTEBI-20.5: the nearest face, and the first of two that are as near
+#[test]
+fn the_nearest_face_is_found() {
+    for version in [BspVersion::Bsp29, BspVersion::Valve] {
+        for (heights, z, expected) in [
+            (&[100.0, 101.0, 102.0][..], 100.75, 1),
+            (&[102.0, 101.0, 100.0], 100.25, 2),
+            (&[100.0, 104.0], 102.0, 0),
+            (&[-100.0, -104.0], -103.0, 1),
+        ] {
+            let found = floors(version, heights).nearest(Vec3::new(40.0, 20.0, z));
+            assert_eq!(found, Some(expected), "{version:?} {heights:?}");
+        }
+    }
+}
+
+// spec FTEBI-20.4: a point goes onto a face that is away from the origin
+#[test]
+fn a_point_goes_onto_a_face_that_is_high_up() {
+    let onto = |point: [f32; 3]| {
+        let surfaces = floors(BspVersion::Valve, &[100.0]);
+        let surface = surfaces.surface(0).unwrap();
+        surfaces.onto(surface, Vec3::from(point)).get()
+    };
+    assert_eq!(onto([48.0, 16.0, 110.0]), [48.0, 16.0, 100.0]);
+    assert_eq!(onto([80.0, 32.0, 90.0]), [64.0, 32.0, 100.0]);
+    assert_eq!(onto([-9.0, 32.0, 90.0]), [0.0, 32.0, 100.0]);
+}
+
+// spec FTEBI-20.3: a texture's axis that leans out of the face is laid onto it
+#[test]
+fn a_leaning_axis_is_laid_onto_the_face() {
+    let mut bsp = Floor::default().bsp();
+    bsp.texinfo[0].vecs = [[0.6, 0.0, 0.8, 0.0], [0.0, -0.6, 0.8, 0.0]];
+    let surfaces = Surfaces::new(&Arc::new(Shape::new(&bsp)), &bsp.models[0]);
+    let surface = surfaces.surface(0).unwrap();
+    let way = |attribute| surfaces.attribute(surface, 0, attribute).unwrap().get();
+    assert_eq!(way(Attribute::Across), [1.0, 0.0, 0.0]);
+    assert_eq!(way(Attribute::Up), [0.0, 1.0, 0.0]);
 }
 
 // spec FTEBI-20.5: no face

@@ -314,31 +314,87 @@ fn place() -> impl Strategy<Value = [f32; 3]> {
     [part.clone(), part.clone(), part]
 }
 
-/// The move past boxes at `places`, in a tree, ends as the nearest of them alone ends it. Two can be
-/// as far off with different fractions, since each is a 32nd short along its own plane: the move
-/// then has the fraction of one of them.
+/// Moves past boxes at `places`, in a tree, end as the nearest of them alone ends each: a box's, a
+/// capsule's, and those of both that stand still. Two can be as far off with different fractions,
+/// since each is a 32nd short along its own plane: the move then has the fraction of one of them.
 fn check_tree(places: &[[f32; 3]], start: [f32; 3], end: [f32; 3], wide: f32) {
     let brushes = boxes(places);
     let tree = read(list(0, &brushes)).remove(&0).unwrap();
-    let wide = Vec3::splat(wide);
-    let movement = moving(start, end, Bounds::new(-wide, wide));
-    let all = tree.passage(&movement, None);
-    let each: Vec<_> = (brushes.into_iter())
-        .map(|brush| one(brush).passage(&movement, None))
-        .collect();
-    let starts_solid = |passage: &Passage| passage.impact.trace.startsolid;
-    assert_eq!(starts_solid(&all), each.iter().any(starts_solid));
-    let truth = each.iter().map(|one| one.truth).fold(1.0, f32::min);
-    assert!(is_near(all.truth, truth), "{} and not {truth}", all.truth);
-    assert!(
-        (each.iter()).any(|one| is_near(one.truth, truth) && is_near(one.near, all.near)),
-        "no solid at {truth} stops the move at {}",
-        all.near
-    );
+    let each: Vec<_> = brushes.into_iter().map(one).collect();
+    let boxed = (MoverShape::Box, Vec3::splat(wide));
+    let round = (MoverShape::Capsule, Vec3::new(wide, wide, wide * 2.0));
+    for ((shape, half), end) in [(boxed, end), (round, end), (boxed, start), (round, start)] {
+        let movement = Movement {
+            shape,
+            ..moving(start, end, Bounds::new(-half, half))
+        };
+        let all = tree.passage(&movement, None);
+        let each = each.iter().map(|one| one.passage(&movement, None));
+        let each: Vec<_> = each.collect();
+        let starts_solid = |passage: &Passage| passage.impact.trace.startsolid;
+        assert_eq!(starts_solid(&all), each.iter().any(starts_solid));
+        let truth = each.iter().map(|one| one.truth).fold(1.0, f32::min);
+        assert!(is_near(all.truth, truth), "{} and not {truth}", all.truth);
+        assert!(
+            (each.iter()).any(|one| is_near(one.truth, truth) && is_near(one.near, all.near)),
+            "no solid at {truth} stops the move at {}",
+            all.near
+        );
+    }
     let is_in = places
         .iter()
         .any(|low| (low.iter().zip(start)).all(|(low, at)| (*low..=*low + 8.0).contains(&at)));
     assert_eq!(tree.contents_at(start.into()) == Contents::SOLID, is_in);
+}
+
+// spec FTEBI-47.3: a mover is where its box's middle is, whatever the box's corners are
+#[test]
+fn a_mover_is_around_the_middle_of_its_box() {
+    let solids = one(Listed::default());
+    let half = Vec3::new(4.0, 4.0, 12.0);
+    for shape in [MoverShape::Box, MoverShape::Capsule] {
+        let centred = along(&solids, 26.0, Bounds::new(-half, half), shape);
+        let up = Vec3::new(0.0, 0.0, 30.0);
+        let raised = along(&solids, -4.0, Bounds::new(up - half, up + half), shape);
+        assert!(
+            centred > 16.0 && is_near(centred, raised),
+            "{centred} {raised}"
+        );
+    }
+}
+
+// spec FTEBI-47.3: what touches a face is in the solid, unless it goes away from another
+#[test]
+fn a_move_along_a_face() {
+    let solids = one(Listed::default());
+    let trace = |start, end| solids.stop(&moving(start, end, point()), None).trace;
+    let on_top = [8.0, 8.0, 16.0];
+    let up = trace(on_top, [8.0, 8.0, 32.0]);
+    assert!(
+        up.startsolid && !up.allsolid,
+        "it starts on the face: {up:?}"
+    );
+    let out = trace([8.0; 3], on_top);
+    assert!(
+        out.startsolid && out.allsolid,
+        "it ends on the face: {out:?}"
+    );
+}
+
+// spec FTEBI-47.3: a move into an edge stops at the first of its two planes
+#[test]
+fn a_move_into_an_edge_meets_its_first_plane() {
+    let slopes = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    for (first, second) in [(slopes[0], slopes[1]), (slopes[1], slopes[0])] {
+        let solids = one(Listed {
+            planes: vec![(first, 12.0), (second, 12.0)],
+            ..Listed::default()
+        });
+        let movement = moving([20.0, 8.0, 20.0], [4.0, 8.0, 4.0], point());
+        let trace = solids.stop(&movement, None).trace;
+        assert!(is_near(trace.endpos.x(), 12.0 + 1.0 / 32.0));
+        assert_eq!(trace.plane.normal.get(), first);
+    }
 }
 
 // spec FTEBI-47.5: two brushes that are as far off, whose fractions differ
