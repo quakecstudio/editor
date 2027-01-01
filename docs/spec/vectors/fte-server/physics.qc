@@ -130,6 +130,10 @@ void() jumps =
 	self.angles = self.angles + '0 10 0';
 };
 
+void() lifts = { setorigin(self, self.origin + '0 0 8'); };
+
+void() turns = { self.angles = self.angles + '0 10 0'; };
+
 // A portal in the wall at the end of the room, which looks along x.
 entity() portal_on_the_wall =
 {
@@ -356,6 +360,22 @@ float() next_case =
 		other_one.flags = FL_ONGROUND;
 		other_one.groundentity = wall;
 		return 2;
+	case 48:
+	case 49:
+		// spec FTEBI-21.30: and so when it only moves, or only turns
+		case_name = "think push one way";
+		mover = wall;
+		setorigin(wall, '0 0 0');
+		wall.angles = '0 10 0';
+		wall.ltime = 0;
+		wall.nextthink = 0.02;
+		wall.think = case_number == 48 ? lifts : turns;
+		wall.movetype = MOVETYPE_PUSH;
+		wall.velocity = '0 0 0';
+		other_one = ball('272 288 100', MOVETYPE_FLY);
+		other_one.flags = FL_ONGROUND;
+		other_one.groundentity = wall;
+		return 2;
 	case 28:
 		// spec FTEBI-21.31: what cannot go stops it, and its clock with it
 		case_name = "blocked";
@@ -518,11 +538,40 @@ void(vector step, vector turn) pushed =
 };
 
 // Pushes what stands by the wall at the end of the room into that wall.
-void() squeezed =
+void(vector turn) squeezed =
 {
 	setorigin(wall, '185 0 0');
 	setorigin(other_one, '494 288 64');
-	pushed('20 0 0', '0 0 0');
+	other_one.angles = '0 0 0';
+	pushed('20 0 0', turn);
+};
+
+// What may be in the way of the wall, which turns by `turn`.
+void(vector turn) squeezes =
+{
+	// spec FTEBI-21.31: what cannot go stops it
+	setsize(other_one, '-16 -16 -24', '16 16 32');
+	squeezed(turn);
+	// spec FTEBI-21.33: but not what has no width, or is not solid, or when its skin is below 0
+	setsize(other_one, '0 0 0', '0 0 0');
+	squeezed(turn);
+	setsize(other_one, '-16 -16 -24', '16 16 32');
+	other_one.solid = SOLID_NOT;
+	squeezed(turn);
+	other_one.solid = SOLID_TRIGGER;
+	squeezed(turn);
+	print(vtos(other_one.mins), " ", vtos(other_one.maxs), "\n");
+	setsize(other_one, '-16 -16 -24', '16 16 32');
+	other_one.solid = SOLID_SLIDEBOX; wall.skin = -3;
+	squeezed(turn);
+	setsize(other_one, '0 0 0', '0 0 0');
+	squeezed(turn);
+	setsize(other_one, '-16 -16 -24', '16 16 32');
+	other_one.solid = SOLID_NOT;
+	squeezed(turn);
+	print(vtos(other_one.mins), " ", vtos(other_one.maxs), "\n");
+	other_one.solid = SOLID_SLIDEBOX;
+	wall.skin = 0;
 };
 
 // Pushes what stands at `at` from where the wall is at `from`.
@@ -550,6 +599,29 @@ void() nudges =
 	nudged('192 0 0', '496 288 119.95', '0.1 0 0', '0 0.001 0');
 	nudged('192 0 40', '496 288 40.05', '0.1 0 0', '0 0.001 0');
 	nudged('192 0 0', '496 335.7 64', '0.1 0 0', '0 0.001 0');
+	// spec FTEBI-21.31: what it takes from the floor is no longer on it
+	setorigin(wall, '0 0 -20');
+	setorigin(other_one, '305 288 24');
+	other_one.flags = FL_ONGROUND; other_one.groundentity = world;
+	pushed('8 0 0', '0 0 0');
+	// spec FTEBI-21.32: it meets what it turns into where it goes, and not where it was
+	setorigin(wall, '-200 0 0');
+	setorigin(other_one, '303 340 64');
+	pushed('200 20 0', '0 2 0');
+	setorigin(wall, '-200 0 0');
+	setorigin(other_one, '80 288 64');
+	pushed('200 20 0', '0 2 0');
+	// spec FTEBI-21.32: one that is no pusher takes only what is on it
+	wall.movetype = MOVETYPE_NOCLIP;
+	setorigin(other_one, '303 288 64');
+	other_one.flags = 0; other_one.groundentity = world;
+	pushed('8 0 0', '0 2 0');
+	setorigin(other_one, '272 288 120.5');
+	other_one.flags = FL_ONGROUND; other_one.groundentity = wall;
+	pushed('8 0 0', '0 2 0');
+	wall.movetype = MOVETYPE_PUSHPULL;
+	pushed('8 0 0', '0 2 0');
+	wall.movetype = MOVETYPE_PUSH;
 	remove(other_one);
 	other_one = world;
 };
@@ -578,21 +650,8 @@ void() pushes =
 	setorigin(other_one, '272 288 100');
 	other_one.flags = FL_ONGROUND; other_one.groundentity = wall;
 	pushed('400 0 0', '0 0 0');
-	// spec FTEBI-21.31: what cannot go stops it
-	setsize(other_one, '-16 -16 -24', '16 16 32');
-	squeezed();
-	// spec FTEBI-21.33: but not what has no width, or is not solid, or when its skin is below 0
-	setsize(other_one, '0 0 0', '0 0 0');
-	squeezed();
-	setsize(other_one, '-16 -16 -24', '16 16 32');
-	other_one.solid = SOLID_NOT;
-	squeezed();
-	print(vtos(other_one.mins), " ", vtos(other_one.maxs), "\n");
-	setsize(other_one, '-16 -16 -24', '16 16 32');
-	other_one.solid = SOLID_SLIDEBOX; wall.skin = -3;
-	squeezed();
+	squeezes('0 0 0'); squeezes('0 0.5 0');
 	setsize(other_one, '-4 -4 -4', '4 4 4'); other_one.solid = SOLID_BBOX;
-	wall.skin = 0;
 	setorigin(wall, '0 0 0');
 	// spec FTEBI-21.32: those that moved touch the triggers they are in
 	setorigin(other_one, '293 310 64');

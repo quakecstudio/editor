@@ -28,21 +28,55 @@
   blocked wall by mover
 0
  wall at 185 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 20 30 0 off wall 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 1
  wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 20 30 0 off wall 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 1
  wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 20 30 0 off wall 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+1
+ wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 \'0.000000 0.000000 -24.000000\' \'0.000000 0.000000 -24.000000\'
 1
  wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 20 30 0 off wall 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+1
+ wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+1
+ wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+\'-16.000000 -16.000000 -24.000000\' \'16.000000 16.000000 32.000000\'
+  blocked wall by mover
+0
+ wall at 185 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+1
+ wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+1
+ wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 495.8 287.9 63.88 speed 0 0 0 faces 0 0.5 0 off wall 0 0
+1
+ wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+\'0.000000 0.000000 -24.000000\' \'0.000000 0.000000 -24.000000\'
+1
+ wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+1
+ wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+1
+ wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+\'-16.000000 -16.000000 -24.000000\' \'16.000000 16.000000 32.000000\'
   mover touched by wall 0.0000 0 0 1 world
 1
  wall at 0 0 0 speed 0 0 0 faces 0 5 0 off world 0 0
- other at 293 310 64 speed 0 0 0 faces 20 30 0 off wall 0 0
+ other at 293 310 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 == nudges
 1
  wall at 8 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
@@ -76,6 +110,24 @@
 0
  wall at 192 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
  other at 496 335.7 64 speed 0 0 0 faces 0 0 0 off world 0 0
+1
+ wall at 8 0 -20 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 313 288 24 speed 0 0 0 faces 0 0 0 off world 0 0
+1
+ wall at 0 20 0 speed 0 0 0 faces 0 2 0 off world 0 0
+ other at 303 340 64 speed 0 0 0 faces 0 0 0 off world 0 0
+1
+ wall at 0 20 0 speed 0 0 0 faces 0 2 0 off world 0 0
+ other at 80 288 64 speed 0 0 0 faces 0 0 0 off world 0 0
+1
+ wall at 8 0 0 speed 0 0 0 faces 0 2 0 off world 0 0
+ other at 303 288 64 speed 0 0 0 faces 0 0 0 off world 0 0
+1
+ wall at 8 0 0 speed 0 0 0 faces 0 2 0 off world 0 0
+ other at 269.8 297.3 120.5 speed 0 0 0 faces 0 2 0 off wall 0 0
+1
+ wall at 8 0 0 speed 0 0 0 faces 0 2 0 off world 0 0
+ other at 269.8 297.3 120.5 speed 0 0 0 faces 0 2 0 off wall 0 0
 == toss
 toss at 103 101 58 speed 60 20 -40 faces 0.5 1 1.5 off world 0 0
 toss at 106 102 54 speed 60 20 -80 faces 1 2 3 off world 0 0
@@ -451,3 +503,13 @@ corner at 496 496 120 speed 300 200 0 faces 0 0 0 off world -1 -1
   mover touched by world 0.0000 -1 -0 -0 world
   mover touched by world 0.0000 -0 -1 -0 world
 corner at 496 496 118 speed 300 200 0 faces 0 0 0 off world -1 -1
+== think push one way
+think push one way at 0 0 8 speed 0 0 0 faces 0 10 0 off world 0 0
+ other at 272 288 108 speed 0 0 0 faces 0 0 0 on wall 0 0
+think push one way at 0 0 8 speed 0 0 0 faces 0 10 0 off world 0 0
+ other at 272 288 108 speed 0 0 0 faces 0 0 0 on wall 0 0
+== think push one way
+think push one way at 0 0 0 speed 0 0 0 faces 0 20 0 off world 0 0
+ other at 217.9 330.9 100 speed 0 0 0 faces 0 10 0 off wall 0 0
+think push one way at 0 0 0 speed 0 0 0 faces 0 20 0 off world 0 0
+ other at 217.9 330.9 100 speed 0 0 0 faces 0 10 0 off wall 0 0
