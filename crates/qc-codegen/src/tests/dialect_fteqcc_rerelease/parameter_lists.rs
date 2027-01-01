@@ -435,6 +435,22 @@ fn a_call_value_is_copied_to_a_temporary_of_its_words() {
     );
 }
 
+// spec FTE-18.13: an assignment's value that is no call's is read where it is
+// The statements are read from the pinned FTEQCC's progs of the same source.
+#[test]
+fn an_assignments_own_value_is_not_copied() {
+    check_bodies(
+        "id",
+        &[(
+            "one(); pairs(w = w, pair(), pair());",
+            &[
+                "CALL0", "STORE_F", "STORE_F", "CALL0", "STORE_F", "CALL0", "STORE_V", "STORE_V",
+                "STORE_V", "CALL3",
+            ],
+        )],
+    );
+}
+
 // spec FTE-18.13: the value stored to an array's element is copied before its setter is called,
 // and an index that is still a call's value is read where it is
 // The statements are read from the pinned FTEQCC's progs of the same sources.
