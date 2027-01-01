@@ -1103,6 +1103,7 @@ fn no_prediction_puts_the_view_where_the_server_last_had_it() {
     read(&mut client, 1.0, msg).unwrap();
     assert_eq!(qw(&client).prediction.simorg, Vec3::new(8.0, 16.0, 24.0));
     assert_eq!(qw(&client).prediction.simvel, Vec3::new(100.0, 0.0, 0.0));
+    assert_eq!(client.own_velocity(), Vec3::new(100.0, 0.0, 0.0));
 }
 
 // spec VIEW-5.1: QuakeWorld's eye is `cl.simorg` even when the own player has no model, as a

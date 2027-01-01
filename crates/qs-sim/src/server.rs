@@ -130,13 +130,19 @@ impl Server {
         }
     }
 
-    /// Empties what may be lost: the datagram that every client is sent, and each client's own.
-    pub(crate) fn clear_datagrams(&mut self) {
-        let clients = self.clients.iter_mut().map(|client| &mut client.datagram);
-        for datagram in clients.chain([&mut self.messages.datagram]) {
-            datagram.clear();
-            datagram.reset_overflow();
+    /// Empties each client's own datagram, once it is sent: a client that is not in the game yet
+    /// keeps its own (BUILTIN-18.48).
+    pub(crate) fn clear_own_datagrams(&mut self) {
+        for client in self.clients.iter_mut().filter(|slot| slot.is_spawned()) {
+            client.datagram.clear();
+            client.datagram.reset_overflow();
         }
+    }
+
+    /// `SV_ClearDatagram`: empties the datagram that every client is sent.
+    pub(crate) fn clear_datagram(&mut self) {
+        self.messages.datagram.clear();
+        self.messages.datagram.reset_overflow();
         // `qc-builtins` counts the datagram's bytes beside the sim's (NET-5.1).
         self.builtins.engine_mut().buffers.unreliable = 0;
     }

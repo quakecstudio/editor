@@ -347,9 +347,9 @@ impl World {
             // Host_ServerFrame (NET-1.2): frametime, the datagram cleared, then the clients'
             // moves, then the physics, then the messages.
             call.set_global("frametime", Slot::from_f32(double_to_float(frametime)));
-            // FTEBI-24.13: FTE has emptied the datagrams after it sent them.
+            // FTEBI-24.13: FTE has emptied the datagram after it sent it.
             if !call.server.builtins.engine().profile.starts_as_fte() {
-                call.server.clear_datagrams();
+                call.server.clear_datagram();
             }
         }
         // PHYS-10.7: `SV_CheckForNewClients`, each client asking to connect in slot order.
@@ -398,8 +398,9 @@ impl World {
         call.send_client_messages().map_err(WorldError::Frame)?;
         // The reliable datagram went out with the messages (NET-1.4).
         call.server.builtins.engine_mut().buffers.reliable = 0;
+        call.server.clear_own_datagrams();
         if call.server.builtins.engine().profile.starts_as_fte() {
-            call.server.clear_datagrams();
+            call.server.clear_datagram();
         }
         Ok(())
     }

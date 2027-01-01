@@ -20,7 +20,7 @@ use super::Delivery;
 use crate::builtins::{PARM0, PARM1};
 use crate::clients::{ClientId, SlotKind};
 use crate::messages::Message;
-use crate::protocol::WireCoord;
+use crate::protocol::{COORD16_SCALE, WireCoord};
 use crate::server::ServerCall;
 
 /// What one of the builtins writes.
@@ -229,7 +229,8 @@ impl ServerCall<'_, '_, '_> {
     /// Tells a developer of a coordinate that a message of eighths does not hold (FTEBI-24.11).
     fn check_coord(&mut self, place: f32) -> Result<(), RunError> {
         let eighths = match self.message_protocol().coord(place) {
-            WireCoord::Short(eighths) => eighths,
+            // FTE drops the rest here, where the message has the nearest one.
+            WireCoord::Short(_) => float_to_int(place * COORD16_SCALE),
             WireCoord::Short24(..) | WireCoord::Long(_) | WireCoord::Float(_) => return Ok(()),
         };
         if SHORTS.contains(&eighths) || !self.is_on("developer") {

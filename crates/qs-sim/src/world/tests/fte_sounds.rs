@@ -11,7 +11,8 @@ use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::{P, PLAYER_SIZE, Running, entity, ledge, quake_on, running_with};
 use crate::protocol::ProtocolVersion;
 use crate::world::quakeworld::tests::{
-    REPLY_FRAMES, checked_models, first, frames, quake_world_progs_with, settled_on, sign_on,
+    REPLY_FRAMES, checked_models, first, frames, quake_world_progs_with, second, settled_on,
+    sign_on,
 };
 use crate::{ClientId, LoadOptions};
 
@@ -277,6 +278,112 @@ fn a_client_hears_the_servers_own_sounds() {
         let options = played_by(GameProfile::new(Game::Hexen2, engine).unwrap());
         let run = hexen2_with(&hexen2_ledge(), &source, &thing, Vec::new(), options);
         assert!(is_heard(run), "{engine:?}");
+    }
+}
+
+// spec FTEBI-26.4: a sound that Hexen II's message has no room for has FTE's own
+#[test]
+fn a_sound_of_hexen2_that_does_not_fit() {
+    for (channel, more, message) in [
+        (3, "", &[6, 0, 3, 0, 1][..]),
+        (7, "", &[6, 0, 7, 0, 1]),
+        (8, "", &[55, 8, 0, 0, 8, 1]),
+        (3, ", 0", &[6, 0, 3, 0, 1]),
+        (3, ", 150", &[55, 128, 150, 3, 0, 1]),
+    ] {
+        let source = format!(
+            "string(string s) precache_sound = #19;\n\
+             void(entity e, float channel, string s, float volume, float fades{}) sing = #8;\n\
+             void() song = {{ sing(world, {channel}, \"a.wav\", 1, 1{more}); }};\n\
+             void() thing = {{ precache_sound(\"a.wav\"); self.think = song; \
+             self.nextthink = time + 1; }};\n",
+            if more.is_empty() { "" } else { ", float pitch" }
+        );
+        let options = played_by(GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap());
+        let thing = entity("thing", "0 0 0", "");
+        let mut run = hexen2_with(&hexen2_ledge(), &source, &thing, Vec::new(), options);
+        run.connect();
+        run.frames(15, 0.1).unwrap();
+        let sent = run.world.take_messages(ClientId::FIRST).packets.concat();
+        assert!(holds(&sent, message), "{channel}{more}");
+    }
+}
+
+// spec FTEBI-26.4: Hexen II's own message with a volume and an attenuation
+// spec FTEBI-26.1: an attenuation of 0 is an ordinary one
+#[test]
+fn a_quiet_sound_of_hexen2() {
+    let source = "string(string s) precache_sound = #19;\n\
+        void(entity e, float channel, string s, float volume, float fades) sing = #8;\n\
+        void() song = { sing(world, 3, \"a.wav\", 0.5, 0); };\n\
+        void() thing = { precache_sound(\"a.wav\"); self.think = song; \
+        self.nextthink = time + 1; };\n";
+    let options = LoadOptions {
+        settings: vec![("developer".to_owned(), "1".to_owned())],
+        ..played_by(GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap())
+    };
+    let thing = entity("thing", "0 0 0", "");
+    let mut run = hexen2_with(&hexen2_ledge(), source, &thing, Vec::new(), options);
+    run.connect();
+    run.frames(15, 0.1).unwrap();
+    let sent = run.world.take_messages(ClientId::FIRST).packets.concat();
+    assert!(holds(&sent, &[6, 3, 127, 0, 3, 0, 1]));
+    let said = String::from_utf8_lossy(&run.world.server.console_out).into_owned();
+    assert!(!said.contains("attenuation"), "{said}");
+}
+
+/// What a player of a QuakeWorld game and a spectator are sent by `call`, where the spectator
+/// says `watching` first.
+fn sent_in_quake_world(call: &str, watching: &str) -> [Vec<u8>; 2] {
+    let more = format!(
+        "string(string s) precache_sound = #19;\nentity(entity e) nextent = #47;\n\
+         void(entity e, float c, string s, float v, float a) sound = #8;\n\
+         void(entity e, float c, string s, float v, float a, float p, float f) flagged = #8;\n\
+         void() StartFrame = {{ local entity e; e = nextent(world); if (!e.frags) return; \
+         e.frags = 0; msg_entity = e; {call} }};"
+    );
+    let bytes = quake_world_progs_with("precache_sound(\"a.wav\");", &more);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let options = played_by(GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap());
+    let mut world = settled_on(&ledge(), &progs, 2, checked_models(), options);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    sign_on(&mut world, &progs, second(), "\\name\\s\\spectator\\1");
+    world.client_command(second(), watching);
+    frames(&mut world, &progs, REPLY_FRAMES);
+    for id in [first(), second()] {
+        drop(world.take_messages(id));
+    }
+    world.set_float_field(P, "frags", 1.0);
+    frames(&mut world, &progs, REPLY_FRAMES);
+    [first(), second()].map(|id| world.take_messages(id).packets.concat())
+}
+
+// spec FTEBI-26.4: QuakeWorld's own message, and FTE's for what that has no room for
+// spec FTEBI-26.5: the bit 8 of a channel is none of its number
+#[test]
+fn a_sound_of_quakeworld() {
+    for (call, message) in [
+        ("sound(world, 3, \"a.wav\", 1, 1);", &[6, 3, 0, 1][..]),
+        (
+            "sound(world, 3, \"a.wav\", 0.5, 2);",
+            &[6, 3, 0xc0, 127, 128, 1],
+        ),
+        ("sound(world, 11, \"a.wav\", 1, 1);", &[6, 3, 0, 1]),
+        ("sound(world, 18, \"a.wav\", 1, 1);", &[55, 8, 0, 0, 10, 1]),
+    ] {
+        let sent = sent_in_quake_world(call, "");
+        assert!(holds(&sent[0], message), "{call}");
+    }
+}
+
+// spec FTEBI-26.3: a sound for one client is for the spectator that follows it too
+#[test]
+fn a_sound_for_one_client_is_for_who_follows_it() {
+    let call = "flagged(world, 3, \"a.wav\", 1, 1, 0, 256);";
+    for (watching, is_heard) in [("ptrack 0", true), ("ptrack", false)] {
+        let sent = sent_in_quake_world(call, watching);
+        let heard = sent.map(|sent| holds(&sent, &[6, 3, 0, 1]));
+        assert_eq!(heard, [true, is_heard], "{watching}");
     }
 }
 

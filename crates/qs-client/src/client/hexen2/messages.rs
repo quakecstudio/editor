@@ -440,7 +440,11 @@ impl Client {
                     }
                 }
                 SVC_UPDATE_INV => h2.read_inventory(&mut r),
-                SVC_MOD_NAME | SVC_SKYBOX => {
+                SVC_MOD_NAME => {
+                    drop(r.string());
+                }
+                // FTE has the number for a message of its own (FTEBI-26.4).
+                SVC_SKYBOX if self.fteqw.is_none() => {
                     drop(r.string());
                 }
                 other => {

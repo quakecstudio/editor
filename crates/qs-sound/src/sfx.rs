@@ -53,6 +53,37 @@ const PLACE_ONE: f64 = 65536.0;
 /// The bits of a place that are after the point.
 const PLACE_FRACTION: i64 = 0xffff;
 
+/// The most moments that a sound is made to fit (SND-1.7): over 20 minutes of them.
+const MOST_MOMENTS: usize = 1 << 26;
+
+/// A sound that is longer than [`MOST_MOMENTS`] at the output's rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooLong {
+    moments: usize,
+}
+
+impl TooLong {
+    const fn checked(moments: usize) -> Result<usize, Self> {
+        if moments > MOST_MOMENTS {
+            Err(Self { moments })
+        } else {
+            Ok(moments)
+        }
+    }
+}
+
+impl fmt::Display for TooLong {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { moments } = self;
+        write!(
+            f,
+            "{moments} samples at the output's rate, more than {MOST_MOMENTS}"
+        )
+    }
+}
+
+impl std::error::Error for TooLong {}
+
 /// Whose rules the sounds and the channels follow.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SoundRules {
@@ -103,7 +134,7 @@ pub struct SoundData {
 
 impl SoundData {
     /// `ResampleSfx` of FTEQW: `recording` at `speed` moments per second (SND-7.2).
-    pub(crate) fn of_recording(recording: &Recording, speed: u32) -> Self {
+    pub(crate) fn of_recording(recording: &Recording, speed: u32) -> Result<Self, TooLong> {
         let channels = recording.channels.count();
         let scale = f64::from(speed) / f64::from(recording.rate);
         let held = match &recording.samples {
@@ -116,7 +147,7 @@ impl SoundData {
             let moments = f64::from(u32::try_from(moments).unwrap_or(u32::MAX));
             usize::try_from(double_to_long(moments * scale)).unwrap_or(0)
         };
-        let length = fit(held);
+        let length = TooLong::checked(fit(held))?;
         let fitting = Fitting {
             length,
             held,
@@ -129,7 +160,7 @@ impl SoundData {
             },
             whole: double_to_long(scale.floor()),
         };
-        Self {
+        Ok(Self {
             length,
             loopstart: recording.loopstart.map(fit),
             samples: match &recording.samples {
@@ -137,7 +168,7 @@ impl SoundData {
                 qs_wav::Samples::Sixteen(samples) => Samples::Sixteen(fitting.of(samples)),
             },
             channels: recording.channels,
-        }
+        })
     }
 
     /// The samples of the left and the right ear at `at`, as 16-bit ones; 0 past the end.
@@ -171,15 +202,18 @@ impl SoundData {
     ///
     /// `speed` is the output rate in samples per second; a `wav` with other than one channel
     /// is refused by [`SoundTable::load`], not here.
-    #[must_use]
-    pub fn resample(wav: &qs_wav::Sound<'_>, speed: u32) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// The sound would be too long (SND-1.7).
+    pub fn resample(wav: &qs_wav::Sound<'_>, speed: u32) -> Result<Self, TooLong> {
         let rate = int_to_float(wav.info.rate);
         let stepscale = rate / int_to_float(i32::try_from(speed).unwrap_or(i32::MAX));
         let count = |samples: i32| {
             let scaled = int_to_float(samples) / stepscale;
             usize::try_from(double_to_int(f64::from(scaled))).unwrap_or(0)
         };
-        let length = count(wav.info.samples);
+        let length = TooLong::checked(count(wav.info.samples))?;
         let loopstart = if wav.info.loopstart == qs_wav::WAV_NO_LOOP {
             None
         } else {
@@ -216,12 +250,12 @@ impl SoundData {
                 Samples::Sixteen(out)
             }
         };
-        Self {
+        Ok(Self {
             length,
             loopstart,
             samples,
             channels: Channels::One,
-        }
+        })
     }
 
     /// The number of samples.
@@ -498,10 +532,10 @@ impl SoundTable {
             SoundRules::Fteqw => {
                 let (data, loaded) = match read_fteqw(&mut self.read, &sfx.name) {
                     None => (None, Loaded::Missing),
-                    Some(Ok(recording)) => {
-                        let data = SoundData::of_recording(&recording, self.speed);
-                        (Some(data), Loaded::Data)
-                    }
+                    Some(Ok(recording)) => match SoundData::of_recording(&recording, self.speed) {
+                        Ok(data) => (Some(data), Loaded::Data),
+                        Err(why) => (None, Loaded::Refused(why.to_string())),
+                    },
                     Some(Err(why)) => (None, Loaded::Refused(why)),
                 };
                 sfx.data = data;
@@ -515,10 +549,13 @@ impl SoundTable {
             return;
         };
         match qs_wav::s_load_sound(&bytes) {
-            Ok(wav) => {
-                sfx.data = Some(SoundData::resample(&wav, self.speed));
-                sfx.loaded = Some(Loaded::Data);
-            }
+            Ok(wav) => match SoundData::resample(&wav, self.speed) {
+                Ok(data) => {
+                    sfx.data = Some(data);
+                    sfx.loaded = Some(Loaded::Data);
+                }
+                Err(why) => sfx.loaded = Some(Loaded::Refused(why.to_string())),
+            },
             Err(qs_wav::WavError::Stereo { .. }) => sfx.loaded = Some(Loaded::Stereo),
             Err(error) => sfx.loaded = Some(Loaded::Refused(error.to_string())),
         }
@@ -608,6 +645,13 @@ fn read_ogg(bytes: Vec<u8>) -> Result<Recording, OggError> {
         samples: qs_wav::Samples::Sixteen(samples),
         loopstart: None,
     })
+}
+
+/// The longest sound is not refused, and a longer one is (SND-1.7).
+#[cfg(test)]
+pub(crate) fn check_longest() {
+    assert_eq!(TooLong::checked(MOST_MOMENTS), Ok(MOST_MOMENTS));
+    assert!(TooLong::checked(MOST_MOMENTS + 1).is_err());
 }
 
 /// The resampler's fixed-point step agrees with its shift.

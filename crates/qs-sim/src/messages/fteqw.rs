@@ -155,7 +155,7 @@ impl ServerCall<'_, '_, '_> {
     /// id's first one does.
     fn message_protocol(&self) -> Protocol {
         match self.game() {
-            Game::QuakeWorld => Protocol::NETQUAKE,
+            Game::QuakeWorld => Protocol::NETQUAKE.written_by_fte(),
             Game::Quake | Game::Hexen2 => self.server.messages.protocol,
         }
     }

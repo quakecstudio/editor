@@ -236,6 +236,20 @@ fn hexen2_reads_its_own_commands() {
     }
 }
 
+// spec FTEBI-26.4: a client of FTE's server reads FTE's own message of a sound
+#[test]
+fn hexen2_reads_ftes_sound() {
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent).on_fteqw_server();
+    read(&mut c, serverinfo(19, 2, 0, None)).unwrap();
+    let message = [55, 8, 5, 0, 9, 1, 8, 0, 16, 0, 24, 0];
+    let events = read(&mut c, one(|m| m.write_bytes(&message))).unwrap();
+    let heard = events.iter().find_map(|event| match event {
+        Event::Sound(start) => Some((start.entity.get(), start.channel, start.origin)),
+        _ => None,
+    });
+    assert_eq!(heard, Some((5, 9, Vec3::new(1.0, 2.0, 3.0))));
+}
+
 // spec H2-18.2: the serverinfo reads the king of the hill after a deathmatch's game type
 // under a protocol above 18, sets the clients and loads the precaches
 #[test]

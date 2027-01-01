@@ -168,6 +168,9 @@ pub(crate) struct Hearing<'h> {
 pub(crate) struct Voices {
     voices: Vec<Voice>,
     ambient: [Voice; SND_NUM_AMBIENTS],
+    /// How loud each of them is before `volume`, `ambientlevels`: as floats, so that a short
+    /// frame's small steps add up.
+    ambient_levels: [f32; SND_NUM_AMBIENTS],
     speed: u32,
     pub(crate) settings: FteqwSoundSettings,
 }
@@ -195,7 +198,7 @@ impl Voice {
         let setting = if self.flags.has(SoundFlags::OWN_VOLUME) {
             settings.master_volume
         } else {
-            hearing.volume
+            hearing.volume * settings.master_volume
         };
         let loudness = int_to_float(self.master_vol);
         let both = |value: f32| {
@@ -307,6 +310,7 @@ impl Voices {
         Self {
             voices: Vec::new(),
             ambient: [Voice::default(); SND_NUM_AMBIENTS],
+            ambient_levels: [0.0; SND_NUM_AMBIENTS],
             speed,
             settings: FteqwSoundSettings::default(),
         }
@@ -315,6 +319,7 @@ impl Voices {
     pub(crate) fn stop_all(&mut self) {
         self.voices.clear();
         self.ambient = [Voice::default(); SND_NUM_AMBIENTS];
+        self.ambient_levels = [0.0; SND_NUM_AMBIENTS];
     }
 
     /// `SND_PickChannel`: the voice of `entity`'s `channel`, or a free one, or a new one.
@@ -488,14 +493,24 @@ impl Voices {
         self.voices.len().saturating_sub(1)
     }
 
-    /// The sounds of the listener's surroundings, and how loud each is before `volume`.
+    /// `S_UpdateAmbientSounds`: each of the listener's surroundings has a sound and how loud it
+    /// is to become, and gets there by at most `step`.
     pub(crate) fn surround(
         &mut self,
-        sounds: [(Option<SfxId>, i32); SND_NUM_AMBIENTS],
+        sounds: [(Option<SfxId>, f32); SND_NUM_AMBIENTS],
+        step: f64,
         hearing: Hearing<'_>,
     ) {
-        for (voice, (sfx, loudness)) in self.ambient.iter_mut().zip(sounds) {
-            let loudness = volume(int_to_float(loudness) * hearing.volume);
+        let setting = hearing.volume * self.settings.master_volume;
+        let ambients = self.ambient.iter_mut().zip(&mut self.ambient_levels);
+        for ((voice, level), (sfx, wanted)) in ambients.zip(sounds) {
+            if *level < wanted {
+                *level = double_to_float(f64::from(*level) + step).min(wanted);
+            } else if int_to_float(float_to_int(*level)) > wanted {
+                // FTE compares the whole part of the level here.
+                *level = double_to_float(f64::from(*level) - step).max(wanted);
+            }
+            let loudness = volume(int_to_float(float_to_int(*level)) * setting);
             voice.sfx = sfx;
             voice.rate = NORMAL_RATE;
             voice.flags = SoundFlags::LOOPED.with(SoundFlags::BOTH_EARS);

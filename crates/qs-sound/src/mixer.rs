@@ -339,6 +339,18 @@ pub struct Settings {
     pub loop_paint: LoopPaint,
 }
 
+impl Settings {
+    /// How loud a leaf's sound of `level` is to become (SND-4.3).
+    fn ambient_volume(&self, level: u8) -> f32 {
+        let volume = self.ambient_level * f32::from(level);
+        if volume < SND_AMBIENT_MIN_VOLUME {
+            0.0
+        } else {
+            volume
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -463,6 +475,14 @@ impl Mixer {
         if let Some(voices) = &mut self.voices {
             voices.settings = settings;
         }
+    }
+
+    /// `mastervolume`, which is a part of the music's volume too (SND-7.4); 1 in other engines.
+    #[must_use]
+    pub fn master_volume(&self) -> f32 {
+        self.voices
+            .as_ref()
+            .map_or(1.0, |voices| voices.settings.master_volume)
     }
 
     /// The sounds that follow their entities go to where `places` says these are (SND-7.5).
@@ -866,13 +886,6 @@ impl Mixer {
     /// `S_UpdateAmbientSounds`: the ambient channels follow the listener's leaf (SND-4.3);
     /// `frametime` is `host_frametime`.
     fn update_ambients(&mut self, leaf: ListenerLeaf, frametime: f64) {
-        let leaf = match leaf {
-            // FTEQW lets the sounds fade there.
-            ListenerLeaf::NoWorld | ListenerLeaf::Outside if self.voices.is_some() => {
-                ListenerLeaf::In([0; SND_NUM_AMBIENTS])
-            }
-            ListenerLeaf::NoWorld | ListenerLeaf::Outside | ListenerLeaf::In(_) => leaf,
-        };
         let levels = match leaf {
             ListenerLeaf::NoWorld => return,
             ListenerLeaf::In(levels) if self.settings.ambient_level != 0.0 => levels,
@@ -889,11 +902,9 @@ impl Mixer {
                 break;
             };
             channel.sfx = self.ambient_sfx.get(index).copied().flatten();
-            let level = levels.get(index).copied().unwrap_or(0);
-            let mut vol = self.settings.ambient_level * f32::from(level);
-            if vol < SND_AMBIENT_MIN_VOLUME {
-                vol = 0.0;
-            }
+            let vol = self
+                .settings
+                .ambient_volume(levels.get(index).copied().unwrap_or(0));
             // `chan->master_vol += host_frametime * ambient_fade.value`: an int plus a
             // double, stored in the int.
             let step = frametime * f64::from(self.settings.ambient_fade);
@@ -926,13 +937,10 @@ impl Mixer {
         output: &mut dyn Output,
     ) {
         self.listener = listener;
-        self.update_ambients(leaf, frametime);
         if self.voices.is_some() {
-            let mut sounds = [(None, 0); SND_NUM_AMBIENTS];
-            for (channel, sound) in self.channels.iter_mut().zip(&mut sounds) {
-                *sound = (channel.sfx.take(), channel.master_vol);
-            }
-            self.update_voices(sounds);
+            self.update_voices(leaf, frametime);
+        } else {
+            self.update_ambients(leaf, frametime);
         }
         let mut combine: Option<usize> = None;
         for i in SND_NUM_AMBIENTS..self.total_channels {
@@ -985,11 +993,21 @@ impl Mixer {
         self.mix(table, output);
     }
 
-    /// FTEQW's channels for this frame, `sounds` being those of the surroundings.
-    fn update_voices(&mut self, sounds: [(Option<SfxId>, i32); SND_NUM_AMBIENTS]) {
+    /// FTEQW's channels for this frame. The sounds of the surroundings fade where the listener is
+    /// in no leaf (SND-7.11).
+    fn update_voices(&mut self, leaf: ListenerLeaf, frametime: f64) {
+        let levels = match leaf {
+            ListenerLeaf::In(levels) => levels,
+            ListenerLeaf::NoWorld | ListenerLeaf::Outside => [0; SND_NUM_AMBIENTS],
+        };
+        let mut sounds = self.ambient_sfx.map(|sfx| (sfx, 0.0));
+        for ((_, volume), level) in sounds.iter_mut().zip(levels) {
+            *volume = self.settings.ambient_volume(level);
+        }
+        let step = frametime * f64::from(self.settings.ambient_fade);
         let (hearing, voices) = self.heard_by();
         if let Some(voices) = voices {
-            voices.surround(sounds, hearing);
+            voices.surround(sounds, step, hearing);
             voices.update(hearing);
         }
     }

@@ -270,6 +270,25 @@ fn a_multicast_reaches_the_clients_it_names() {
     }
 }
 
+// spec BUILTIN-18.48: what may be lost reaches a player that comes in, which FTE's server drops
+// (FTEBI-25.13)
+#[test]
+fn a_multicast_reaches_a_player_that_comes_in() {
+    let mut run = server(
+        "",
+        Spec {
+            clients: 0,
+            more: "void() ClientConnect = { WriteByte(4, 201); WriteByte(4, 202); \
+                   WriteByte(4, 203); \
+                   msg_entity = self; multicast('0 0 0', 6); };\n",
+            ..Spec::default()
+        },
+    );
+    assert_eq!(connect(&mut run), Some(id(0)));
+    run.frames(1, FRAME).unwrap();
+    assert!(holds(&sent(&mut run, id(0)), &[201, 202, 203]));
+}
+
 // spec BUILTIN-18.48: MULTICAST_INIT is kept in the signon buffer for the clients to come, and
 // msg_entity that is no client sends nothing
 #[test]

@@ -234,8 +234,12 @@ impl ServerMessages {
     /// Every buffer written in `protocol` from now on, at its sizes (NET-6.1); called before
     /// anything is written.
     pub(crate) fn set_protocol(&mut self, protocol: Protocol, profile: GameProfile) {
-        self.protocol = protocol;
         let is_fte = profile.starts_as_fte();
+        self.protocol = if is_fte {
+            protocol.written_by_fte()
+        } else {
+            protocol
+        };
         let sizes = BufferSizes::of(protocol);
         self.sizes = if is_fte { sizes.for_fte() } else { sizes };
         let overflow = if is_fte {

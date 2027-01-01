@@ -244,6 +244,31 @@ fn the_parts_of_a_message() {
     }
 }
 
+// spec FTEBI-24.14: a part that is not whole goes to the nearest step
+#[test]
+fn a_place_goes_to_the_nearest_eighth() {
+    let calls = "WriteString(2, \"<\"); WriteCoord(2, 10.1); WriteCoord(2, -10.1); \
+                 WriteAngle(2, 269.99); WriteString(2, \">\");";
+    let setup = Setup {
+        protocol: ProtocolVersion::NetQuake,
+        ..writing(calls)
+    };
+    let whole = [b"<\0", &[81, 0, 175, 255, 192][..], b">\0"].concat();
+    assert_eq!(who(&setup.sent(), &whole), ALL);
+}
+
+// spec FTEBI-24.11: the range is of the number before it goes to the nearest step
+#[test]
+fn a_coordinate_just_inside_the_range_has_no_warning() {
+    let setup = |calls| Setup {
+        protocol: ProtocolVersion::NetQuake,
+        settings: &[("developer", "1")],
+        ..writing(calls)
+    };
+    assert_eq!(setup("WriteCoord(2, 4095.95);").printed(), "");
+    assert_ne!(setup("WriteCoord(2, 4096);").printed(), "");
+}
+
 // spec FTEBI-24.11: a developer reads of a number that does not fit
 #[test]
 fn a_number_that_does_not_fit_is_cut() {
@@ -308,6 +333,23 @@ fn what_may_be_lost_is_lost_when_it_does_not_fit() {
     assert_eq!(sent(&fill(2)), ALL);
     assert_eq!(sent(&format!("{} multicast('0 0 0', 0);", fill(4))), NONE);
     assert_eq!(sent(&format!("{} multicast('0 0 0', 3);", fill(4))), ALL);
+}
+
+// spec FTEBI-2.3: what is for those who come in later has room for more than id's signon has
+#[test]
+fn a_long_message_waits_for_those_who_come_in() {
+    let more = format!(
+        "{WRITING}void() worldspawn = {{ float n; for (n = 0; n < 2500; n++) WriteLong(3, 7); \
+         WriteString(3, \"a mark\"); }};\n"
+    );
+    let setup = Setup {
+        more: &more,
+        protocol: ProtocolVersion::NetQuake,
+        ..Setup::default()
+    };
+    let mut told = setup.loaded();
+    told.enter();
+    assert_eq!(who(&told.sent(), MARK), ALL);
 }
 
 // spec FTEBI-24.13: what is written between two frames goes with the next

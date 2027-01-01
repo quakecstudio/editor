@@ -336,6 +336,62 @@ fn a_volume_follows_its_setting() {
     assert_eq!(ears.first().0, 0);
 }
 
+// spec SND-7.4: `mastervolume` is a part of every volume
+#[test]
+fn the_master_volume_is_in_every_sound() {
+    let mut ears = Ears::with(&[(STEADY, steady()), ("sound/ambience/water1.wav", steady())]);
+    assert_eq!(ears.mixer.master_volume().to_bits(), 1.0_f32.to_bits());
+    ears.mixer.set_fteqw_settings(FteqwSoundSettings {
+        master_volume: 0.0,
+        ..FteqwSoundSettings::default()
+    });
+    assert_eq!(ears.mixer.master_volume().to_bits(), 0);
+    let sound = ears.sound("steady.wav");
+    ears.play(sound);
+    assert_eq!(ears.first(), (0, 0));
+    ears.mixer.stop_all();
+    ears.mixer.precache_ambients(&mut ears.table);
+    ears.leaf = ListenerLeaf::In([255, 0, 0, 0]);
+    for _ in 0..50 {
+        assert_eq!(ears.first(), (0, 0));
+    }
+    ears.mixer.set_fteqw_settings(FteqwSoundSettings::default());
+    assert!(ears.first().0 > 0);
+}
+
+// spec SND-7.11: the surroundings are as loud after a second of short frames as of long ones
+#[test]
+fn the_surroundings_fade_in_at_any_frame_rate() {
+    let after_half_a_second = |frames: u32| {
+        let mut ears = Ears::with(&[("sound/ambience/water1.wav", steady())]);
+        ears.mixer.precache_ambients(&mut ears.table);
+        ears.leaf = ListenerLeaf::In([255, 0, 0, 0]);
+        let mut heard = Heard::default();
+        for _ in 0..frames {
+            ears.mixer.update(
+                &mut ears.table,
+                ears.listener,
+                ears.leaf,
+                0.5 / f64::from(frames),
+                &mut heard,
+            );
+        }
+        heard.0.last().unwrap().0
+    };
+    let usual = after_half_a_second(16);
+    assert!(usual > 1000, "{usual}");
+    let fast = after_half_a_second(128);
+    assert!((usual - fast).abs() * 16 <= usual, "{usual} {fast}");
+}
+
+// spec SND-1.7: a recording that would fill the memory is refused
+#[test]
+fn a_recording_that_is_too_slow_is_refused() {
+    let mut ears = Ears::with(&[("sound/slow.wav", wav(1, 1, &vec![1; 10_000], None))]);
+    let id = ears.table.precache("slow.wav").unwrap();
+    assert!(matches!(ears.table.loaded(id), Some(Loaded::Refused(_))));
+}
+
 // spec SND-7.5: a sound moves with its entity, and keeps its place without it.
 #[test]
 fn a_sound_follows_its_entity() {

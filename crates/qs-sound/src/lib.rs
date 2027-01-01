@@ -38,5 +38,5 @@ pub use output::{NullOutput, Output};
 pub use qc_edict::SoundEntity;
 pub use sfx::{
     Loaded, Reader, SND_MAX_NAME, SND_MAX_SFX, SamplePos, SfxId, SoundData, SoundError, SoundRules,
-    SoundTable, Width,
+    SoundTable, TooLong, Width,
 };

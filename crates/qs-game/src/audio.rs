@@ -555,7 +555,8 @@ impl Audio {
             Sink::Capture(captured) => captured,
         };
         // `BGM_Update` before `S_Update` (SND-6.2).
-        for message in self.music.update(&mut self.mixer, self.music_volume) {
+        let volume = self.music_volume * self.mixer.master_volume();
+        for message in self.music.update(&mut self.mixer, volume) {
             tracing::info!(%message, "music");
         }
         self.mixer

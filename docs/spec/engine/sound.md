@@ -66,6 +66,9 @@ the server clock (SND-5.5).
   `(b - 128) << 8`, a 16-bit one as its little-endian value; the output is the 16-bit value
   for width 2 and `sample >> 8` for width 1. With `stepscale == 1` and width 1 the output is
   `b - 128` directly, the same value.
+- **SND-1.7** Ours refuses a sound that would have more than 67,108,864 samples at the output rate.
+  At 48,000 samples a second that is over 20 minutes. A file says its own rate, so a small one with
+  a rate of 1 could take up all the memory. id's engine and FTEQW have no such check.
 
 ### Constants
 
@@ -347,7 +350,9 @@ a sample.
   - The sound of the entity that the player looks from has `int (master * s_localvolume * volume)`
     in both ears.
   - A sound with the flag 4, or of attenuation 0, has no `1 ± side`.
-  - A sound with the flag 16 has `mastervolume` for `volume`.
+  - A sound with the flag 16 does not have `volume`.
+
+  `mastervolume` is a factor of every sound's volume, and of the music's.
 - **SND-7.5** A sound with the flag 64 moves with its entity, and stays where it was when the entity
   is gone. With `s_doppler` other than 0, the rate of a sound that is not in the exceptions of
   SND-7.4 becomes `1 + s_doppler * speed / 9000`, held inside `s_doppler_min` and `s_doppler_max`.
@@ -363,4 +368,6 @@ a sample.
 - **SND-7.11** A sound of the map plays all the time, whether its file has a loop or not.
   `cl_staticsounds` is a part of its volume. It is mixed with the first channel that plays the same
   sound. The sounds of the listener's surroundings fade out when the listener is outside of the map.
+  How loud these are changes as in SND-4.3, but is kept with its fraction. So they fade as fast at
+  any frame rate.
   A sound of the client itself is as loud in both ears, and plays on channel 256 of no entity.

@@ -38,6 +38,8 @@ use crate::user_commands::atoi;
 /// From these up, a sound's one short does not hold its entity and channel.
 const LARGE_ENTITY: i32 = 8192;
 const QUAKEWORLD_ENTITY: i32 = 2048;
+/// The same for Hexen II's, whose short has a sign.
+const HEXEN2_ENTITY: i32 = 4096;
 const LARGE_CHANNEL: i32 = 8;
 const MOST_CHANNELS: i32 = 255;
 /// QuakeWorld's channel bit that asks for a reliable message, and what the bits about it are.
@@ -57,6 +59,8 @@ const FASTEST: f32 = 32767.0;
 const BYTE: f32 = 255.0;
 /// From this number up Hexen II's message has the number less this, and a bit that says so.
 const HEXEN2_SOUNDS: usize = 256;
+/// From this number up Hexen II's message has no room for it.
+const HEXEN2_MOST_SOUNDS: usize = 512;
 
 /// What of a sound is not in id's.
 #[derive(Clone, Copy, Debug, Default)]
@@ -105,6 +109,20 @@ enum Found {
 }
 
 impl Sent {
+    /// Whether the message of `game` itself has room for the sound (FTEBI-26.4).
+    fn fits(&self, game: Game) -> bool {
+        let entity = i32::try_from(self.entity).unwrap_or(i32::MAX);
+        let (most, parts) = match game {
+            Game::Quake => return true,
+            Game::Hexen2 if self.number >= HEXEN2_MOST_SOUNDS => return false,
+            Game::Hexen2 => (HEXEN2_ENTITY, SND_LARGESOUND),
+            Game::QuakeWorld => (QUAKEWORLD_ENTITY, 0),
+        };
+        self.channel < LARGE_CHANNEL
+            && entity < most
+            && self.mask() & !(SND_VOLUME | SND_ATTENUATION | parts) == 0
+    }
+
     /// `field_mask` of `SV_SoundMulticast`.
     fn mask(&self) -> i32 {
         let has = |is_so: bool, bit: i32| if is_so { bit } else { 0 };
@@ -229,19 +247,15 @@ const fn low(value: i32) -> u8 {
 impl ServerCall<'_, '_, '_> {
     /// The message of a sound (FTEBI-26.4).
     fn sound_message(&self, sound: &Sent) -> Vec<u8> {
-        let mask = sound.mask();
-        let entity = i32::try_from(sound.entity).unwrap_or(i32::MAX);
-        let is_plain = sound.channel < LARGE_CHANNEL
-            && entity < QUAKEWORLD_ENTITY
-            && mask & !(SND_VOLUME | SND_ATTENUATION) == 0;
+        let fits = sound.fits(self.game());
         self.message_of(|message| match self.game() {
             Game::Quake => {
                 message.write_byte(SVC_SOUND);
                 sound.write_extended(message);
             }
-            Game::Hexen2 => sound.write_hexen2(message),
-            Game::QuakeWorld if is_plain => sound.write_quake_world(message),
-            Game::QuakeWorld => {
+            Game::Hexen2 if fits => sound.write_hexen2(message),
+            Game::QuakeWorld if fits => sound.write_quake_world(message),
+            Game::Hexen2 | Game::QuakeWorld => {
                 message.write_byte(i32::from(SVC_SOUND_EXTENDED));
                 sound.write_extended(message);
             }
@@ -526,5 +540,112 @@ impl ServerCall<'_, '_, '_> {
             message.write_byte(attenuation);
         });
         self.share(MessageDest::Init, &message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qc_progs::Game;
+    use qs_units::Vec3;
+
+    use super::{Playing, Sent};
+
+    const SENT: Sent = Sent {
+        entity: 1,
+        channel: 1,
+        number: 1,
+        volume: 255,
+        attenuation: 1.0,
+        place: Vec3::ZERO,
+        velocity: Vec3::ZERO,
+        playing: Playing {
+            flags: 0,
+            rate: 1.0,
+            offset: 0,
+        },
+    };
+
+    // spec FTEBI-26.4: what QuakeWorld's and Hexen II's own messages have room for
+    #[test]
+    fn a_game_s_own_message_has_so_much_room() {
+        let fits = |sent: Sent| [Game::QuakeWorld, Game::Hexen2].map(|game| sent.fits(game));
+        for (sent, room) in [
+            (SENT, [true, true]),
+            (
+                Sent {
+                    volume: 9,
+                    attenuation: 2.0,
+                    ..SENT
+                },
+                [true, true],
+            ),
+            (Sent { channel: 7, ..SENT }, [true, true]),
+            (Sent { channel: 8, ..SENT }, [false, false]),
+            (
+                Sent {
+                    entity: 2047,
+                    ..SENT
+                },
+                [true, true],
+            ),
+            (
+                Sent {
+                    entity: 2048,
+                    ..SENT
+                },
+                [false, true],
+            ),
+            (
+                Sent {
+                    entity: 4095,
+                    ..SENT
+                },
+                [false, true],
+            ),
+            (
+                Sent {
+                    entity: 4096,
+                    ..SENT
+                },
+                [false, false],
+            ),
+            (
+                Sent {
+                    number: 255,
+                    ..SENT
+                },
+                [true, true],
+            ),
+            (
+                Sent {
+                    number: 256,
+                    ..SENT
+                },
+                [false, true],
+            ),
+            (
+                Sent {
+                    number: 511,
+                    ..SENT
+                },
+                [false, true],
+            ),
+            (
+                Sent {
+                    number: 512,
+                    ..SENT
+                },
+                [false, false],
+            ),
+            (
+                Sent {
+                    velocity: Vec3::new(1.0, 0.0, 0.0),
+                    ..SENT
+                },
+                [false, false],
+            ),
+        ] {
+            assert_eq!(fits(sent), room, "{sent:?}");
+        }
     }
 }

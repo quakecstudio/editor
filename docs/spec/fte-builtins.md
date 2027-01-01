@@ -81,6 +81,7 @@ them, a kind at a time. Until then `ex_localsound`, `ex_finaleFinished`, `ex_Che
 
   | The name | Its second name |
   | --- | --- |
+  | `bgmvolume` | `musicvolume` |
   | `com_fullgamename` | `fs_gamename` |
   | `com_protocolname` | `com_gamename` |
   | `fs_basepath` | `fs_basedir` |
@@ -94,9 +95,15 @@ them, a kind at a time. Until then `ex_localsound`, `ex_finaleFinished`, `ex_Che
   | `pm_edgefriction` | `edgefriction` |
   | `pm_stepheight` | `sv_stepheight` |
   | `pr_maxedicts` | `max_edicts` |
+  | `s_doppler` | `snd_doppler` |
+  | `s_doppler_max` | `snd_doppler_max` |
+  | `s_doppler_min` | `snd_doppler_min` |
+  | `s_localvolume` | `snd_localvolume` |
+  | `s_nominaldistance` | `snd_soundradius` |
   | `sv_gameplayfix_multiplethinks` | `sv_gameplayfix_multiplethinksperframe` |
   | `sv_nqplayerphysics` | `sv_nomsec` |
   | `sv_progs` | `progs` |
+  | `volume` | `s_volume` |
 - **FTEBI-2.10** `pr_maxedicts` is how many entities the next level has room for. Ours has room for 32000 at most
   (NET-6.12), where FTE has as many as the setting says.
 
@@ -821,6 +828,8 @@ has clients of the game's own kind only, so it writes a message once.
   The ones that write to everyone take only the value, and what they write may be lost.
 - **FTEBI-24.13** What a program writes to everyone between two frames, such as in `ConsoleCmd`, is sent with the next
   frame. id's server empties that buffer at the start of a frame, and FTE's empties it after sending.
+- **FTEBI-24.14** A coordinate in eighths goes to the nearest eighth, and an angle in one byte to the nearest of its 256
+  steps. A half goes away from 0. id's server drops the rest (NET-1.1).
 
 ## FTEBI-25 Texts for the players
 
@@ -883,7 +892,8 @@ has clients of the game's own kind only, so it writes a message once.
 - **FTEBI-26.4** The message has a set of bits for the parts that follow it. Volume 255 and attenuation 1 are left out.
   These parts are FTE's own: the flags that a client is told, a pitch in hundredths, a time in thousandths of a second,
   and a speed in eighths. A QuakeWorld message has no room for them, nor for a channel from 8 up, an entity from 2048 up
-  or a sound past number 255. FTE sends its own message, number 55, for those.
+  or a sound past number 255. FTE sends its own message, number 55, for those. Ours does the same where Hexen II's
+  message has no room: for FTE's own parts, a channel from 8 up, an entity from 4096 up or a sound past number 511.
 - **FTEBI-26.5** `sound` may be given a pitch, flags and an offset after the attenuation. In a QuakeWorld program
   without flags the bit 8 of the channel asks for a message that is not lost. The offset is a whole number of seconds,
   because FTE keeps it in an `int`.

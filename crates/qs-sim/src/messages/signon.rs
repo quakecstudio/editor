@@ -431,6 +431,7 @@ impl ServerCall<'_, '_, '_> {
     /// local client answered each stage at once, so the datagrams start with the next
     /// frame.
     pub(crate) fn begin(&mut self, client: ClientId) {
+        let is_fte = self.server.builtins.engine().profile.starts_as_fte();
         let Some(slot) = self.server.clients.get_mut(client) else {
             return;
         };
@@ -442,7 +443,9 @@ impl ServerCall<'_, '_, '_> {
             slot.send_message();
         }
         // FTEBI-25.13: what may be lost is, before the client is in the game.
-        slot.datagram.clear();
+        if is_fte {
+            slot.datagram.clear();
+        }
     }
 
     // ---- each frame (NET-1, NET-3, NET-4) ----
