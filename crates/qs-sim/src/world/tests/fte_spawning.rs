@@ -445,9 +445,10 @@ fn a_model_may_turn_to_any_side() {
         signon[at + YAW]
     };
     // What a level without such a model would have drawn next.
-    let drawn = load("").server.builtins.engine_mut().rng.next_rand();
+    let mut server = load("").server;
+    let drawn = server.builtins.engine_mut().rng.next_rand();
     let side = f64::from(drawn) / 32767.0 * 360.0;
-    let mut sent = Message::new(1, Overflow::Fatal);
+    let mut sent = Message::new(1, Overflow::Fatal).with_protocol(server.messages.protocol);
     sent.write_angle(double_to_float(side));
     assert_ne!(sent.bytes(), [0], "a side that tells a turn from none");
     assert_eq!([yaw("-1")], sent.bytes());
