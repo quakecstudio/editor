@@ -158,7 +158,7 @@ impl Fteqcc<'_, '_> {
         }
         if self.set_by_function(target)? {
             // FTEF-19.78: the assignment's value is the value stored, read again.
-            return self.array_set((node, target), value, (store, used), cast);
+            return self.array_set((node, target), value, store, cast);
         }
         let target = self.assigned_place(target)?;
         let read = self.value(value)?;
