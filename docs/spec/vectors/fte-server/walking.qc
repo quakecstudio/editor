@@ -74,9 +74,18 @@ void() drops =
 	cvar_set("sv_gameplayfix_droptofloorstartsolid", "0");
 	stands('370 440 40', 0); told("no second try", droptofloor());
 	cvar_set("sv_gameplayfix_droptofloorstartsolid", "1");
+	// with the setting, and not when it falls another way
+	cvar_set("sv_gameplayfix_droptofloorstartsolid", "1");
+	stands('370 440 40', 0); told("second try", droptofloor());
+	stands('100 100 200', 0); told("first try", droptofloor());
+	setsize(monster, '-16 -40 -24', '24 16 30');
+	stands('370 440 40', 0); told("lopsided", droptofloor());
+	setsize(monster, '-16 -16 -24', '16 16 32');
 	monster.gravitydir = '1 0 0';
 	stands('400 100 100', 0); told("sideways", droptofloor());
+	stands('505 440 90', 0); told("sideways stuck", droptofloor());
 	monster.gravitydir = '0 0 0';
+	cvar_set("sv_gameplayfix_droptofloorstartsolid", "0");
 };
 
 void(string s, vector at) bottom =
@@ -98,6 +107,59 @@ void() bottoms =
 	monster.gravitydir = '-1 0 0';
 	bottom("the other", '16 100 100'); bottom("off that", '60 100 100');
 	monster.gravitydir = '0 0 0';
+};
+
+// A foot over a ledge, which is the top of the wall, `height` over the floor.
+void(float height, float over) ledge =
+{
+	setorigin(wall, [0, 0, height - 96]);
+	setsize(monster, '-24 -24 -24', '24 24 32');
+	bottom(sprintf("ledge %g %g", height, over), [272, 288, height + 24 + over]);
+	setsize(monster, '-16 -16 -24', '16 16 32');
+	setorigin(wall, '0 0 0');
+};
+
+void() feet =
+{
+	print("== feet\n");
+	// spec FTEBI-22.5: how far each corner is below the middle
+	bottom("over the step", '440 440 93'); bottom("half off", '390 440 93');
+	ledge(10, 5); ledge(17, 2); ledge(19, 2); ledge(17, 12); ledge(19, 12); ledge(25, 5);
+	setsize(monster, '-40 -16 -24', '8 16 32');
+	bottom("its middle is off", '395 440 90'); bottom("its middle is on", '430 440 90');
+	setsize(monster, '-16 -16 -24', '16 16 32');
+	// spec FTEBI-22.5: each way that it can stand
+	monster.gravitydir = '0 1 0';
+	bottom("along y", '200 496 100'); bottom("off y", '200 440 100'); bottom("near y", '200 475 100');
+	monster.gravitydir = '0 -1 0';
+	bottom("back along y", '200 16 100'); bottom("off back", '200 70 100'); bottom("near back", '200 38 100');
+	monster.gravitydir = '1 0 0';
+	bottom("along x", '496 100 100'); bottom("near x", '485 100 100');
+	monster.gravitydir = '-1 0 0';
+	bottom("near back x", '20 100 100');
+	monster.gravitydir = '0 0.70710678 -0.70710678';
+	bottom("between y and z", '200 200 24'); bottom("and at the wall", '200 496 100');
+	monster.gravitydir = '0.70710678 0 -0.70710678';
+	bottom("between x and z", '200 200 24'); bottom("and at its wall", '496 200 100');
+	monster.gravitydir = '0.70710678 0.70710678 0';
+	bottom("between x and y", '200 496 100'); bottom("and at the other", '496 200 100');
+	monster.gravitydir = '0 0 0';
+};
+
+void() low_roofs =
+{
+	print("== low roofs\n");
+	// spec FTEBI-22.6: it goes under what it would meet if it were a step higher
+	setorigin(wall, '0 0 30'); walks('240 288 24', FL_ONGROUND, 0, 10);
+	setorigin(wall, '0 0 20'); walks('240 288 24', FL_ONGROUND, 0, 10);
+	setorigin(wall, '0 0 30'); walks('240 288 40', FL_ONGROUND, 0, 10);
+	setorigin(wall, '0 0 24'); walks('250 288 40', FL_ONGROUND, 0, 10);
+	// up a stair that is no higher than a step, and onto what it stands on then
+	setorigin(wall, '0 0 -80'); walks('236 288 24', FL_ONGROUND, 0, 10);
+	walks('262 288 40', FL_ONGROUND, 0, 10);
+	walks('262 288 40', FL_ONGROUND | FL_PARTIALGROUND, 0, 10);
+	setorigin(wall, '0 0 -76'); walks('236 288 24', FL_ONGROUND, 0, 10);
+	setorigin(wall, '0 0 0');
 };
 
 void() steps =
@@ -157,6 +219,74 @@ void(vector at, float yaw) goes =
 	told("goal", 0);
 };
 
+// The same for a monster that turns in one step, towards a goal at `goal`.
+void(string s, vector at, float yaw, vector goal) chases =
+{
+	setorigin(enemy_of_it, goal);
+	stands(at, FL_ONGROUND);
+	monster.ideal_yaw = yaw;
+	movetogoal(10);
+	told(s, 0);
+};
+
+// And for one that flies along a wall. How often it turns is drawn, which changes how its angles
+// round, so they are not told.
+void(string s, vector at, float yaw, vector goal) flies_along =
+{
+	setorigin(enemy_of_it, goal);
+	stands(at, FL_FLY);
+	monster.ideal_yaw = yaw;
+	movetogoal(10);
+	print(s, sprintf(" %.4v %g", monster.origin, monster.ideal_yaw), "\n");
+};
+
+void() ways =
+{
+	local entity post = spawn();
+	print("== ways\n");
+	// spec FTEBI-22.9: where it cannot go on, it goes straight to its goal
+	setsize(enemy_of_it, '0 0 0', '0 0 0');
+	monster.goalentity = enemy_of_it; monster.enemy = world;
+	monster.yaw_speed = 360; monster.angles = '0 0 0';
+	chases("north west", '490 200 24', 0, '200 350 24');
+	chases("south west", '490 200 24', 0, '200 50 24');
+	chases("north east", '22 200 24', 180, '400 350 24');
+	chases("south east", '22 200 24', 180, '400 50 24');
+	chases("west", '200 490 24', 90, '50 490 24');
+	chases("east", '200 490 24', 90, '350 495 24');
+	chases("south", '490 200 24', 0, '490 50 24');
+	chases("north", '490 200 24', 0, '485 350 24');
+	// spec FTEBI-22.9: along the axis that it is further off on, when something is in the way
+	post.solid = SOLID_BBOX;
+	setsize(post, '0 0 0', '16 16 60');
+	setorigin(post, '118.5 118.5 0');
+	chases("north first", '100 100 24', 45, '200 350 24');
+	setorigin(post, '118.5 65.5 0');
+	chases("south first", '100 100 24', 315, '140 10 24');
+	remove(post);
+	// spec FTEBI-22.8: it turns towards it by its speed, and steps once it faces it within 45 degrees
+	monster.yaw_speed = 100;
+	monster.angles = '0 0 0';
+	chases("turned enough", '490 200 24', 0, '200 350 24');
+	monster.yaw_speed = 89;
+	monster.angles = '0 0 0';
+	chases("not turned enough", '490 200 24', 0, '200 350 24');
+	monster.yaw_speed = 90;
+	monster.angles = '0 0 0';
+	chases("just", '490 200 24', 0, '200 350 24');
+	// spec FTEBI-22.9: along a wall that it stands on
+	monster.yaw_speed = 360;
+	monster.angles = '0 0 0';
+	monster.gravitydir = '1 0 0';
+	setsize(monster, '-16 -16 -16', '16 16 16');
+	flies_along("on a wall", '490 495 17', 45, '490 200 200');
+	flies_along("up it", '490 495 17', 45, '490 495 200');
+	flies_along("along it", '490 495 17', 45, '490 200 17');
+	setsize(monster, '-16 -16 -24', '16 16 32');
+	monster.gravitydir = '0 0 0';
+	monster.angles = '0 0 0';
+};
+
 void() goals =
 {
 	print("== movetogoal\n");
@@ -186,7 +316,7 @@ void() goes_on =
 	monster.solid = SOLID_SLIDEBOX;
 	monster.movetype = MOVETYPE_STEP;
 	setsize(monster, '-16 -16 -24', '16 16 32');
-	drops(); bottoms(); steps(); goals();
+	drops(); bottoms(); feet(); steps(); low_roofs(); goals(); ways();
 	remove(monster); remove(enemy_of_it);
 	self = world;
 	test_frames = 0;

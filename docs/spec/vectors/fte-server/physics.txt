@@ -4,6 +4,11 @@
 0.0000 197.3 109.7 4.031 0 0 1 world 100 100 60 200 20 100
 0.0000 197.3 109.7 4.031 0 0 1 world 100 100 60 200 20 100
 0.0000 100 100 204 -0 -0 -1 world 100 100 60 0 0 9000
+0.0000 192 109.2 58.03 -1 -0 -0 other one 100 100 60 200 20 200
+0.0000 192 109.2 58.03 -1 -0 -0 other one 100 100 60 200 20 200
+0.0000 100 100 4.031 0 0 1 world 100 100 60 0 0 900
+0.0000 100 100 142 -0 -0 -1 other one 100 100 60 0 0 900
+0.0000 100 100 4.031 0 0 1 world 100 100 60 0 0 900
 == pushmove
 1
  wall at 8 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
@@ -34,10 +39,43 @@
 1
  wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
  other at 494 288 64 speed 0 0 0 faces 20 30 0 off wall 0 0
-  mover touched by wall 0.0000 -0 -0 -1 world
+  mover touched by wall 0.0000 0 0 1 world
 1
  wall at 0 0 0 speed 0 0 0 faces 0 5 0 off world 0 0
  other at 293 310 64 speed 0 0 0 faces 20 30 0 off wall 0 0
+== nudges
+1
+ wall at 8 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 312 288 64 speed 0 0 0 faces 0 0 0 off world 0 0
+  blocked wall by other one
+0
+ wall at 0 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 303.8 288 64 speed 0 0 0 faces 0 0 0 off world 0 0
+1
+ wall at 0 3 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 272 339 64 speed 0 0 0 faces 0 0 0 off world 0 0
+1
+ wall at 0 -3 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 272 237 64 speed 0 0 0 faces 0 0 0 off world 0 0
+1
+ wall at 3 4 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 307 340.1 64 speed 0 0 0 faces 0 0 0 off world 0 0
+1
+ wall at 192.1 0 0 speed 0 0 0 faces 0 0.001 0 off world 0 0
+ other at 496 336.1 64.12 speed 0 0 0 faces 0 0.001 0 off world 0 0
+1
+ wall at 192.1 0 0 speed 0 0 0 faces 0 0.001 0 off world 0 0
+ other at 496 239.9 64.12 speed 0 0 0 faces 0 0.001 0 off world 0 0
+1
+ wall at 192.1 0 0 speed 0 0 0 faces 0 0.001 0 off world 0 0
+ other at 496 288.1 120.1 speed 0 0 0 faces 0 0.001 0 off world 0 0
+1
+ wall at 192.1 0 40 speed 0 0 0 faces 0 0.001 0 off world 0 0
+ other at 496 288.1 39.92 speed 0 0 0 faces 0 0.001 0 off world 0 0
+  blocked wall by other one
+0
+ wall at 192 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 496 335.7 64 speed 0 0 0 faces 0 0 0 off world 0 0
 == toss
 toss at 103 101 58 speed 60 20 -40 faces 0.5 1 1.5 off world 0 0
 toss at 106 102 54 speed 60 20 -80 faces 1 2 3 off world 0 0
@@ -107,20 +145,20 @@ bouncemissile at 464 101.2 60 speed -400 20 0 faces 0 0 0 off world -1 1
 bouncemissile at 444 102.2 60 speed -400 20 0 faces 0 0 0 off world -1 1
 bouncemissile at 424 103.2 60 speed -400 20 0 faces 0 0 0 off world -1 1
 == gravitydir
-gravitydir at 401 100.5 60 speed 20 10 0 faces 0 0 0 off world 0 0
-gravitydir at 403 101 60 speed 40 10 0 faces 0 0 0 off world 0 0
-gravitydir at 406 101.5 60 speed 60 10 0 faces 0 0 0 off world 0 0
-gravitydir at 410 102 60 speed 80 10 0 faces 0 0 0 off world 0 0
-gravitydir at 415 102.5 60 speed 100 10 0 faces 0 0 0 off world 0 0
-gravitydir at 421 103 60 speed 120 10 0 faces 0 0 0 off world 0 0
-gravitydir at 428 103.5 60 speed 140 10 0 faces 0 0 0 off world 0 0
-gravitydir at 436 104 60 speed 160 10 0 faces 0 0 0 off world 0 0
-gravitydir at 445 104.5 60 speed 180 10 0 faces 0 0 0 off world 0 0
-gravitydir at 455 105 60 speed 200 10 0 faces 0 0 0 off world 0 0
-gravitydir at 466 105.5 60 speed 220 10 0 faces 0 0 0 off world 0 0
-gravitydir at 478 106 60 speed 240 10 0 faces 0 0 0 off world 0 0
-gravitydir at 484 106.2 60 speed 0 0 0 faces 0 0 0 on world -1 1
-gravitydir at 484 106.2 60 speed 0 0 0 faces 0 0 0 on world -1 1
+gravitydir at 401 100.5 60 speed 20 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 403 101 60 speed 40 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 406 101.5 60 speed 60 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 410 102 60 speed 80 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 415 102.5 60 speed 100 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 421 103 60 speed 120 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 428 103.5 60 speed 140 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 436 104 60 speed 160 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 445 104.5 60 speed 180 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 455 105 60 speed 200 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 466 105.5 60 speed 220 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 478 106 60 speed 240 10 0 faces 0 0 0 off world 0 0 falls 1 0 0
+gravitydir at 484 106.2 60 speed 0 0 0 faces 0 0 0 on world -1 1 falls 1 0 0
+gravitydir at 484 106.2 60 speed 0 0 0 faces 0 0 0 on world -1 1 falls 1 0 0
 == missile
 missile at 150 100 60 speed 1000 0 0 faces 0 0 0 off world 0 0
  other at 200 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
@@ -243,11 +281,11 @@ portal at 294.5 209 60 speed -40 800 0 faces 10 110 0 off world 0 0
   axes 800 40 -40 29 1.45 -1.45 0 0 -1
   through other one 300 100 59.5 -10 20 0
   axes 0.925 0.337 0.174 0.342 -0.94 -0 -0.163 -0.0594 0.985
-portal slide at 298.5 129 58 speed -40 800 -40 faces 10 110 -0 off world -1 1
+portal slide at 298.5 129 58 speed -40 800 -40 faces 10 110 -0 off world -1 1 falls 0 0 -1
  other at 511 100 60 speed 0 0 0 faces 0 180 0 off world 0 0
-portal slide at 296.5 169 54 speed -40 800 -80 faces 10 110 -0 off world -1 -1
+portal slide at 296.5 169 54 speed -40 800 -80 faces 10 110 -0 off world -1 -1 falls 0 0 -1
  other at 511 100 60 speed 0 0 0 faces 0 180 0 off world 0 0
-portal slide at 294.5 209 48 speed -40 800 -120 faces 10 110 -0 off world -1 -1
+portal slide at 294.5 209 48 speed -40 800 -120 faces 10 110 -0 off world -1 -1 falls 0 0 -1
  other at 511 100 60 speed 0 0 0 faces 0 180 0 off world 0 0
 == push
 push at 5 0 0 speed 100 0 0 faces 0 0 0 off world 0 0
@@ -277,3 +315,139 @@ pushpull at 5 0 0 speed 100 0 0 faces 0 1 0 off world 0 0
 fast at 115 123.4 60 speed 300 468.2 0 faces 0 0 0 off world 0 0
 == fast parts
 fast parts at 125 125 60 speed 500 500 0 faces 0 0 0 off world 0 0
+== fast parts back
+fast parts back at 375 375 60 speed -500 -500 0 faces 0 0 0 off world 0 0
+== portal hit
+  through other one 491 100 60 0 0 0
+  axes 4e+03 40 0 189 1.89 0 0 0 -1
+  through other one 300 100 60 -0 0 0
+  axes 1 0 0 0 -1 -0 0 -0 1
+  mover touched by wall 0.7547 -0 -1 -0 wall
+portal hit at 298.6 240 60 speed -40 0 0 faces 0 90 -0 off world -1 1
+ other at 511 100 60 speed 0 0 0 faces 0 180 0 off world 0 0
+portal hit at 296.6 240 60 speed -40 0 0 faces 0 90 0 off world -1 1
+ other at 511 100 60 speed 0 0 0 faces 0 180 0 off world 0 0
+== portal slide on
+  through other one 491 102 59.9 0 0 0
+  axes 4e+03 900 -40 189 42.5 -1.89 0 0 -1
+  through other one 300 100 59.9 -0 0 0
+  axes 1 0 0 0 -1 -0 0 -0 1
+  mover touched by wall 0.7405 -0 -1 -0 wall
+portal slide on at 257.5 240 58 speed -900 0 -40 faces 0 90 -0 off world -1 1
+ other at 511 100 60 speed 0 0 0 faces 0 180 0 off world 0 0
+portal slide on at 212.5 240 54 speed -900 0 -80 faces 0 90 -0 off world -1 -1
+ other at 511 100 60 speed 0 0 0 faces 0 180 0 off world 0 0
+== still
+  other one entered by mover
+still at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+  other one entered by mover
+still at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+== still
+still at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+still at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+== still
+still at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+still at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 100 100 60 speed 0 0 0 faces 0 0 0 off world 0 0
+== trapped
+trapped at 273 288 62 speed 0 0 0 faces 0 0 0 on wall -1 1
+trapped at 273 288 62 speed 0 0 0 faces 0 0 0 on wall -1 1
+== a trigger trapped
+a trigger trapped at 273 288 62 speed 20 0 -40 faces 0 0 0 off world 0 0
+a trigger trapped at 274 288 58 speed 20 0 -80 faces 0 0 0 off world 0 0
+== not trapped
+not trapped at 101 100 58 speed 20 0 -40 faces 0 0 0 off world 0 0
+not trapped at 102 100 54 speed 20 0 -80 faces 0 0 0 off world 0 0
+== bouncestop
+bouncestop at 100 100 23 speed 0 0 -20 faces 0 0 0 off world 0 0
+bouncestop at 100 100 21 speed 0 0 -40 faces 0 0 0 off world 0 0
+bouncestop at 100 100 18 speed 0 0 -60 faces 0 0 0 off world 0 0
+bouncestop at 100 100 14 speed 0 0 -80 faces 0 0 0 off world 0 0
+bouncestop at 100 100 9 speed 0 0 -100 faces 0 0 0 off world 0 0
+bouncestop at 100 100 4.031 speed 0 0 96 faces 0 0 0 off world -1 1
+bouncestop at 100 100 7.831 speed 0 0 76 faces 0 0 0 off world -1 1
+bouncestop at 100 100 10.63 speed 0 0 56 faces 0 0 0 off world -1 1
+bouncestop at 100 100 12.43 speed 0 0 36 faces 0 0 0 off world -1 1
+bouncestop at 100 100 13.23 speed 0 0 16 faces 0 0 0 off world -1 1
+bouncestop at 100 100 13.03 speed 0 0 -4 faces 0 0 0 off world -1 1
+bouncestop at 100 100 11.83 speed 0 0 -24 faces 0 0 0 off world -1 1
+bouncestop at 100 100 9.631 speed 0 0 -44 faces 0 0 0 off world -1 1
+bouncestop at 100 100 6.431 speed 0 0 -64 faces 0 0 0 off world -1 1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+bouncestop at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 -1
+== slope
+slope at 383 288 118 speed 0 0 -240 faces 0 0 0 off world 0 0
+slope at 383 288 104 speed 0 0 -280 faces 0 0 0 off world 0 0
+slope at 383 288 98.28 speed 0 0 0 faces 0 0 0 on wall -1 1
+slope at 383 288 98.28 speed 0 0 0 faces 0 0 0 on wall -1 1
+slope at 383 288 98.28 speed 0 0 0 faces 0 0 0 on wall -1 1
+slope at 383 288 98.28 speed 0 0 0 faces 0 0 0 on wall -1 1
+slope at 383 288 98.28 speed 0 0 0 faces 0 0 0 on wall -1 1
+slope at 383 288 98.28 speed 0 0 0 faces 0 0 0 on wall -1 1
+== slope
+slope at 383 288 118 speed 0 0 -240 faces 0 0 0 off world 0 0
+slope at 383 288 104 speed 0 0 -280 faces 0 0 0 off world 0 0
+slope at 383 288 98.28 speed 207.8 0 40 faces 0 0 0 off world -1 1
+slope at 393.4 288 98.28 speed 207.8 0 -3.052e-05 faces 0 0 0 off world -1 1
+slope at 403.8 288 96.28 speed 207.8 0 -40 faces 0 0 0 off world -1 1
+slope at 414.2 288 92.28 speed 207.8 0 -80 faces 0 0 0 off world -1 1
+slope at 424.6 288 86.28 speed 207.8 0 -120 faces 0 0 0 off world -1 1
+slope at 435 288 78.28 speed 207.8 0 -160 faces 0 0 0 off world -1 1
+== touches again
+  mover touched by world 0.2812 0 0 1 world
+  mover touched by world 0.3022 -1 -0 -0 world
+touches again at 496 100 24.03 speed 0 0 0 faces 0 0 0 on world -1 1
+touches again at 496 100 24.03 speed 0 0 0 faces 0 0 0 on world -1 1
+touches again at 496 100 24.03 speed 0 0 0 faces 0 0 0 on world -1 1
+== touches again
+  mover touched by world 0.2812 0 0 1 world
+touches again at 496 100 24.03 speed 0 0 0 faces 0 0 0 on world -1 1
+touches again at 496 100 24.03 speed 0 0 0 faces 0 0 0 on world -1 1
+touches again at 496 100 24.03 speed 0 0 0 faces 0 0 0 on world -1 1
+== touches another
+  mover touched by world 0.4316 0 0 1 world
+  mover touched by other one 0.1176 -1 -0 -0 other one
+touches another at 240 288 24.03 speed 0 0 0 faces 0 0 0 on world -1 1
+ other at 256 288 0 speed 0 0 0 faces 0 0 0 off world 0 0
+touches another at 240 288 24.03 speed 0 0 0 faces 0 0 0 on world -1 1
+ other at 256 288 0 speed 0 0 0 faces 0 0 0 off world 0 0
+touches another at 240 288 24.03 speed 0 0 0 faces 0 0 0 on world -1 1
+ other at 256 288 0 speed 0 0 0 faces 0 0 0 off world 0 0
+== corner
+  mover touched by world 0.0312 -1 -0 -0 world
+  mover touched by world 0.0677 -0 -1 -0 world
+corner at 496 496 128 speed 300 200 0 faces 0 0 0 off world -1 1
+  mover touched by world 0.0000 -1 -0 -0 world
+  mover touched by world 0.0000 -0 -1 -0 world
+corner at 496 496 126 speed 300 200 0 faces 0 0 0 off world -1 -1
+  mover touched by world 0.0000 -1 -0 -0 world
+  mover touched by world 0.0000 -0 -1 -0 world
+corner at 496 496 124 speed 300 200 0 faces 0 0 0 off world -1 -1
+  mover touched by world 0.0000 -1 -0 -0 world
+  mover touched by world 0.0000 -0 -1 -0 world
+corner at 496 496 122 speed 300 200 0 faces 0 0 0 off world -1 -1
+  mover touched by world 0.0000 -1 -0 -0 world
+  mover touched by world 0.0000 -0 -1 -0 world
+corner at 496 496 120 speed 300 200 0 faces 0 0 0 off world -1 -1
+  mover touched by world 0.0000 -1 -0 -0 world
+  mover touched by world 0.0000 -0 -1 -0 world
+corner at 496 496 118 speed 300 200 0 faces 0 0 0 off world -1 -1

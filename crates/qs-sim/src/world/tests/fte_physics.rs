@@ -274,6 +274,61 @@ fn the_rereleases_programs_keep_its_rules() {
     }
 }
 
+// spec FTEBI-21.26: `MOVETYPE_BOUNCEMISSILE` keeps its speed, or half of it in a program for the
+// re-release
+// spec PRULE-2.4: where half the gravity pulls it
+#[test]
+fn the_rereleases_missiles_bounce_as_its_grenades_do() {
+    let source = "void() ticker = { $small self.solid = 2; self.movetype = 11; \
+        setorigin(self, self.origin); self.velocity = '0 0 -1000'; };\n";
+    for (more, rise) in [("", 1000.0), (RERELEASE, 520.0)] {
+        let run = level(&format!("{more}{source}"), LoadOptions::default());
+        let found = run.world.vector(TICKER, "velocity")[2];
+        assert!((found - rise).abs() < 0.01, "{found}");
+    }
+}
+
+// spec FTEBI-21.17: what walks and is no player goes where its velocity takes it
+#[test]
+fn a_walker_that_is_no_player_walks() {
+    let run = level(
+        "void() ticker = { $large self.solid = 3; self.movetype = 3; \
+         setorigin(self, self.origin); self.velocity = '100 0 0'; };\n",
+        LoadOptions::default(),
+    );
+    assert!(run.world.vector(TICKER, "origin")[0] > 5.0);
+}
+
+// spec FTEBI-22.6: in Hexen II a monster that flies steps as a walker does while it hunts a face or
+// keeps its height
+#[test]
+fn hexen2s_fliers_may_step_as_walkers() {
+    for (flags, steps) in [
+        (1, 1.0),
+        (1 | 65_536, 0.0),
+        (1 | 131_072, 0.0),
+        (2 | 65_536, 0.0),
+    ] {
+        let source = format!(
+            "float(float yaw, float dist) walkmove = #32;\n\
+             void() ticker = {{ self.movetype = 4; self.solid = 3; self.frags = 7; \
+             self.flags = {flags}; setsize(self, '-16 -16 -24', '16 16 32'); \
+             setorigin(self, self.origin); self.health = walkmove(0, 10); }};\n"
+        );
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+            ..LoadOptions::default()
+        };
+        let entities = entity("ticker", "0 0 90", "");
+        let run = hexen2_with(&hexen2_ledge(), &source, &entities, Vec::new(), options);
+        assert_eq!(
+            run.world.float(marked(&run.world), "health"),
+            steps,
+            "{flags}"
+        );
+    }
+}
+
 // spec FTEBI-21.28: sixteen of a chain move, and are linked where they are
 // spec PRULE-2.18: in Quake too
 #[test]
@@ -294,6 +349,23 @@ fn sixteen_of_a_chain_move() {
         .inspect(|n| assert!(run.world.vector(*n, "absmin")[0] > 10.0))
         .count();
     assert_eq!(moved, 16);
+}
+
+// spec FTEBI-21.31: a push takes 8192 entities along
+#[test]
+fn a_push_takes_so_many_along() {
+    let run = level(
+        "void() ticker = { $small self.movetype = 7; local float i; \
+         for (i = 0; i < 8200; i++) { local entity e = spawn(); e.movetype = 5; e.flags = 512; \
+         e.groundentity = self; \
+         setorigin(e, [0, i - 4096, 0]); } pushmove(self, '8 0 0', '0 0 0'); };\n",
+        LoadOptions::default(),
+    );
+    let edicts = run.world.machine.edicts().num_edicts();
+    let moved = (TICKER + 1..edicts)
+        .filter(|n| run.world.vector(*n, "origin")[0] > 7.0)
+        .count();
+    assert_eq!(moved, 8192);
 }
 
 // spec FTEBI-21.67: a push by nothing leaves what is stuck where it is

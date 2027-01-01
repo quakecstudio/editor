@@ -58,7 +58,10 @@ void(string s, entity e) told =
 {
 	print(s, sprintf(" at %.4v speed %.4v", e.origin, e.velocity), sprintf(" faces %.4v ", e.angles));
 	print(e.flags & FL_ONGROUND ? "on " : "off ", who(e.groundentity), " ");
-	print(ftos(e.watertype), " ", ftos(e.waterlevel), "\n");
+	print(ftos(e.watertype), " ", ftos(e.waterlevel));
+	if (e.gravitydir)
+		print(sprintf(" falls %.4v", e.gravitydir));
+	print("\n");
 };
 
 entity(vector at, float kind, float solidity, vector low, vector high) thing =
@@ -78,6 +81,8 @@ void() touched =
 	print("  ", who(self), " touched by ", who(other), " ", sprintf("%.4f %.4v", trace_fraction, trace_plane_normal));
 	print(" ", who(trace_ent), "\n");
 };
+
+void() entered = { print("  ", who(self), " entered by ", who(other), "\n"); };
 
 void(float was, float now) changed = { print("  contents ", ftos(was), " ", ftos(now), " ", who(self), "\n"); };
 
@@ -107,6 +112,13 @@ vector(vector from, vector facing) through =
 	v_right = [0 - v_right_y, v_right_x, v_right_z];
 	v_up = [0 - v_up_y, v_up_x, v_up_z];
 	return [300, 100, from_z];
+};
+
+// Goes the same way in each frame, into whatever it is at.
+void() pushes_on =
+{
+	self.velocity = self.count ? '300 -200 0' : '300 200 0';
+	self.nextthink = time + 0.001;
 };
 
 void() stopped = { print("  blocked ", who(self), " by ", who(other), "\n"); };
@@ -384,6 +396,113 @@ float() next_case =
 		mover = ball('100 100 60', MOVETYPE_FLY);
 		mover.velocity = '600 800 0';
 		return 1;
+	case 32:
+		case_name = "fast parts back";
+		wall.nextthink = 0;
+		wall.avelocity = wall.velocity = '0 0 0';
+		wall.angles = '0 0 0';
+		setorigin(wall, '0 0 0');
+		mover = ball('400 400 60', MOVETYPE_FLY);
+		mover.velocity = '-600 -800 0';
+		return 1;
+	case 33:
+		// spec FTEBI-21.21: it goes on to what is behind the portal
+		case_name = "portal hit";
+		cvar_set("sv_nqplayerphysics", "0");
+		cvar_set("sv_maxvelocity", "10000");
+		other_one = portal_on_the_wall();
+		mover = thing('480 100 60', MOVETYPE_FLY, SOLID_SLIDEBOX, '-16 -16 -24', '16 16 32');
+		mover.velocity = '4000 40 0';
+		mover.touch = touched;
+		return 2;
+	case 34:
+		// spec FTEBI-21.22: and slides along it
+		case_name = "portal slide on";
+		other_one = portal_on_the_wall();
+		mover = thing('480 100 60', MOVETYPE_STEP, SOLID_SLIDEBOX, '-16 -16 -24', '16 16 32');
+		mover.velocity = '4000 900 0';
+		mover.touch = touched;
+		return 2;
+	case 35:
+	case 36:
+	case 37:
+		// spec FTEBI-21.26: what does not move touches what it is in when it is solid and is to think
+		case_name = "still";
+		other_one = thing('100 100 60', 0, SOLID_TRIGGER, '-16 -16 -16', '16 16 16');
+		other_one.touch = entered;
+		mover = ball('100 100 60', MOVETYPE_FLY);
+		if (case_number == 36)
+			mover.solid = SOLID_NOT;
+		if (case_number != 37)
+			mover.nextthink = time + 1000;
+		return 2;
+	case 38:
+		// spec FTEBI-21.26: the setting holds what is in something else
+		case_name = "trapped";
+		cvar_set("sv_gameplayfix_trappedwithin", "1");
+		mover = ball('272 288 64', MOVETYPE_TOSS);
+		mover.velocity = '20 0 0';
+		return 2;
+	case 39:
+		case_name = "a trigger trapped";
+		mover = thing('272 288 64', MOVETYPE_TOSS, SOLID_TRIGGER, '-4 -4 -4', '4 4 4');
+		mover.velocity = '20 0 0';
+		return 2;
+	case 40:
+		case_name = "not trapped";
+		mover = ball('100 100 60', MOVETYPE_TOSS);
+		mover.velocity = '20 0 0';
+		return 2;
+	case 41:
+		// spec FTEBI-21.26: its own share of the gravity says how slowly it lands
+		case_name = "bouncestop";
+		cvar_set("sv_gameplayfix_trappedwithin", "0");
+		mover = ball('100 100 24', MOVETYPE_BOUNCE);
+		mover.gravity = 0.5;
+		mover.bouncefactor = 0.8;
+		mover.bouncestop = 0.2;
+		return 30;
+	case 42:
+	case 43:
+		// spec FTEBI-21.26: the setting takes the speed off the slope and not off the floor
+		case_name = "slope";
+		cvar_set("sv_gameplayfix_grenadebouncedownslopes", case_number == 42 ? "0" : "1");
+		wall.angles = '30 0 0';
+		setorigin(wall, '100 0 150');
+		mover = ball('383 288 130', MOVETYPE_BOUNCE);
+		mover.velocity = '0 0 -200';
+		return 8;
+	case 44:
+	case 45:
+		// spec FTEBI-21.22: the setting keeps what stands on something from touching it again
+		case_name = "touches again";
+		cvar_set("dpcompat_noretouchground", case_number == 44 ? "0" : "1");
+		wall.angles = '0 0 0';
+		setorigin(wall, '0 0 0');
+		mover = thing('486 100 26', MOVETYPE_STEP, SOLID_SLIDEBOX, '-16 -16 -24', '16 16 32');
+		mover.velocity = '400 0 -100';
+		mover.touch = touched;
+		return 3;
+	case 46:
+		// spec FTEBI-21.22: but it does touch another thing
+		case_name = "touches another";
+		mover = thing('230 288 40', MOVETYPE_STEP, SOLID_SLIDEBOX, '-16 -16 -24', '16 16 32');
+		other_one = thing('256 288 0', 0, SOLID_BBOX, '0 -32 0', '16 32 60');
+		setorigin(wall, '0 0 -200');
+		mover.velocity = '400 0 -700';
+		mover.touch = touched;
+		return 3;
+	case 47:
+		// spec PRULE-2.11: two walls at once
+		case_name = "corner";
+		cvar_set("dpcompat_noretouchground", "0");
+		setorigin(wall, '0 0 0');
+		mover = thing('495.5 495 130', MOVETYPE_STEP, SOLID_SLIDEBOX, '-16 -16 -24', '16 16 32');
+		mover.velocity = '300 200 0';
+		mover.think = pushes_on;
+		mover.nextthink = time + 0.01;
+		mover.touch = touched;
+		return 6;
 	}
 	return 0;
 };
@@ -404,6 +523,35 @@ void() squeezed =
 	setorigin(wall, '185 0 0');
 	setorigin(other_one, '494 288 64');
 	pushed('20 0 0', '0 0 0');
+};
+
+// Pushes what stands at `at` from where the wall is at `from`.
+void(vector from, vector at, vector step, vector turn) nudged =
+{
+	setorigin(wall, from);
+	setorigin(other_one, at);
+	other_one.angles = '0 0 0';
+	pushed(step, turn);
+};
+
+void() nudges =
+{
+	print("== nudges\n");
+	other_one = thing('100 100 60', MOVETYPE_FLY, SOLID_SLIDEBOX, '-16 -16 -24', '16 16 32');
+	// spec FTEBI-21.31: what was a little in the wall is taken an eighth further, and comes free
+	nudged('0 0 0', '303.9 288 64', '8 0 0', '0 0 0');
+	nudged('0 0 0', '303.8 288 64', '8 0 0', '0 0 0');
+	nudged('0 0 0', '272 335.9 64', '0 3 0', '0 0 0');
+	nudged('0 0 0', '272 240.1 64', '0 -3 0', '0 0 0');
+	nudged('0 0 0', '303.95 335.95 64', '3 4 0', '0 0 0');
+	// spec FTEBI-21.32: and one that turns tries an eighth each way
+	nudged('192 0 0', '496 335.95 64', '0.1 0 0', '0 0.001 0');
+	nudged('192 0 0', '496 240.05 64', '0.1 0 0', '0 0.001 0');
+	nudged('192 0 0', '496 288 119.95', '0.1 0 0', '0 0.001 0');
+	nudged('192 0 40', '496 288 40.05', '0.1 0 0', '0 0.001 0');
+	nudged('192 0 0', '496 335.7 64', '0.1 0 0', '0 0.001 0');
+	remove(other_one);
+	other_one = world;
 };
 
 void() pushes =
@@ -453,7 +601,7 @@ void() pushes =
 	pushed('0 0 0', '0 5 0');
 	remove(mover);
 	remove(other_one);
-	other_one = world;
+	nudges();
 };
 
 void(entity ignored) thrown =
@@ -477,6 +625,13 @@ void() tosses =
 	thrown(world); thrown(other_one);
 	mover.velocity = '0 0 9000';
 	thrown(world);
+	// it is held by what it hits, and falls on past what it is to ignore
+	mover.velocity = '200 20 200';
+	thrown(world); thrown(other_one);
+	mover.velocity = '0 0 900';
+	thrown(world);
+	setorigin(other_one, '100 100 150');
+	thrown(world); thrown(other_one);
 	remove(mover); remove(other_one);
 };
 
