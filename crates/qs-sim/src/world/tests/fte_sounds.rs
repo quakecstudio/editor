@@ -45,6 +45,9 @@ fn sound(calls: &str, settings: &[(&str, &str)]) -> ([Vec<u8>; 2], String) {
     (told.go(), told.printed())
 }
 
+/// The bytes of id's datagram.
+const NETQUAKE_DATAGRAM: u16 = 1024;
+
 const DEVELOPER: [(&str, &str); 1] = [("developer", "1")];
 
 /// The coordinates of a message: eighths, in two bytes each.
@@ -319,6 +322,32 @@ fn a_client_hears_the_servers_own_sounds() {
     }
 }
 
+// spec NET-5.2: the server's own sound is for the datagram, which has no more sounds when fewer than
+// 16 bytes of it are free, as for the program's
+#[test]
+fn a_full_datagram_has_no_sound_of_the_servers() {
+    let is_written = |bytes: u16| {
+        let source = format!(
+            "{}\nvoid() StartFrame = {{ local float n; n = 0; \
+             while (n < {bytes}) {{ WriteByte(0, 9); n = n + 1; }} }};",
+            falling("demon/dland2.wav")
+        );
+        let thing = entity("thing", "50 0 100", "");
+        let options = LoadOptions {
+            protocol: ProtocolVersion::NetQuake,
+            ..played_by(quake_on(Engine::Vanilla))
+        };
+        let mut run = running_with(&ledge(), &source, &thing, Vec::new(), options);
+        run.connect();
+        (0..10).any(|_| {
+            run.frames(1, 0.1).unwrap();
+            run.world.server.messages.datagram.len() > usize::from(bytes)
+        })
+    };
+    assert!(is_written(NETQUAKE_DATAGRAM - 16));
+    assert!(!is_written(NETQUAKE_DATAGRAM - 15));
+}
+
 // spec FTEBI-26.4: a sound that Hexen II's message has no room for has FTE's own
 #[test]
 fn a_sound_of_hexen2_that_does_not_fit() {
@@ -450,4 +479,17 @@ fn a_client_of_quakeworld_hears_the_servers_own_sounds() {
         // The body is the entity after the 32 that players may have: 33 * 8.
         assert!(holds(&sent, &[6, 8, 1, 1]), "{engine:?}");
     }
+}
+
+// spec QW-13.2: what `dprint` says is on the console, whatever `developer` is
+#[test]
+fn a_program_of_quakeworld_prints_on_the_console() {
+    let calls = "void(string s) dprint = #25;\nvoid() StartFrame = { dprint(\"hello\\n\"); };";
+    let bytes = quake_world_progs_with("", calls);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let options = played_by(GameProfile::new(Game::QuakeWorld, Engine::QuakeWorld).unwrap());
+    let mut world = settled_on(&ledge(), &progs, 1, checked_models(), options);
+    frames(&mut world, &progs, REPLY_FRAMES);
+    let said = world.take_console_output().concat();
+    assert!(holds(&said, b"hello"));
 }

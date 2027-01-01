@@ -257,6 +257,35 @@ fn a_place_goes_to_the_nearest_eighth() {
     assert_eq!(who(&setup.sent(), &whole), ALL);
 }
 
+// spec NET-6.2: a coordinate has the size that the server's protocol gives it
+#[test]
+fn a_place_has_the_protocols_size() {
+    let setup = Setup {
+        protocol: ProtocolVersion::Rmq,
+        ..writing("WriteString(2, \"<\"); WriteCoord(2, 2.5); WriteString(2, \">\");")
+    };
+    // RMQ's are sixteenths in four bytes.
+    assert_eq!(who(&setup.sent(), b"<\0\x28\0\0\0>\0"), ALL);
+}
+
+// spec FTEBI-24.8: what does not fit in the buffer that everyone shares ends the game
+#[test]
+fn too_much_for_everyone_is_an_error() {
+    let ended = |longs: u16| {
+        let calls = format!("float n; for (n = 0; n < {longs}; n++) WriteLong(2, 7);");
+        let setup = Setup {
+            protocol: ProtocolVersion::NetQuake,
+            ..writing(&calls)
+        };
+        let mut told = setup.played();
+        told.run.world.set_float_field(P, "ammo_cells", 1.0);
+        told.run.frames(1, TIC).err().map(|error| error.to_string())
+    };
+    assert_eq!(ended(100), None);
+    let said = ended(20000).unwrap();
+    assert!(said.contains("SZ_GetSpace: overflow"), "{said}");
+}
+
 // spec FTEBI-24.11: the range is of the number before it goes to the nearest step
 #[test]
 fn a_coordinate_just_inside_the_range_has_no_warning() {
