@@ -28,7 +28,8 @@ keys are not here: [`qs-game`](../qs-game/README.md) does those.
 | `server.rs`, `server/call.rs` | `Server` and `ServerCall` |
 | `builtins.rs` | What the engine does when QuakeC calls it, such as `traceline` or `setorigin` |
 | `physics.rs`, `physics/pusher.rs` | How each kind of entity moves: grenades and falling items, and doors and lifts |
-| `physics/rules.rs` | The rules in which Quake, QuakeWorld and Hexen II move things differently |
+| `physics/rules.rs` | The rules in which Quake, QuakeWorld, Hexen II and FTE move things differently |
+| `physics/portals.rs` | What moves through a portal of FTE's |
 | `player.rs`, `pmove.rs` | How a player moves, and how a QuakeWorld player moves |
 | `monster_move.rs` | How a monster walks |
 | `collision.rs`, `collision/` | What a moving box hits. `fte_move.rs` and `fte_trace.rs` are FTEQW's world, for a program that FTE runs |
@@ -43,7 +44,8 @@ keys are not here: [`qs-game`](../qs-game/README.md) does those.
 | `world/edit.rs`, `world/reload.rs`, `world/swap.rs`, `world/fire.rs`, `debug.rs` | What the IDE does to a running game: change an entity, load new code or a new map, set off a trigger, stop at a breakpoint |
 | `scenario.rs` | Playing a written list of moves and checking the result |
 
-A file or folder named `quakeworld` or `hexen2` holds what that game does differently from Quake.
+A file or folder named `quakeworld`, `hexen2` or `fteqw` holds what that game or engine does differently from
+Quake.
 
 ## One frame
 
