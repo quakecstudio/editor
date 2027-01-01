@@ -14,12 +14,12 @@ use qc_builtins::hexen2_effects::{Effect, EffectParams, EffectSlot};
 use qc_vm::convert::{double_to_int, float_to_int, int_to_float};
 use qc_vm::{ErrorKind, RunError};
 
-use super::super::{ATTENUATION_SCALE, Message, Overflow, SOUND_CHANNEL_SHIFT, VOLUME_SCALE};
 use super::{ABSLIGHT_STEPS, BYTE, SCALE_STEPS};
 use crate::ClientId;
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, PARM5};
 use crate::clients::Lifecycle;
 use crate::messages::builtins::SoundStart;
+use crate::messages::{ATTENUATION_SCALE, Message, Overflow, SOUND_CHANNEL_SHIFT, VOLUME_SCALE};
 use crate::protocol::hexen2::{
     SND_OVERFLOW, SVC_END_EFFECT, SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3,
     SVC_PARTICLE4, SVC_PLAQUE, SVC_RAINEFFECT, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT,

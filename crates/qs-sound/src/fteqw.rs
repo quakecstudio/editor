@@ -111,7 +111,7 @@ pub struct FteqwSoundSettings {
     pub doppler: f32,
     /// `s_doppler_min` and `s_doppler_max`.
     pub doppler_limits: (f32, f32),
-    /// `snd_playbackrate` times the game's speed.
+    /// `snd_playbackrate`.
     pub rate: f32,
 }
 
