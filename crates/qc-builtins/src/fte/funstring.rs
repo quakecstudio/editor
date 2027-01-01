@@ -333,3 +333,19 @@ fn koi8(byte: u8) -> u32 {
         Some(_) | None => u32::from(byte),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use qs_bytes::unicode::Encoding;
+
+    use super::{Ampersands, shown_text};
+
+    // spec FTEBI-3.4: a character past 16 bits takes the room of two
+    #[test]
+    fn a_character_past_16_bits_is_two_glyphs() {
+        let shown = |text: &[u8]| shown_text(text, 4, Encoding::Utf8, Ampersands::Marks);
+        assert_eq!(shown(b"abcd"), b"abc");
+        assert_eq!(shown(b"^{1f600}ab"), "\u{1f600}a".as_bytes());
+        assert_eq!(shown(b"^{ffff}ab"), "\u{ffff}ab".as_bytes());
+    }
+}

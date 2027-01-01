@@ -90,6 +90,7 @@ backwards [-20]
 half [180]
 half below [-180]
 angles 53301 63435 0
+nowhere 270000 0 0
 straight up 90000 0 0
 straight down 270000 0 0
 along x 0 180000 0
@@ -174,6 +175,7 @@ whole 0 600 1800
 a step 0 400 1800
 whole 0 100 1800
 back 0 2200 1800
+the short way 0 200 1800
 its yaw [297]
 a step 3366 89 1509
 whole 3471 3512 1453
@@ -192,6 +194,7 @@ whole 3237 533 1740
 a step 3282 297 1606
 whole 3416 3599 1477
 back 318 2097 1994
+the short way 3365 91 1510
 its yaw [135]
 a step 251 673 999
 whole 810 3416 1800
@@ -210,6 +213,7 @@ whole 296 664 1003
 a step 492 610 1038
 whole 766 300 1323
 back 3108 2410 2562
+the short way 682 483 1148
 its yaw [324]
 a step 0 0 2700
 whole 0 0 2700
@@ -228,4 +232,5 @@ whole 600 0 2700
 a step 400 0 2700
 whole 100 0 2700
 back 3200 1800 900
+the short way 200 0 2700
 its yaw [289]

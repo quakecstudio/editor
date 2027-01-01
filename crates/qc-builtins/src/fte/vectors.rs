@@ -220,7 +220,20 @@ fn at_most(turned: f32, speed: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::perpendicular;
+    use super::{Axes, perpendicular};
+
+    // spec FTEBI-5.6: half a turn is made the way it is counted, and a speed below 0 turns away
+    #[test]
+    fn half_a_turn_goes_the_way_it_is_counted() {
+        for (from, ideal, speed, expected) in [
+            (0.0, 180.0, 20.0, 20.0),
+            (180.0, 0.0, 20.0, 160.0),
+            (0.0, 0.0, -5.0, 5.0),
+        ] {
+            let (_, yaw) = Axes::WORLD.change_yaw([0.0, from, 0.0], ideal, speed);
+            assert!((yaw - expected).abs() < 0.01, "{from} to {ideal}: {yaw}");
+        }
+    }
 
     // Not a statement: FTE divides by the square of the vector's length twice, so for a vector whose
     // length is not 1 the result is not quite at right angles to it.

@@ -11,6 +11,7 @@ past the end []
 none []
 before the start [ab]
 too long [bc]
+ends too early []
 instr [bcabc]
 joined [cabc]
 not in []
@@ -33,6 +34,7 @@ chr2str 65 200 255
 past a byte 196 128 226 152 186 65
 one of Quake\'s 238 129 129 238 131 129
 ends at 0 65
+the last of 16 bits 94 85 102 102 102 102
 Quake\'s encoding 94 85 48 49 48 48 94 85 50 54 51 97 94 123 49 102 54 48 48 125
 Quake\'s own 65 193 94 85 101 48 48 57
 Latin 94 85 48 49 48 48 94 123 49 102 54 48 48 125

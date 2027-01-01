@@ -49,7 +49,7 @@ void() basic = {
 	text("substring", substring("abcdef", 1, 3)); text("from the end", substring("abcdef", -3, 2));
 	text("to the end", substring("abcdef", 1, -1)); text("but one", substring("abcdef", 1, -2));
 	text("past the end", substring("abcdef", 9, 2)); text("none", substring("abcdef", 2, 0));
-	text("before the start", substring("abc", -9, 2)); text("too long", substring("abc", 1, 99));
+	text("before the start", substring("abc", -9, 2)); text("too long", substring("abc", 1, 99)); text("ends too early", substring("abc", 1, -5));
 	text("instr", instr("abcabc", "bc")); text("joined", instr("abcabc", "c", "a")); text("not in", instr("abc", "x"));
 	number("strstrofs", strstrofs("abcabc", "c")); number("after", strstrofs("abcabc", "c", 3));
 	number("not found", strstrofs("abcabc", "x")); number("before", strstrofs("abc", "a", -1));
@@ -63,7 +63,7 @@ void() characters = {
 	bytes("chr2str", chr2str(65, 200, 255)); bytes("past a byte", chr2str(256, 0x263a, 65));
 	bytes("one of Quake's", chr2str(0xe041, 0xe0c1)); bytes("ends at 0", chr2str(65, 0, 66));
 	cvar_set("com_parseutf8", "0");
-	bytes("Quake's encoding", chr2str(256, 0x263a, 0x1f600)); bytes("Quake's own", chr2str(0xe041, 0xe0c1, 0xe009));
+	bytes("the last of 16 bits", chr2str(0xffff)); bytes("Quake's encoding", chr2str(256, 0x263a, 0x1f600)); bytes("Quake's own", chr2str(0xe041, 0xe0c1, 0xe009));
 	cvar_set("com_parseutf8", "-1");
 	bytes("Latin", chr2str(256, 0x1f600)); bytes("Latin of Quake's", chr2str(0xe041, 0xe0c1));
 	cvar_set("com_parseutf8", "1"); cvar_set("utf8_enable", "1");

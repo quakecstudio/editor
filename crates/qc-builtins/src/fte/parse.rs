@@ -369,6 +369,11 @@ mod tests {
             let (word, next) = read(&long).unwrap_or_default();
             assert_eq!((word.len(), next), (LONGEST_WORD - 1, LONGEST_WORD));
         }
+        let long = [b"'".to_vec(), vec![b'a'; LONGEST_WORD]].concat();
+        let (word, _) = Words::Program
+            .next(&long, 0, Escapes::None)
+            .unwrap_or_default();
+        assert_eq!(word.len(), LONGEST_WORD - 1);
         // C's escapes leave room for one byte more.
         let long = [b"\\\"".to_vec(), vec![b'a'; LONGEST_WORD]].concat();
         let (word, _) = Words::Program

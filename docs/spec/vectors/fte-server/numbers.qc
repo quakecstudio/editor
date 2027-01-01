@@ -110,7 +110,7 @@ void() among = {
 void() turned = {
 	number("anglemod", anglemod(725.5)); number("below 0", anglemod(-10.25)); number("a turn", anglemod(360)); number("no turn", anglemod(0));
 	number("anglesub", anglesub(10, 350)); number("backwards", anglesub(350, 10)); number("half", anglesub(180, 0)); number("half below", anglesub(0, 180));
-	place("angles", vectoangles('1 2 3')); place("straight up", vectoangles('0 0 1')); place("straight down", vectoangles('0 0 -1')); place("along x", vectoangles('-1 0 0'));
+	place("angles", vectoangles('1 2 3')); place("nowhere", vectoangles('0 0 0')); place("straight up", vectoangles('0 0 1')); place("straight down", vectoangles('0 0 -1')); place("along x", vectoangles('-1 0 0'));
 	place("with a top", vectoangles('1 2 3', '0 0 1')); place("on its side", vectoangles('1 0 0', '0 1 0')); place("up with a top", vectoangles('0 0 1', '0 1 0')); place("down with a top", vectoangles('0 0 -1', '0 1 0'));
 	place("a slanted top", vectoangles('1 2 3', '3 1 -2')); place("another", vectoangles('-3 1 -1', '0.5 -2 1'));
 	place("up with a slanted top", vectoangles('0 0 1', '1 2 0')); place("down with one", vectoangles('0 0 -1', '1 2 0'));
@@ -140,6 +140,7 @@ void(vector down) around = {
 		self.yaw_speed = 400; changeyaw(); tenths("whole", self.angles);
 	}
 	self.ideal_yaw = 170; changeyaw(); self.ideal_yaw = 10; self.yaw_speed = 30; changeyaw(); tenths("back", self.angles);
+	self.yaw_speed = 400; changeyaw(); self.ideal_yaw = 300; self.yaw_speed = 30; changeyaw(); tenths("the short way", self.angles);
 	number("its yaw", rint(vectoyaw('1 2 3', self)));
 };
 

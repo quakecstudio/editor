@@ -195,8 +195,6 @@ fn q_ftoa(value: f32) -> Vec<u8> {
 pub(crate) fn vtos(value: [f32; 3]) -> Vec<u8> {
     let part = |value: f32| match value {
         value if value.is_nan() => "nan".to_owned(),
-        value if value.is_infinite() && value < 0.0 => "-inf".to_owned(),
-        value if value.is_infinite() => "inf".to_owned(),
         value => format!("{value:.6}"),
     };
     let [x, y, z] = value.map(part);
