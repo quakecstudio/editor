@@ -13,10 +13,10 @@ use super::{
 use crate::fixtures::MapSpec;
 use crate::protocol::ProtocolVersion;
 use crate::world::quakeworld::tests::{
-    REPLY_FRAMES, checked_models, first, frames, quake_world_progs_with, second, settled_with,
-    sign_on,
+    REPLY_FRAMES, checked_models, connect, first, frames, quake_world_progs_with, second,
+    settled_with, sign_on,
 };
-use crate::{ClientId, LoadOptions, MaxPlayers, SaveGame, Skill, UserCmd};
+use crate::{ClientId, LoadOptions, MaxPlayers, SaveGame, Skill, UserCmd, World};
 
 const TIC: f64 = 0.05;
 
@@ -705,6 +705,41 @@ fn a_centre_print_waits_for_room() {
     let at = |text: &[u8]| sent.windows(text.len()).position(|part| part == text);
     assert_eq!(at(b"too early"), None);
     assert!(at(b"it waits").unwrap() < at(b"centre").unwrap());
+}
+
+// spec FTEBI-25.2: a player that enters is not told what `ClientConnect` prints, but what comes after
+// spec FTEBI-25.5: a centre print waits until the player is in the game
+#[test]
+fn a_player_of_quakeworld_enters() {
+    let bytes = quake_world_progs_with(
+        "",
+        "void(float level, string s) bprint = #23;\nvoid(entity e, string s) centerprint = #73;\n\
+         entity(entity e) nextent = #47;\n\
+         void() ClientConnect = { bprint(2, \"connects\"); };\n\
+         void() StartFrame = { centerprint(nextent(nextent(world)), \"centre\"); };\n\
+         void() PutClientInServer = { bprint(2, \"is put in\"); };\n",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let mut world = settled_with(&progs, 2, checked_models(), options);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    drop(world.take_messages(first()));
+    connect(&mut world, &progs, second(), "\\name\\b");
+    frames(&mut world, &progs, REPLY_FRAMES);
+    world.client_command(second(), "spawn 1 0");
+    frames(&mut world, &progs, REPLY_FRAMES);
+    let told = |world: &mut World, id: ClientId| {
+        let sent = world.take_messages(id).packets.concat();
+        ["connects", "is put in", "centre"].map(|text| holds(&sent, text.as_bytes()))
+    };
+    assert_eq!(told(&mut world, second()), [false; 3], "it is not in yet");
+    world.client_command(second(), "begin 1");
+    frames(&mut world, &progs, REPLY_FRAMES);
+    assert_eq!(told(&mut world, first()), [true, true, false]);
+    assert_eq!(told(&mut world, second()), [false, true, true]);
 }
 
 // spec FTEBI-31.5: Hexen II's boxes are 10 units wider than an alias model, and a sprite's are not
