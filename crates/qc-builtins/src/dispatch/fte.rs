@@ -11,13 +11,17 @@
 //! A [`Call`] answers one call. Each group of functions is a module that reads its parameters and
 //! gives its result through the call.
 
+mod files;
 mod memory;
 mod numbers;
+mod search;
+mod settings;
+mod stores;
 mod text;
 mod words;
 
 use qc_edict::EdictNumber;
-use qc_types::PROGS_VECTOR_SLOTS;
+use qc_types::{PROGS_VECTOR_SLOTS, Slot};
 use qc_vm::convert::float_to_int;
 use qc_vm::{Context, RunError, StringValue};
 
@@ -87,6 +91,10 @@ impl Call<'_, '_, '_> {
             .or_else(|| self.numbers(function))
             .or_else(|| self.words(function))
             .or_else(|| self.memory(function))
+            .or_else(|| self.stores(function))
+            .or_else(|| self.settings(function))
+            .or_else(|| self.files(function))
+            .or_else(|| self.searches(function))
     }
 
     /// `PF_Fixme` (FTEBI-1.5): prints the builtins that have the number as their extension number,
@@ -234,6 +242,11 @@ impl Call<'_, '_, '_> {
 
     fn return_vector(&mut self, value: [f32; 3]) -> Outcome {
         write_return_vector(self.context, value)
+    }
+
+    /// Three slots as they are, whatever they hold.
+    fn return_slots(&mut self, slots: [Slot; PROGS_VECTOR_SLOTS]) -> Outcome {
+        self.return_vector(slots.map(Slot::as_f32))
     }
 
     /// `RETURN_TSTRING`: a new temporary string.

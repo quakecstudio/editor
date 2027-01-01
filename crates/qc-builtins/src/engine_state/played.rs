@@ -42,8 +42,8 @@ impl PlayedProtocol {
 }
 
 /// vkQuake's extensions that a played server does everything of, whatever protocol it speaks
-/// (BUILTIN-18.49).
-const PLAYED_EXTENSIONS: [&str; 14] = [
+/// (BUILTIN-18.55).
+const PLAYED_EXTENSIONS: [&str; 16] = [
     "DP_QC_CVAR_STRING",
     "DP_QC_MINMAXBOUND",
     "DP_QC_MULTIPLETEMPSTRINGS",
@@ -52,12 +52,14 @@ const PLAYED_EXTENSIONS: [&str; 14] = [
     "DP_QC_TOKENIZEBYSEPARATOR",
     "DP_QC_TRACEBOX",
     "DP_QC_URI_ESCAPE",
+    "DP_QC_WHICHPACK",
     "DP_REGISTERCVAR",
     "DP_SV_BOTCLIENT",
     "DP_SV_DROPCLIENT",
     "FTE_FORCEINFOKEY",
     "FTE_QC_INFOKEY",
     "FTE_QC_MULTICAST",
+    "FRIK_FILE",
 ];
 
 impl PlayedServer {
@@ -70,7 +72,7 @@ impl PlayedServer {
             .join(";")
     }
 
-    /// Whether the server does everything of vkQuake's extension `name` (BUILTIN-18.49).
+    /// Whether the server does everything of vkQuake's extension `name` (BUILTIN-18.55).
     #[must_use]
     pub fn has_extension(&self, name: &str) -> bool {
         match name {

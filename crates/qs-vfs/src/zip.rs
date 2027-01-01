@@ -102,6 +102,9 @@ pub(crate) struct Member {
     extra: Vec<u8>,
     /// The system the archive was made on, and the version of the format, `version made by`.
     made_by: u16,
+    /// The date and the time of the file in the form MS-DOS keeps them.
+    dos_date: u16,
+    dos_time: u16,
     /// What the system the archive was made on kept about the file.
     attributes: u32,
     method: u16,
@@ -147,6 +150,8 @@ const EOCD_CD_OFFSET: usize = 16;
 const CD_MADE_BY: usize = 4;
 const CD_FLAGS: usize = 8;
 const CD_METHOD: usize = 10;
+const CD_DOS_TIME: usize = 12;
+const CD_DOS_DATE: usize = 14;
 const CD_CRC: usize = 16;
 const CD_COMPRESSED: usize = 20;
 const CD_SIZE: usize = 24;
@@ -247,6 +252,8 @@ impl Index {
                 stored_name: name.to_vec(),
                 extra: extra.unwrap_or_default().to_vec(),
                 made_by: word(CD_MADE_BY)?,
+                dos_date: word(CD_DOS_DATE)?,
+                dos_time: word(CD_DOS_TIME)?,
                 attributes: u32_at(&cd, at.saturating_add(CD_ATTRIBUTES)).ok_or_else(bad)?,
                 method,
                 flags,
@@ -386,6 +393,7 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 mod fteqw;
 mod write;
 
+pub use fteqw::Written;
 pub use write::{NewMember, ZipWriteError, write_zip};
 
 #[cfg(test)]

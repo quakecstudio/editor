@@ -602,6 +602,30 @@ impl<H: HostFs> Vfs<H> {
         Some(folders.join(&b'/'))
     }
 
+    /// The search path of `package` alone: a folder of the base directory, or a pack in one, such as
+    /// `id1/pak0.pak`. `None` when there is no such package.
+    #[must_use]
+    pub fn other_package(&self, package: &str) -> Option<Self>
+    where
+        H: Clone,
+    {
+        let mut vfs = Self::empty(self.host.clone(), self.base_name(), Rules::Fteqw);
+        vfs.fteqw.clone_from(&self.fteqw);
+        let folder = Directory {
+            kind: DirectoryKind::Pack,
+            ..Directory::game(self.base_name(), &clean_name(package)?)
+        };
+        if folder.host_path(&self.host).is_some() {
+            vfs.elements.push(Element::Directory(folder));
+        } else {
+            let (_, extension) = package.rsplit_once('.')?;
+            let mut kinds = KINDS.iter();
+            let (_, kind) = kinds.find(|(known, _)| extension.eq_ignore_ascii_case(known))?;
+            vfs.add_pack_beside(self.beside(package)?, package, *kind);
+        }
+        (!vfs.elements.is_empty()).then_some(vfs)
+    }
+
     /// How deep in the search path `name` is, or `None` when it is not there: the number of the
     /// game's folders to go through, the one that has it included (FS-9.5).
     #[must_use]
@@ -624,6 +648,21 @@ impl<H: HostFs> Vfs<H> {
             folder && (base == BaseFolders::Counted || *at < level)
         });
         Some(counted.count())
+    }
+
+    /// The path of `file` that a program is told: the game folder it is in, and the packs in it,
+    /// such as `id1/pak0.pak`. It is empty for a pack beside the game folders.
+    #[must_use]
+    pub fn package_of(&self, file: &FileRef) -> &str {
+        let Some(element) = self.elements.get(file.element) else {
+            return "";
+        };
+        let below = element.name().strip_prefix(self.base_name());
+        let below = below.unwrap_or_default().trim_start_matches('/');
+        match element {
+            Element::Archive(_) if !below.contains('/') => "",
+            Element::Archive(_) | Element::Directory(_) => below,
+        }
     }
 }
 
@@ -676,6 +715,11 @@ pub(crate) fn clean_path(name: &[u8]) -> Option<Vec<u8>> {
         }
     }
     Some(clean)
+}
+
+/// `name` of a file or a folder, cleaned (FS-9.2).
+fn clean_name(name: &str) -> Option<String> {
+    String::from_utf8(clean_path(name.as_bytes())?).ok()
 }
 
 /// The name a pak's file has on the search path (PAK-7.3).

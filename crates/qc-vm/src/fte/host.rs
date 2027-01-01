@@ -2,10 +2,12 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/initlib.c, PR_QCGC_Mark
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/initlib.c, PR_QCGC_Mark, PR_PointerToNative_MoInvalidate
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, PR_ReallyLoadProgs
 
 //! What the engine does with the program's functions and memory (FTEVM-15.8, FTEVM-20, FTEVM-25).
+
+use core::ops::Range;
 
 use qc_edict::EdictNumber;
 use qc_progs::Progs;
@@ -68,6 +70,32 @@ impl Machine {
         (header < self.memory_end(header))
             .then_some(())
             .ok_or(HeapError::OutOfRange)
+    }
+
+    /// The `size` bytes from `address`, which a program's pointer names; `None` when they are not
+    /// all in memory, or start at address 0 (FTEBI-9.2).
+    #[must_use]
+    pub fn read_memory(&self, address: u32, size: usize) -> Option<Vec<u8>> {
+        let range = self.in_memory(address, size)?;
+        let memory = self.edicts.layout().fte_memory()?;
+        Some(range.map(|at| self.byte(memory, at)).collect())
+    }
+
+    /// Stores `bytes` from `address`; `None` when there is no room for them all, and then none is
+    /// stored (FTEBI-9.2).
+    pub fn write_memory(&mut self, address: u32, bytes: &[u8]) -> Option<()> {
+        self.in_memory(address, bytes.len())?;
+        let memory = *self.edicts.layout().fte_memory()?;
+        self.set_bytes(&memory, address, bytes);
+        Some(())
+    }
+
+    /// The addresses of `size` bytes from `address`, when they are all in memory: FTE asks for
+    /// one more byte than there are, `offset >= inst->stringtablesize-datasize`.
+    fn in_memory(&self, address: u32, size: usize) -> Option<Range<u32>> {
+        let memory = self.edicts.layout().fte_memory()?;
+        let end = address.checked_add(u32::try_from(size).ok()?)?;
+        (address != 0 && end < self.end_of(memory, address)).then_some(address..end)
     }
 
     /// `stringtablesize`: one past the last address of the part of memory `address` is in, 0 for a

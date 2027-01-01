@@ -675,7 +675,7 @@ mod engine_state {
     #[test]
     fn hexen2_settings_and_builtin_table() {
         let game = qc_progs::Game::Hexen2;
-        let cvars = Cvars::of(game);
+        let cvars = Cvars::of(GameProfile::own(game));
         for (name, text) in [
             ("skill", "1"),
             ("deathmatch", "0"),
@@ -691,7 +691,10 @@ mod engine_state {
         }
         assert_eq!(cvars.sets("randomclass"), Some(0));
         assert_eq!(cvars.sets("oem"), Some(0));
-        assert_eq!(Cvars::of(qc_progs::Game::Quake).text("randomclass"), None);
+        assert_eq!(
+            Cvars::of(GameProfile::own(qc_progs::Game::Quake)).text("randomclass"),
+            None
+        );
     }
 
     // spec QW-9.4: each set of a setting counts, whatever its text; QuakeWorld's settings start
@@ -699,7 +702,7 @@ mod engine_state {
     #[test]
     fn quake_world_settings_count_their_sets() {
         use crate::info::InfoTable;
-        let mut cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        let mut cvars = Cvars::of(GameProfile::own(qc_progs::Game::QuakeWorld));
         assert_eq!(cvars.text("skill"), None);
         cvars.create_server_info("hostname", "a");
         cvars.create("password", "");
@@ -763,7 +766,7 @@ mod engine_state {
         use crate::engine_state::{Cvars, LevelState, QW_MAX_MSGLEN};
         use crate::error::FatalError;
         let mut engine = EngineState::new(GameProfile::default(), "test", 0, 1);
-        engine.cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        engine.cvars = Cvars::of(GameProfile::own(qc_progs::Game::QuakeWorld));
         engine.cvars.create_server_info("teamplay", "0");
         engine.cvars.create("password", "");
         assert_eq!(engine.cvar_set("teamplay", "1"), Ok(true));
@@ -839,7 +842,7 @@ mod engine_state {
     #[test]
     fn high_characters_follow_sv_highchars() {
         use crate::info::HighChars;
-        let mut cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        let mut cvars = Cvars::of(GameProfile::own(qc_progs::Game::QuakeWorld));
         assert_eq!(cvars.high_chars(), HighChars::Filtered);
         cvars.create("sv_highchars", "0");
         assert_eq!(cvars.high_chars(), HighChars::Filtered);

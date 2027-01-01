@@ -63,7 +63,7 @@ impl HostState {
     pub(super) fn at_start(game: Game, options: &LoadOptions) -> Self {
         // PHYS-12.1: the server's and the host's settings, with id's defaults; QW-7.6:
         // QuakeWorld's server's instead of Quake's.
-        let mut cvars = Cvars::of(game);
+        let mut cvars = Cvars::of(options.profile);
         match game {
             Game::QuakeWorld => {
                 register_serverinfo(&mut cvars, server_settings(game));

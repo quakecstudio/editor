@@ -4,13 +4,14 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cvar.c, Cvar_Set
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/cvar.c, Cvar_LockDefaults_f, Cvar_PurgeDefaults_f, Cvar_Reset_f
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/cvar.c, Cvar_FindVar, Cvar_LockDefaults_f, Cvar_PurgeDefaults_f, Cvar_Reset_f
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/common.c, wildcmp
 
 //! The settings.
 
-use qc_progs::Game;
+use qc_progs::{Game, GameProfile};
 
+use crate::fte::settings::first_name;
 use crate::info::{HighChars, InfoTable, QuakeWorldInfo};
 use crate::math::q_atof;
 
@@ -22,6 +23,7 @@ use crate::math::q_atof;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cvars {
     entries: Vec<Setting>,
+    naming: Naming,
     /// The names of the settings that FTE's `seta` keeps from one start of the host to the next,
     /// `CVAR_ARCHIVE` (FTEBI-53.11).
     saved: Vec<String>,
@@ -36,14 +38,34 @@ pub struct Cvars {
 /// The settings of FTE's that `cvarreset` leaves alone, `CVAR_NORESET`.
 const NEVER_RESET: [&str; 2] = ["cl_warncmd", "fs_game"];
 
+/// Which names a setting is found by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Naming {
+    /// Its own.
+    Exact,
+    /// Its own in any case, or its second one, as FTE finds it (FTEBI-2.8, FTEBI-8.2).
+    Fteqw,
+}
+
+impl Naming {
+    const fn of(profile: GameProfile) -> Self {
+        if profile.starts_as_fte() {
+            Self::Fteqw
+        } else {
+            Self::Exact
+        }
+    }
+}
+
 /// One setting, `cvar_t`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Setting {
+pub struct Setting {
     name: String,
     text: String,
     /// The text that `cvarreset` gives back, FTE's `defaultstr` (FTEBI-53.4).
     first: String,
     maker: Maker,
+    access: Access,
     /// How many times it has been set: QuakeWorld's `SV_CheckVars` notices a set by its new
     /// `string` pointer, whatever the text (QW-9.4).
     sets: u32,
@@ -54,8 +76,17 @@ struct Setting {
 enum Maker {
     /// The engine, with this text, FTE's `enginevalue`.
     Engine(String),
-    /// The console's `set`, of a name that no setting had.
-    Console,
+    /// The game: its program, or its configuration with the console's `set`.
+    Game,
+}
+
+/// Whether a program may read a setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// It may.
+    Open,
+    /// `CVAR_NOUNSAFEEXPAND`: it may not (FTEBI-8.4).
+    Private,
 }
 
 impl Setting {
@@ -63,19 +94,53 @@ impl Setting {
     fn engines(name: &str, value: &str) -> Self {
         Self {
             maker: Maker::Engine(value.to_owned()),
-            ..Self::consoles(name, value)
+            ..Self::games(name, value, Access::Open)
         }
     }
 
-    /// The setting `name` that the console makes with `value`.
-    fn consoles(name: &str, value: &str) -> Self {
+    /// The setting `name` that the game makes with `value`.
+    fn games(name: &str, value: &str, access: Access) -> Self {
         Self {
             name: name.to_owned(),
             text: value.to_owned(),
             first: value.to_owned(),
-            maker: Maker::Console,
+            maker: Maker::Game,
+            access,
             sets: 0,
         }
+    }
+
+    /// The name that it was made with.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// What it is now.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The text that `cvarreset` gives back.
+    #[must_use]
+    pub fn first(&self) -> &str {
+        &self.first
+    }
+
+    /// Whether the engine made it.
+    #[must_use]
+    pub const fn is_engines(&self) -> bool {
+        match self.maker {
+            Maker::Engine(_) => true,
+            Maker::Game => false,
+        }
+    }
+
+    /// Whether a program may read it.
+    #[must_use]
+    pub const fn access(&self) -> Access {
+        self.access
     }
 }
 
@@ -91,6 +156,7 @@ impl Default for Cvars {
             entries: entries
                 .map(|(name, value)| Setting::engines(name, value))
                 .to_vec(),
+            naming: Naming::Exact,
             saved: Vec::new(),
             info_names: Vec::new(),
             info: QuakeWorldInfo::default(),
@@ -99,16 +165,25 @@ impl Default for Cvars {
 }
 
 impl Cvars {
-    /// The settings a world of `game` starts from: Quake's four above, those four and
+    /// The settings of a program that runs as `profile` on its own: Quake's four above.
+    #[must_use]
+    pub fn on_its_own(profile: GameProfile) -> Self {
+        Self {
+            naming: Naming::of(profile),
+            ..Self::default()
+        }
+    }
+
+    /// The settings a world of `profile` starts from: Quake's four above, those four and
     /// `randomclass`, `registered`, `oem`, `sv_ce_scale` and `sv_ce_max_size` 0 for Hexen II
     /// (H2-2.5), and none for QuakeWorld's, whose server registers
     /// its own table (QW-7.6).
     #[must_use]
-    pub fn of(game: Game) -> Self {
-        match game {
-            Game::Quake => Self::default(),
+    pub fn of(profile: GameProfile) -> Self {
+        match profile.game() {
+            Game::Quake => Self::on_its_own(profile),
             Game::Hexen2 => {
-                let mut cvars = Self::default();
+                let mut cvars = Self::on_its_own(profile);
                 for name in [
                     "randomclass",
                     "registered",
@@ -122,14 +197,35 @@ impl Cvars {
             }
             Game::QuakeWorld => Self {
                 entries: Vec::new(),
-                ..Self::default()
+                ..Self::on_its_own(profile)
             },
         }
     }
 
+    /// Every setting, in the order they were made.
+    #[must_use]
+    pub fn all(&self) -> &[Setting] {
+        &self.entries
+    }
+
+    /// Where the setting named `name` is, `Cvar_FindVar`.
+    fn place(&self, name: &str) -> Option<usize> {
+        let place = |wanted: &str| {
+            self.entries.iter().position(|setting| match self.naming {
+                Naming::Exact => setting.name == wanted,
+                Naming::Fteqw => setting.name.eq_ignore_ascii_case(wanted),
+            })
+        };
+        place(name).or_else(|| match self.naming {
+            Naming::Exact => None,
+            Naming::Fteqw => place(first_name(name)?),
+        })
+    }
+
     /// The setting named `name`.
-    fn setting(&self, name: &str) -> Option<&Setting> {
-        self.entries.iter().find(|setting| setting.name == name)
+    #[must_use]
+    pub fn setting(&self, name: &str) -> Option<&Setting> {
+        self.entries.get(self.place(name)?)
     }
 
     /// The text of the setting named `name`, or `None` when there is none (BUILTIN-11.7).
@@ -152,13 +248,13 @@ impl Cvars {
     /// `Cvar_Set` does it, `if (var->info) Info_SetValueForKey (svs.info, var_name, value,
     /// MAX_SERVERINFO_STRING);` (QW-9.4).
     pub fn set(&mut self, name: &str, value: &str) -> bool {
-        let mut entries = self.entries.iter_mut();
-        let Some(setting) = entries.find(|setting| setting.name == name) else {
+        let place = self.place(name);
+        let Some(setting) = place.and_then(|place| self.entries.get_mut(place)) else {
             return false;
         };
         value.clone_into(&mut setting.text);
         setting.sets = setting.sets.wrapping_add(1);
-        if self.is_server_info(name) {
+        if let Some(name) = self.server_info_name(name).map(str::to_owned) {
             let high = self.high_chars();
             // A refusal is only printed.
             let _refused = self.info.set_value_for_key(
@@ -171,10 +267,13 @@ impl Cvars {
         true
     }
 
-    /// Whether `name` is a serverinfo setting, `var->info` (QW-9.4).
+    /// The name that the serverinfo setting `name` was made with, `None` when it is no serverinfo
+    /// setting, `var->info` (QW-9.4).
     #[must_use]
-    pub fn is_server_info(&self, name: &str) -> bool {
-        self.info_names.iter().any(|info| info == name)
+    pub fn server_info_name(&self, name: &str) -> Option<&str> {
+        let name = self.setting(name)?.name();
+        let is_info = self.info_names.iter().any(|info| info == name);
+        is_info.then_some(name)
     }
 
     /// QuakeWorld's `Cvar_RegisterVariable` of a serverinfo setting (QW-9.4): `name` created
@@ -185,8 +284,16 @@ impl Cvars {
             return;
         }
         self.entries.push(Setting::engines(name, value));
+        self.tell_clients(name);
+    }
+
+    /// Makes the setting `name`, which there is, a serverinfo one: its text goes into the server's
+    /// info string, now and each time it is set (QW-9.4).
+    pub fn tell_clients(&mut self, name: &str) {
         self.info_names.push(name.to_owned());
-        let _existed = self.set(name, value);
+        if let Some(text) = self.text(name).map(str::to_owned) {
+            let _existed = self.set(name, &text);
+        }
     }
 
     /// How many times the setting `name` has been set, `None` when there is none: a new
@@ -225,18 +332,22 @@ impl Cvars {
         }
     }
 
-    /// Adds the setting `name` with `value` unless it exists, as FTE's `set` does (FTEBI-53.11).
-    pub fn create_by_console(&mut self, name: &str, value: &str) {
-        if self.text(name).is_none() {
-            self.entries.push(Setting::consoles(name, value));
+    /// Adds the setting `name` of the game's own with `value` unless it exists, as FTE's `set` does
+    /// (FTEBI-53.11) and its builtins do (FTEBI-8.1, FTEBI-8.3). Whether it was added.
+    pub fn create_for_game(&mut self, name: &str, value: &str, access: Access) -> bool {
+        let is_new = self.setting(name).is_none();
+        if is_new {
+            self.entries.push(Setting::games(name, value, access));
         }
+        is_new
     }
 
     /// Keeps the setting `name` from one start of the host to the next, as FTE's `seta` does
     /// (FTEBI-53.11).
     pub fn save(&mut self, name: &str) {
-        if !self.saved.iter().any(|saved| saved == name) {
-            self.saved.push(name.to_owned());
+        let name = self.setting(name).map_or(name, Setting::name).to_owned();
+        if !self.saved.contains(&name) {
+            self.saved.push(name);
         }
     }
 
@@ -282,7 +393,7 @@ impl Cvars {
 
 /// Whether `text` fits `pattern`, in any case. In the pattern `?` is any character, and `*` any
 /// number of them up to a slash.
-fn wildcmp(pattern: &[u8], text: &[u8]) -> bool {
+pub(crate) fn wildcmp(pattern: &[u8], text: &[u8]) -> bool {
     let (mut wild, mut rest) = (pattern, text);
     while let [byte, after @ ..] = rest {
         match wild {

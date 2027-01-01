@@ -11,11 +11,18 @@
 //! has for it, or an extension number, or one of its own for a builtin that the program declares by
 //! name alone. [`Numbers`] is the table that results.
 
+pub(crate) mod buffers;
 mod error;
 mod extensions;
+pub(crate) mod files;
 pub(crate) mod funstring;
+pub(crate) mod guarded;
+pub(crate) mod hash;
 pub(crate) mod info;
 pub(crate) mod parse;
+pub(crate) mod search;
+pub(crate) mod settings;
+mod state;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -27,6 +34,7 @@ use qc_progs::{FTE_NUM_BUILTINS, Game, GameProfile};
 pub use error::FteError;
 pub use extensions::{Logic, Mvdsv, Offered, Rules, Taken};
 use extensions::{MVDSV, RERELEASE};
+pub use state::FteState;
 pub use table::Function;
 
 use crate::table as builtin;
@@ -282,6 +290,23 @@ impl Numbers {
                 self.set(number, row.function);
                 true
             }
+        }
+    }
+
+    /// `PR_EnableEBFSBuiltin (name, 0)`: gives the builtin `name` its extension number and returns
+    /// the number. It is -1 for a builtin that has none, and 0 when another builtin keeps it or FTE
+    /// has no such builtin (FTEBI-8.2).
+    pub(crate) fn enable_extension(&mut self, name: &str, taken: Taken) -> i32 {
+        let Some(row) = Row::named(name.as_bytes()) else {
+            return 0;
+        };
+        if row.extension == 0 {
+            return -1;
+        }
+        if self.enable(name, row.extension, taken) {
+            i32::try_from(row.extension).unwrap_or(0)
+        } else {
+            0
         }
     }
 

@@ -48,7 +48,6 @@ use crate::engine_state::{
 };
 use crate::error::{BuiltinError, RuntimeError};
 use crate::math;
-use crate::strftime;
 
 mod hexen2;
 mod mock;

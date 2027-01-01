@@ -7,8 +7,10 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use qc_progs::{Function as ProgramFunction, Game, Progs, ProgsFile, write};
+use qc_progs::{Function as ProgramFunction, Game, GameProfile, Progs, ProgsFile, write};
 
+use super::buffers::number_of;
+use super::hash::{Tables, Value, ValueType};
 use super::{Answer, Function, Logic, Mvdsv, Numbers, Offered, Rules, Taken, Unnamed};
 use crate::engine_state::Cvars;
 use crate::table;
@@ -292,7 +294,7 @@ fn a_rerelease_program_is_known_by_its_centerprint() {
 fn settings_change_the_rules() {
     let bytes = write(&ProgsFile::default()).unwrap();
     let progs = Progs::read(&bytes).unwrap();
-    let mut cvars = Cvars::of(Game::QuakeWorld);
+    let mut cvars = Cvars::of(GameProfile::own(Game::QuakeWorld));
     let rules = |cvars: &Cvars| Rules::of(&progs, Game::QuakeWorld, cvars);
     assert_eq!(rules(&cvars), Rules::default());
     for (name, value) in [
@@ -311,4 +313,49 @@ fn settings_change_the_rules() {
     assert_eq!(rules(&cvars), changed);
     cvars.set("pr_imitatemvdsv", "-1");
     assert_eq!(rules(&cvars).mvdsv, Mvdsv::Not);
+}
+
+// spec FTEBI-6.1: a handle below the first is no buffer's
+#[test]
+fn a_number_below_the_first_is_none() {
+    assert_eq!(number_of(3.0, 1.0), Some(2));
+    assert_eq!(number_of(0.5, 1.0), Some(0));
+    assert_eq!(number_of(0.0, 1.0), None);
+    assert_eq!(number_of(-7.0, 0.0), None);
+}
+
+// spec FTEBI-7.6: table 0 cannot be destroyed, and outlives the program
+#[test]
+fn the_lasting_table_stays() {
+    let mut tables = Tables::default();
+    let text = Value::Text(b"text".to_vec());
+    let table = tables.get_mut(0.0).unwrap();
+    table.add(b"name".to_vec(), ValueType::STRING, text.clone());
+    let made = tables.create(0, ValueType::VECTOR);
+    assert!(tables.get_mut(made).is_some());
+    tables.destroy(0.0);
+    tables.end_program();
+    assert_eq!(tables.get_mut(made), None);
+    let table = tables.get_mut(0.0).unwrap();
+    assert_eq!(table.get(b"name", None, 0), Some(&text));
+}
+
+// spec FTEBI-8.2: a builtin that a setting stands for gets its extension number
+#[test]
+fn a_setting_enables_a_builtin() {
+    let mut numbers = Numbers::new(Game::Quake);
+    assert_eq!(numbers.answer(99), Answer::Missing);
+    let number = numbers.enable_extension("checkextension", Taken::Kept);
+    assert_eq!(number, 99);
+    assert_eq!(games(numbers.answer(99)), None);
+    assert_ne!(numbers.answer(99), Answer::Missing);
+    // Another builtin has the number.
+    assert!(numbers.remap(99, b"random"));
+    assert_eq!(numbers.enable_extension("checkextension", Taken::Kept), 0);
+    assert_eq!(
+        numbers.enable_extension("checkextension", Taken::Replaced),
+        99
+    );
+    assert_eq!(numbers.enable_extension("makevectors", Taken::Kept), -1);
+    assert_eq!(numbers.enable_extension("nothing", Taken::Kept), 0);
 }

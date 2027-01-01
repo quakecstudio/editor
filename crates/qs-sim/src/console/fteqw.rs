@@ -216,7 +216,7 @@ impl World {
         let text = words.set_text(ParseRules::of(self.game()));
         let text = String::from_utf8_lossy(&text).into_owned();
         let cvars = &mut self.server.builtins.engine_mut().cvars;
-        cvars.create_by_console(setting, &text);
+        cvars.create_for_game(setting, &text, Access::Open);
         if command == "seta" {
             cvars.save(setting);
         }

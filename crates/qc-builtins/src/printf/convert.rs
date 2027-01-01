@@ -419,6 +419,19 @@ impl Flags {
     }
 }
 
+/// `%g` of `value`, with no flags and the usual precision.
+pub(crate) fn general(value: f64) -> String {
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    let digits = if value.is_nan() {
+        "nan".to_owned()
+    } else if value.is_infinite() {
+        "inf".to_owned()
+    } else {
+        Flags::default().general(value.abs(), DEFAULT_PRECISION)
+    };
+    format!("{sign}{digits}")
+}
+
 /// `%S`'s argument quoted for tokenizing: in double quotes, a leading `\` too and `\n`, `\r`
 /// and `\"` escaped when it has one of those, or would not fit `quotedbuf`.
 pub(super) fn quoted(text: &[u8]) -> Vec<u8> {

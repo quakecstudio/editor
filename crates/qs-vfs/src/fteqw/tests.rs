@@ -109,6 +109,8 @@ fn each_game_is_told_by_its_files() {
     assert_eq!(vfs.fteqw_game().unwrap().title(), "Quake Re-Release");
     assert_eq!(names(&vfs).last(), Some(&"q/QuakeEX.kpf"));
     assert_eq!(text(&vfs, "loc.txt").as_deref(), Some("kex"));
+    let file = vfs.find(b"loc.txt").unwrap();
+    assert_eq!(vfs.package_of(&file), "");
 }
 
 // spec FS-7.1: a manifest given comes first, then `fteqw.fmf`, then `default.fmf`.
@@ -262,6 +264,8 @@ fn packs_are_added_in_ftes_order() {
         ]
     );
     assert_eq!(text(&vfs, "t.txt").as_deref(), Some("in a folder"));
+    let file = vfs.find(b"t.txt").unwrap();
+    assert_eq!(vfs.package_of(&file), "mod/text.pk3dir");
 }
 
 // spec FS-8.3: `pak.lst` names packs in the folder and in the folders under it, and none outside.
@@ -317,6 +321,8 @@ fn packs_hold_packs() {
     assert_eq!(text(&vfs, "deep.txt").as_deref(), Some("deep"));
     let vfs = play(quake().file("q/mod/outer.pk3", &outer), &["-game", "mod"]);
     assert_eq!(text(&vfs, "both.txt").as_deref(), Some("outer"));
+    let file = vfs.find(b"deep.txt").unwrap();
+    assert_eq!(vfs.package_of(&file), "mod/outer.pk3/inner.pak");
 
     let mut nested = pak(&[("bottom.txt", "x")]);
     for _ in 0..12 {
@@ -643,4 +649,28 @@ fn some_names_are_no_programs() {
     assert_eq!(named("*mine"), "progs.dat");
     assert_eq!(named(&longest), format!("{longest}.dat"));
     assert_eq!(named(&too_long), "progs.dat");
+}
+
+// spec FS-9.3: a folder or a pack that is not on the search path can be read on its own.
+#[test]
+fn another_package_is_read_alone() {
+    let host = quake()
+        .file("q/other/d.txt", b"d")
+        .file("q/other/sub/e.txt", b"e")
+        .file("q/other/more.pak", &pak(&[("f.txt", "f")]));
+    let vfs = play(host, &[]);
+    let listed = |package: &str| {
+        let other = vfs.other_package(package)?;
+        let files = other.files_and_folders().into_iter();
+        let named = files.map(|file| String::from_utf8(file.name().to_vec()).unwrap());
+        Some(named.collect::<Vec<_>>())
+    };
+    let folder = ["d.txt", "more.pak", "sub/", "sub/e.txt"].map(str::to_owned);
+    assert_eq!(listed("other").unwrap(), folder);
+    assert_eq!(listed("other/more.pak").unwrap(), ["f.txt"]);
+    let other = vfs.other_package("other/more.pak").unwrap();
+    assert_eq!(text(&other, "f.txt").as_deref(), Some("f"));
+    for missing in ["none", "other/none.pak", "other/d.txt", "../q/other", ""] {
+        assert_eq!(listed(missing), None, "{missing}");
+    }
 }

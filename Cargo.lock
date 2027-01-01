@@ -3594,6 +3594,7 @@ checksum = "740e594f0899d249fa3a476bb2bdb6e1854ab64aa7729113a19b16db138a0a1c"
 name = "qc-builtins"
 version = "2026.12.1"
 dependencies = [
+ "jiff",
  "proptest",
  "qc-edict",
  "qc-progs",

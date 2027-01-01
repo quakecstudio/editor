@@ -401,7 +401,7 @@ impl Fixture {
         let progs = Progs::read_with(&bytes, ReadOptions::of(Game::Hexen2)).unwrap();
         let machine = Machine::new(&progs, maxclients).unwrap();
         let mut engine = EngineState::new(GameProfile::own(Game::Hexen2), "test", 0, 1);
-        engine.cvars = Cvars::of(Game::Hexen2);
+        engine.cvars = Cvars::of(GameProfile::own(Game::Hexen2));
         Self {
             machine,
             builtins: MockBuiltins::with_engine(engine),

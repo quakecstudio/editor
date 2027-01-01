@@ -13,7 +13,7 @@
 //! float and an integer argument, and FTE's `%S` and `%v`. Each conversion is then written as
 //! glibc's `printf` writes it, into vkQuake's 1024-byte temporary string.
 
-mod convert;
+pub(crate) mod convert;
 mod directive;
 
 use directive::Reader;
