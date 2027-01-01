@@ -55,3 +55,10 @@ Watchpoint failure
 Unable to evaluate watch term \"*(int*)0xfffffffc\"
 Watchpoint failure
 Watch point hit in watches, \"the number\" changed from 70000 to 5.
+saved
+1
+\"s_held\" \"0:changed\"
+\"s_wrong\" \"BAD FUNCTION INDEX: 0x1000002\"
+\"s_zero\" \"0\"
+\"s_five\" \"5\"
+\"s_way\" \"1 2 3\"

@@ -9,6 +9,11 @@ void(float prnum, __variant newval, string varname, ...) externset = #0;
 __variant(float prnum, string varname, ...) externvalue = #0;
 string(float) ftos = #0;
 float(string s) isfunction = #0;
+void() coredump = #0;
+void(float fhandle) fclose = #0;
+string(float fhandle) fgets = #0;
+float(string filename, float mode) fopen = #0;
+float(string s1, string s2, optional float len) strncmp = #0;
 void(string text,...) print = #0;
 void(string name, float evaltype, void *ptr) setwatchpoint = #0;
 string(vector) vtos = #0;
@@ -92,9 +97,27 @@ void() watches =
 	g_watched_int = 5i;
 };
 
+var void() s_none; var void() s_held = changed; var void() s_gone = changed; var void() s_own = { print("own\n"); }; var void() s_wrong;
+var int s_zero; var float s_five = 5; var vector s_way = '1 2 3'; nosave float s_lost = 4;
+
+void() saved =
+{
+	local float f;
+	local string s;
+	print("saved\n");
+	// FTEBI-16.8: the globals that a saved game keeps
+	*(int *)&s_wrong = 0x01000002i;
+	s_gone = __NULL__;
+	coredump();
+	f = fopen("core.txt", 0); line(f >= 0);
+	if (f < 0) return;
+	while ((s = fgets(f))) if (!strncmp(s, "\"s_", 3)) print(s, "\n");
+	fclose(f);
+};
+
 void() test =
 {
 	cvar_set("developer", "0");
-	externs(); watches();
+	externs(); watches(); saved();
 	cvar_set("developer", "1");
 };

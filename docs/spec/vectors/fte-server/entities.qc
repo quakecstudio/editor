@@ -296,6 +296,10 @@ void() more_values =
 	a.t_float = 77; b.t_float = zero; c.t_float = 77;
 	n = 0i; list = find_list(t_double, 0.5d, 12, n); listed(list, n);
 	list = find_list(t_float, 77, 2, n); listed(list, n);
+	a.t_vector_x = 0; b.t_vector = '1 2 3'; b.t_vector_x = zero; list = find_list(t_vector, '0 2 3', 3, n); listed(list, n);
+	b.t_double = 0; b.t_double = b.t_double * -1; list = find_list(t_double, 0d, 12, n);
+	while (n > 0i && list[n - 1i] != b) n--;
+	print(n > 0i ? "found\n" : "none\n");
 	a.t_second = "mark"; a.t_bits = zero; b.t_bits = 4; c.t_bits = 4;
 	// FTEBI-16.1: how many fields there are
 	line(entityfieldname(numentityfields() - 1) != ""); line(entityfieldname(numentityfields()) != "");

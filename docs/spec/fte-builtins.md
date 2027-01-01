@@ -477,7 +477,8 @@ as C's conversion to a `size_t` gives on id's machine.
   of 96, a `dimension_` field of 255 and `uniquespawnid` count as not set too.
 - **FTEBI-16.8** `coredump` writes the file `core.txt` with the functions that run, the globals that a saved game keeps
   and every entity. The values of locals are the ones that they have now. FTE takes a caller's from the wrong place of
-  its stack.
+  its stack. A global that holds the function of its own name, or none, is left out. FTE writes one that holds none
+  when the program has 32-bit statements. It reads back as the same value.
 
 ## FTEBI-19 The program's functions and globals by name
 
