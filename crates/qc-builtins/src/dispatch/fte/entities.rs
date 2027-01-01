@@ -205,9 +205,6 @@ impl Call<'_, '_, '_> {
         if let Some(found) = self.context.machine_view().string(progs, value) {
             return *found == *text;
         }
-        if let Some(found) = self.engine.strings.text(value) {
-            return found == text;
-        }
         self.text_of(value) == text
     }
 
