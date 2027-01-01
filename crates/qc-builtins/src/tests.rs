@@ -1112,13 +1112,13 @@ mod engine_state {
         let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
         engine.append_command(b"quit\n");
         assert_eq!(engine.command_buffer, b"quit\n");
-        // A text that would reach BUILTIN_CMD_TEXT_SIZE overflows and changes nothing.
+        // A text that would reach the size overflows and changes nothing.
         let big = vec![b'x'; 8192];
         engine.append_command(&big);
         assert_eq!(engine.console, b"Cbuf_AddText: overflow\n");
         assert_eq!(engine.command_buffer, b"quit\n");
-        // Exactly BUILTIN_CMD_TEXT_SIZE bytes into a fresh buffer reaches the size, so it is
-        // dropped (the bound is strictly less-than); pins the `< BUILTIN_CMD_TEXT_SIZE` test.
+        // Exactly 8192 bytes into a fresh buffer reaches the size, so it is
+        // dropped (the bound is strictly less-than); pins the `<` of the size.
         let mut fresh = EngineState::new(GameProfile::default(), "start", 0, 1);
         let exact = vec![b'y'; 8192];
         fresh.append_command(&exact);

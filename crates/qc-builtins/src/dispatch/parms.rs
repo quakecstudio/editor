@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use qc_edict::EdictNumber;
-use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
+use qc_types::{EntityRef, PROGS_OFS_RETURN, PROGS_VECTOR_SLOTS, Slot, ofs_parm};
 use qc_vm::Context;
 use qc_vm::convert::float_to_int;
 
@@ -41,6 +41,44 @@ pub(super) fn read_parm(context: &mut Context<'_, '_>, n: u16) -> Result<Slot, B
         .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))
 }
 
+/// Reads the three slots of parameter `n` as they are.
+pub(super) fn read_parm_slots(
+    context: &mut Context<'_, '_>,
+    n: u16,
+) -> Result<[Slot; PROGS_VECTOR_SLOTS], BuiltinError> {
+    let slot = parm_slot(n)?;
+    context
+        .machine()
+        .global3(slot)
+        .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))
+}
+
+/// Writes the three slots of parameter `n`.
+pub(super) fn write_parm_slots(
+    context: &mut Context<'_, '_>,
+    n: u16,
+    slots: [Slot; PROGS_VECTOR_SLOTS],
+) -> Result<(), BuiltinError> {
+    let slot = parm_slot(n)?;
+    context
+        .machine()
+        .set_global3(slot, slots)
+        .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))
+}
+
+/// Writes parameter `n`'s slot, as a builtin does that gives a second result.
+pub(super) fn write_parm(
+    context: &mut Context<'_, '_>,
+    n: u16,
+    value: Slot,
+) -> Result<(), BuiltinError> {
+    let slot = parm_slot(n)?;
+    context
+        .machine()
+        .set_global(slot, value)
+        .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))
+}
+
 /// Reads parameter `n` as a float.
 pub(super) fn read_parm_float(context: &mut Context<'_, '_>, n: u16) -> Result<f32, BuiltinError> {
     Ok(read_parm(context, n)?.as_f32())
@@ -56,12 +94,7 @@ pub(super) fn read_parm_vector(
     context: &mut Context<'_, '_>,
     n: u16,
 ) -> Result<[f32; 3], BuiltinError> {
-    let slot = parm_slot(n)?;
-    let slots = context
-        .machine()
-        .global3(slot)
-        .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))?;
-    Ok(slots.map(Slot::as_f32))
+    Ok(read_parm_slots(context, n)?.map(Slot::as_f32))
 }
 
 /// Reads the raw bits of parameter `n`, for an entity, string or field value.
@@ -296,9 +329,5 @@ pub(super) fn write_parm_vector(
     n: u16,
     value: [f32; 3],
 ) -> Result<(), BuiltinError> {
-    let slot = ofs_parm(n).ok_or(BuiltinError::Runtime(RuntimeError::ParameterOutOfRange))?;
-    context
-        .machine()
-        .set_global3(i32::from(slot), value.map(Slot::from_f32))
-        .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))
+    write_parm_slots(context, n, value.map(Slot::from_f32))
 }

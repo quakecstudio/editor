@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use jiff::Timestamp;
 use jiff::civil::{Time, date};
@@ -27,6 +27,8 @@ pub struct GameFolder {
     /// The files changed since the host began to remember, each with the bytes that it had then,
     /// `None` for a file that was not there.
     changed: RefCell<Option<Before>>,
+    /// When the host began.
+    started: Instant,
 }
 
 /// Files, each with the bytes that it had before it was changed.
@@ -40,6 +42,7 @@ impl GameFolder {
             root: files.game_path(),
             files,
             changed: RefCell::new(None),
+            started: Instant::now(),
         }
     }
 
@@ -223,6 +226,16 @@ impl System for GameFolder {
 
     fn keep_changes(&self) {
         self.changed.replace(None);
+    }
+
+    fn now(&self) -> i64 {
+        since_1970(SystemTime::now())
+    }
+
+    fn milliseconds(&self) -> u32 {
+        // `unsigned int Sys_Milliseconds`.
+        let milliseconds = self.started.elapsed().as_millis() & u128::from(u32::MAX);
+        u32::try_from(milliseconds).unwrap_or(0)
     }
 
     fn zone(&self, time: i64) -> Zone {

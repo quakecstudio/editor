@@ -2,7 +2,7 @@
 
 //! What every reader of id's little-endian formats (progs.dat, PAK, WAD2, BSP, MDL) shares:
 //! fixed-size reads from a file's bytes ([`read_array`]) and id's 16-bit CRC ([`crc`]); and C's
-//! reading of a number from text ([`atof`]), which both the engine's builtins and FTEQCC call,
+//! reading of a number from text ([`atof`], [`integer`]), which the engine's builtins and FTEQCC call,
 //! and of a saved game's text with `fscanf` and `printf`'s `%f` ([`stdio`]);
 //! and QuakeC's Latin-1 text, one character per byte ([`latin1`], [`latin1_encode`], QC-1.1);
 //! and a place in a text ([`cursor`]) and FTEQW's encodings of one ([`unicode`], FTEBI-3).
@@ -10,6 +10,7 @@
 pub mod atof;
 pub mod crc;
 pub mod cursor;
+pub mod integer;
 pub mod stdio;
 pub mod unicode;
 

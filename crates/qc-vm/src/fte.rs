@@ -29,6 +29,7 @@ mod program;
 mod state;
 mod switch;
 mod text;
+mod watch;
 
 pub use fault::{Access, FteFault, PointerFault};
 use heap::Heap;
@@ -36,6 +37,8 @@ pub use heap::HeapError;
 use program::FteStatement;
 use switch::Switch;
 pub use text::StringValue;
+use watch::Watch;
+pub use watch::{WatchChange, WatchType, WatchedBy};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -72,6 +75,8 @@ pub(crate) struct FteState {
     pushed: Vec<i32>,
     /// The global `cycle_wrapped`, when the program has one (FTEVM-16.3).
     cycle_wrapped: Option<i32>,
+    /// The word the program watches (FTEVM-22).
+    watch: Option<Watch>,
 }
 
 // Written out so that `clone_from` copies into the machine's own allocations, as `Machine`'s does.
@@ -86,6 +91,7 @@ impl Clone for FteState {
             spushed: self.spushed,
             pushed: self.pushed.clone(),
             cycle_wrapped: self.cycle_wrapped,
+            watch: self.watch.clone(),
         }
     }
 
@@ -98,6 +104,7 @@ impl Clone for FteState {
         self.spushed = source.spushed;
         self.pushed.clone_from(&source.pushed);
         self.cycle_wrapped = source.cycle_wrapped;
+        self.watch.clone_from(&source.watch);
     }
 }
 
@@ -175,6 +182,10 @@ impl FteRun<'_, '_> {
     fn statements(&mut self, statements: &[FteStatement]) -> Result<(), RunError> {
         // `prinst.exitdepth`: the depth before the run's function was entered.
         let exit_depth = self.machine.stack.len().saturating_sub(1);
+        let mut is_watching = self.is_watching();
+        if is_watching {
+            self.check_watch(WatchedBy::Engine);
+        }
         loop {
             self.machine.xstatement = self.machine.xstatement.wrapping_add(1);
             let (function, statement) = (self.machine.xfunction, self.machine.xstatement);
@@ -188,12 +199,21 @@ impl FteRun<'_, '_> {
             if self.observer.stop_before(self.machine, function, statement) {
                 return Err(self.error(ErrorKind::Interrupted));
             }
+            if is_watching {
+                self.check_watch(WatchedBy::Function(self.function_name()));
+            }
             self.warned = false;
             let Some(op) = st.op else {
                 return Err(self.fault(FteFault::BadOpcode { opcode: st.stored }));
             };
             let (builtin, returned) = match self.execute(op, st)? {
-                Control::Next { builtin } => (builtin, false),
+                Control::Next { builtin } => {
+                    // Only a builtin begins to watch a word.
+                    if builtin.is_some() {
+                        is_watching = self.is_watching();
+                    }
+                    (builtin, false)
+                }
                 Control::Jump(target) => {
                     self.machine.xstatement = target.wrapping_sub(1);
                     (None, false)

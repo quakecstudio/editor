@@ -61,7 +61,7 @@ mod properties;
 #[cfg(test)]
 mod tests;
 
-pub use dispatch::{BaseBuiltins, INLINE_MODEL_PREFIX, MockBuiltins};
+pub use dispatch::{BaseBuiltins, FteHost, INLINE_MODEL_PREFIX, MockBuiltins, Triggers};
 pub use edict_text::EdictPrinter;
 pub use engine_state::{BuiltinSet, EngineState, Precache, PrecacheRoom, Unimplemented};
 pub use error::{BuiltinError, FatalError, Puzzle, RuntimeError};

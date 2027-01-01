@@ -72,6 +72,19 @@ pub(crate) struct RunTime {
     /// The macros the engine's standard build defines, of those the tables test.
     defines: BTreeSet<String>,
     tables: Vec<RunTimeTable>,
+    /// The extensions that a program can ask about.
+    #[serde(default)]
+    extensions: Option<Extensions>,
+}
+
+/// The file of FTE's extensions.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Extensions {
+    path: String,
+    sha256: String,
+    /// The macros that say what this engine has, of those the list tests.
+    defines: BTreeSet<String>,
 }
 
 /// One of the tables of a [`RunTime`].
@@ -100,7 +113,19 @@ impl RunTime {
                 .map_err(|e| format!("{}: {e}", table.path))?;
             read.push((table.name.as_str(), table.path.as_str(), rows));
         }
-        rustfmt(root, &c::run_time::render(&read, &pin.commit)?)
+        let extensions = match &self.extensions {
+            Some(list) => {
+                let text = fetch(net, pin, &list.path, &list.sha256)?;
+                let read = c::run_time::extensions(&text, &list.defines)
+                    .map_err(|e| format!("{}: {e}", list.path))?;
+                Some((list.path.as_str(), read))
+            }
+            None => None,
+        };
+        rustfmt(
+            root,
+            &c::run_time::render(&read, extensions.as_ref(), &pin.commit)?,
+        )
     }
 }
 

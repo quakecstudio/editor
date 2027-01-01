@@ -73,6 +73,8 @@ impl Vm<'_, '_, '_> {
         match self {
             Self::Builtin(context) => context.execute_program(server, function),
             Self::Frame { machine, progs } => {
+                let engine = server.builtins.engine_mut();
+                engine.follow_settings(machine, progs);
                 // WORLD-9.6, PHYS-13.7: the debugger, when there is one, and the profile counts
                 // watch the run; they are lent so the builtins and they are not borrowed twice.
                 let mut debugger = server.debugger.take();

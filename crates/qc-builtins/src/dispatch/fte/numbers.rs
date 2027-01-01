@@ -423,27 +423,18 @@ impl Call<'_, '_, '_> {
         self.set_view([forward, negate(left), up])
     }
 
-    /// Where the field that the program names `name` is in an entity. FTE gives every entity the
-    /// fields that these builtins read, and ours has one when the program declares it.
-    fn named_slot(&self, name: &[u8]) -> Option<usize> {
-        let progs = self.context.progs();
-        let mut defs = progs.field_defs().iter();
-        let def = defs.find(|def| progs.string(def.s_name) == Some(name))?;
-        usize::try_from(def.ofs).ok()
-    }
-
     /// The float in the field that the program names `name`; `None` when it names none so.
     fn named_float(&self, number: EdictNumber, name: &[u8]) -> Option<f32> {
         let slot = self.named_slot(name)?;
         let edicts = self.context.machine_view().edicts();
-        Some(edicts.field(number, slot)?.as_f32())
+        Some(edicts.field(number, slot.get())?.as_f32())
     }
 
     /// As [`Self::named_float`], a vector.
     fn named_vector(&self, number: EdictNumber, name: &[u8]) -> Option<Vector> {
         let start = self.named_slot(name)?;
         let fields = self.context.machine_view().edicts().fields(number)?;
-        let [x, y, z] = *fields.get(start..)?.first_chunk()?;
+        let [x, y, z] = *fields.get(start.get()..)?.first_chunk()?;
         Some([x, y, z].map(Slot::as_f32))
     }
 }

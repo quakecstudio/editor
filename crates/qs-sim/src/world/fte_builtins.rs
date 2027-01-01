@@ -3,10 +3,11 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PR_ResetBuiltins
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PR_ResetBuiltins, ED_Spawned
 
 //! The builtin numbers of a program that FTEQW runs, set as the program loads (FTEBI-1).
 
+use qc_edict::EdictNumber;
 use qc_progs::Progs;
 
 use super::World;
@@ -17,12 +18,23 @@ use crate::user_commands::atoi;
 const BUILTIN_MAP: &str = "fte_bimap.txt";
 
 impl World {
+    /// `ED_Spawned` of an entity of the map, when FTEQW runs the program (FTEBI-15.2).
+    pub(super) fn start_fte_entity(&mut self, progs: &Progs<'_>, entity: EdictNumber) {
+        if self.profile().runs_fte_vm() {
+            let versions = &self.server.builtins.engine().fte.versions;
+            versions.start(entity, &mut self.machine, progs);
+        }
+    }
+
     /// Gives the builtins of `progs`, which has just been loaded, their numbers, when FTEQW runs it.
     pub(super) fn number_builtins(&mut self, progs: &Progs<'_>) {
         if !self.profile().runs_fte_vm() {
             return;
         }
+        let mut names = self.profile().game().progs_files().iter();
+        let name = names.find(|name| (self.server.files)(name).is_some());
         let engine = self.server.builtins.engine_mut();
+        engine.fte.program = name.copied().unwrap_or_default().to_owned();
         engine.number_builtins(progs, &mut self.machine);
         if let Some(map) = (self.server.files)(BUILTIN_MAP)
             && let Some(mut numbers) = engine.fte_numbers.take()
@@ -43,6 +55,7 @@ impl World {
             }
             engine.fte_numbers = Some(numbers);
         }
+        engine.program_loaded(&mut self.machine, progs);
         let printed = core::mem::take(&mut engine.console);
         self.print(printed);
     }

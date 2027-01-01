@@ -599,6 +599,7 @@ impl World {
         let mut call = self.call(progs);
         for _ in 0..2 {
             // QW-7.3: QuakeWorld's physics take their time from its clock.
+            call.server.builtins.engine_mut().fte.realtime += SETTLE_FRAMETIME;
             call.physics(SETTLE_FRAMETIME, &clients)
                 .map_err(WorldError::Frame)?;
         }

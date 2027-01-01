@@ -105,7 +105,6 @@ keeps, and no public constructor that forges an ID the crate hands out.
 | Item | Used by | Disposition |
 | --- | --- | --- |
 | `const qc_builtins::mock::BUILTIN_CHECKCLIENT_INTERVAL` | none | kept public: the builtins and the mock engine the differentials drive (BUILTIN-*) |
-| `const qc_builtins::mock::BUILTIN_CMD_TEXT_SIZE` | none | kept public: the builtins and the mock engine the differentials drive (BUILTIN-*) |
 | `const qc_builtins::mock::BUILTIN_FL_FLY` | none | kept public: the builtins and the mock engine the differentials drive (BUILTIN-*) |
 | `const qc_builtins::mock::BUILTIN_FL_NOTARGET` | none | kept public: the builtins and the mock engine the differentials drive (BUILTIN-*) |
 | `const qc_builtins::mock::BUILTIN_FL_ONGROUND` | none | kept public: the builtins and the mock engine the differentials drive (BUILTIN-*) |

@@ -11,9 +11,14 @@
 //! A [`Call`] answers one call. Each group of functions is a module that reads its parameters and
 //! gives its result through the call.
 
+mod engine;
+mod entities;
+mod entity_text;
+mod extensions;
 mod files;
 mod memory;
 mod numbers;
+mod programs;
 mod search;
 mod settings;
 mod stores;
@@ -23,15 +28,17 @@ mod words;
 use qc_edict::EdictNumber;
 use qc_types::{PROGS_VECTOR_SLOTS, Slot};
 use qc_vm::convert::float_to_int;
-use qc_vm::{Context, RunError, StringValue};
+use qc_vm::{Builtins, Context, RunError};
 
 use super::parms::{
-    entity_num_for, read_parm_float, read_parm_int, read_parm_raw, read_parm_vector,
-    write_return_float, write_return_int, write_return_vector,
+    entity_num_for, read_parm_float, read_parm_int, read_parm_raw, read_parm_slots,
+    read_parm_vector, write_parm, write_parm_slots, write_return_float, write_return_int,
+    write_return_vector,
 };
 use super::{BaseBuiltins, called_name, to_run_error};
 use crate::engine_state::{EngineState, Unimplemented};
 use crate::error::{BuiltinError, RuntimeError};
+use crate::fte::value::Values;
 use crate::fte::{Answer, FteError, Function, Numbers};
 
 /// `VARSTRINGLEN`: the text that `PF_VarString` joins, with its ending 0.
@@ -40,7 +47,43 @@ const JOINED_SIZE: usize = 65536 + 8;
 /// What a builtin leaves behind: its result is in `OFS_RETURN`.
 type Outcome = Result<(), BuiltinError>;
 
-impl BaseBuiltins {
+/// What has to happen where an entity is linked into the map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Triggers {
+    /// The triggers that it is in are touched.
+    Touched,
+    /// They are passed over.
+    Passed,
+}
+
+/// The engine that FTE's builtins are called in. What a builtin does to the map or to a client is
+/// here. An engine without them does nothing.
+pub trait FteHost: Builtins {
+    /// The builtins that need no map, with the state they all share.
+    fn base(&mut self) -> &mut BaseBuiltins;
+
+    /// `World_LinkEdict`: puts `entity` into the map where its fields say that it is.
+    ///
+    /// # Errors
+    ///
+    /// The error of a trigger's `touch`.
+    fn link(
+        &mut self,
+        _context: &mut Context<'_, '_>,
+        _entity: EdictNumber,
+        _triggers: Triggers,
+    ) -> Result<(), RunError> {
+        Ok(())
+    }
+
+    /// `World_UnlinkEdict`: takes `entity` out of the map.
+    fn unlink(&mut self, _entity: EdictNumber) {}
+
+    /// Whether the client whose entity is `entity` reads what the server sends it. A bot does not.
+    fn reads_messages(&self, _entity: EdictNumber) -> bool {
+        true
+    }
+
     /// Finds what builtin `number` is in FTE's table and answers a call of it (FTEBI-1). Gives the
     /// number that the program's own game has for it when FTE's own is not here and the game has
     /// one, which the caller answers. On another engine that is `number` itself.
@@ -48,30 +91,61 @@ impl BaseBuiltins {
     /// # Errors
     ///
     /// The builtin's error, or that there is no such builtin.
-    pub fn answer_fte(
+    fn answer_fte(
         &mut self,
         number: u32,
         context: &mut Context<'_, '_>,
-    ) -> Result<Option<u32>, RunError> {
-        let Some(numbers) = &self.engine.fte_numbers else {
+    ) -> Result<Option<u32>, RunError>
+    where
+        Self: Sized,
+    {
+        let Some(numbers) = &self.base().engine.fte_numbers else {
             return Ok(Some(number));
         };
         let answer = numbers.answer(number);
-        let mut call = Call {
-            engine: &mut self.engine,
+        let mut call = HostCall {
+            host: self,
             context,
         };
         let answered = match answer {
-            Answer::Missing => call.fixme(number),
+            Answer::Missing => call.call().fixme(number),
             Answer::Function { function, game } => match (call.function(function), game) {
                 (Some(outcome), _) => outcome,
                 (None, Some(number)) => return Ok(Some(number)),
-                (None, None) => call.no_builtin(FteError::NotPorted { number, function }),
+                (None, None) => call
+                    .call()
+                    .no_builtin(FteError::NotPorted { number, function }),
             },
         };
         answered
             .map(|()| None)
             .map_err(|error| to_run_error(context, error))
+    }
+}
+
+/// A call of a builtin that the map has a part in, or that runs a function of the program's.
+struct HostCall<'c, 'm, 'p> {
+    host: &'c mut dyn FteHost,
+    context: &'c mut Context<'m, 'p>,
+}
+
+impl<'m, 'p> HostCall<'_, 'm, 'p> {
+    /// The call, for what needs neither.
+    fn call(&mut self) -> Call<'_, 'm, 'p> {
+        Call {
+            engine: &mut self.host.base().engine,
+            context: self.context,
+        }
+    }
+
+    /// Answers a call of `function`; `None` when FTE's own is not here.
+    fn function(&mut self, function: Function) -> Option<Outcome> {
+        if function == Function::Checkextension {
+            return Some(self.checkextension());
+        }
+        self.entities(function)
+            .or_else(|| self.programs(function))
+            .or_else(|| self.call().function(function))
     }
 }
 
@@ -95,6 +169,11 @@ impl Call<'_, '_, '_> {
             .or_else(|| self.settings(function))
             .or_else(|| self.files(function))
             .or_else(|| self.searches(function))
+            .or_else(|| self.entities(function))
+            .or_else(|| self.entity_texts(function))
+            .or_else(|| self.engine_calls(function))
+            .or_else(|| self.programs(function))
+            .or_else(|| self.extensions(function))
     }
 
     /// `PF_Fixme` (FTEBI-1.5): prints the builtins that have the number as their extension number,
@@ -183,26 +262,17 @@ impl Call<'_, '_, '_> {
     /// `PR_StringToNative`: the text of the string `value`, empty and with a warning for a value
     /// that names none (FTEVM-5.2).
     fn text_of(&mut self, value: i32) -> Vec<u8> {
-        let kind = StringValue::of(value);
-        let text = match kind {
-            StringValue::Address => {
-                let machine = self.context.machine_view();
-                machine.string(self.context.progs(), value)
-            }
-            StringValue::Temporary | StringValue::Static => {
-                self.engine.strings.text(value).map(Into::into)
-            }
-        };
-        if let Some(text) = text {
-            return text.into_owned();
+        self.values().text_of(value)
+    }
+
+    /// The values of the program as texts.
+    fn values(&mut self) -> Values<'_, '_> {
+        let (machine, progs) = self.context.program();
+        Values {
+            machine,
+            progs,
+            engine: self.engine,
         }
-        let warning = match kind {
-            StringValue::Address => "invalid string offset",
-            StringValue::Temporary => "invalid temp string",
-            StringValue::Static => "invalid static string",
-        };
-        self.engine.print(format!("{warning} {value:x}\n"));
-        Vec::new()
     }
 
     /// `PR_GetStringOfs`: the text of parameter `n`.
@@ -229,6 +299,21 @@ impl Call<'_, '_, '_> {
             text.truncate(JOINED_SIZE.saturating_sub(1));
         }
         Ok(text)
+    }
+
+    /// The three slots of parameter `n`, whatever they hold.
+    fn parm_slots(&mut self, n: u16) -> Result<[Slot; PROGS_VECTOR_SLOTS], BuiltinError> {
+        read_parm_slots(self.context, n)
+    }
+
+    /// Writes the three slots of parameter `n`.
+    fn set_parm_slots(&mut self, n: u16, slots: [Slot; PROGS_VECTOR_SLOTS]) -> Outcome {
+        write_parm_slots(self.context, n, slots)
+    }
+
+    /// Writes the first slot of parameter `n`.
+    fn set_parm(&mut self, n: u16, value: Slot) -> Outcome {
+        write_parm(self.context, n, value)
     }
 
     fn return_float(&mut self, value: f32) -> Outcome {

@@ -6,7 +6,7 @@
 
 //! Entity fields: `OP_LOAD_*`, `OP_STOREF_*` and `OP_ADDRESS` (FTEVM-10).
 
-use qc_edict::EdictNumber;
+use qc_edict::{EdictNumber, Protection};
 use qc_types::Slot;
 
 use super::FteRun;
@@ -15,9 +15,24 @@ use super::operand::COMPONENTS;
 use super::program::FteStatement;
 use crate::error::RunError;
 use crate::exec::ServerState;
+use crate::machine::Machine;
 
 /// `~0`, the pointer `OP_ADDRESS` gives to a field that may not be written (FTEVM-10.5).
 const NO_POINTER: i32 = -1;
+
+impl Machine {
+    /// `wedict_t.readonly`: whether no statement and no builtin may write to entity `number`. That is
+    /// what the program last said of it (FTEBI-15.8), and without that it is so for the world once
+    /// the map's entities have spawned (FTEVM-10.4).
+    #[must_use]
+    pub fn is_protected(&self, number: EdictNumber, server: ServerState) -> bool {
+        match self.edicts.protection(number) {
+            Some(Protection::ReadOnly) => true,
+            Some(Protection::Open) => false,
+            None => number == EdictNumber::WORLD && server == ServerState::Active,
+        }
+    }
+}
 
 impl FteRun<'_, '_> {
     /// The entity whose number is `value`, when it is less than `num_edicts` (FTEVM-10.1).
@@ -40,10 +55,9 @@ impl FteRun<'_, '_> {
         Self::slots_past(fields.cast_signed(), field)
     }
 
-    /// Whether `number` may not be written to: the world, once the map's entities have spawned
-    /// (FTEVM-10.4). The program is warned.
+    /// Whether `number` may not be written to (FTEVM-10.4). The program is warned.
     fn is_read_only(&mut self, st: &FteStatement, number: EdictNumber) -> Result<bool, RunError> {
-        if number != EdictNumber::WORLD || self.server != ServerState::Active {
+        if !self.machine.is_protected(number, self.server) {
             return Ok(false);
         }
         let field: i32 = self.read(st.b)?;

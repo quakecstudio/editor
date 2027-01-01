@@ -250,6 +250,7 @@ impl FteState {
             spushed: 0,
             pushed: Vec::new(),
             cycle_wrapped: named(b"cycle_wrapped"),
+            watch: None,
         }
     }
 }

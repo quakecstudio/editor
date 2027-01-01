@@ -20,6 +20,22 @@ const ABSENT: &str = "PF_Fixme";
 /// The macros after a row that mark it obsolete: `STUB` is `,NULL,true`, and `NYI` is `,true` in a
 /// build that is not for debugging.
 const OBSOLETE: [&str; 3] = ["true", "STUB", "NYI"];
+/// The array of the extensions that a program can ask about.
+const EXTENSIONS: &str = "QSG_Extensions";
+/// The column of the builtins that an extension is made of, before which are its name, its check and
+/// how many builtins there are.
+const BUILTINS: usize = 3;
+/// The check of an extension that the re-release's games do not have.
+const NOT_RERELEASE: &str = "check_notrerelease";
+/// How the checks of what a client reads start.
+const OF_CLIENT: &str = "check_pext";
+/// The checks that read a setting of `engine/common/net_chan.c`'s, each with the setting.
+const OF_SETTING: [(&str, &str); 2] = [
+    ("check_pext2_infoblobs", "_pext_infoblobs"),
+    ("check_pext2_vrinputs", "_pext_vrinputs"),
+];
+/// The checks that are no function: C's, a macro for it and the macro for a row with no builtins.
+const NO_CHECK: [&str; 3] = ["NULL", "check_pext_pointparticle", "NOBI"];
 /// The columns before the numbers: the name and the function.
 const NUMBERS_FROM: usize = 2;
 
@@ -32,6 +48,64 @@ pub(crate) struct Row {
     /// The number columns, in the source's order.
     pub(crate) numbers: Vec<u32>,
     pub(crate) obsolete: bool,
+}
+
+/// What an extension asks for before a program has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Needs {
+    Nothing,
+    /// A game that is not the re-release's.
+    Original,
+    /// A client that reads its messages.
+    Client,
+    /// Such a client, and a setting that is not 0.
+    Setting(&'static str),
+}
+
+/// One extension that a program can ask about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Extension {
+    pub(crate) name: String,
+    pub(crate) needs: Needs,
+    /// The builtins it is made of.
+    pub(crate) builtins: Vec<String>,
+}
+
+/// The rows of the `QSG_Extensions` of `text` that a build with the macros `defined` compiles.
+pub(crate) fn extensions(text: &str, defined: &BTreeSet<String>) -> Result<Vec<Extension>, String> {
+    let body = array(&lex(text)?, EXTENSIONS, defined)?;
+    let mut extensions = Vec::new();
+    for element in split_commas(&body) {
+        let unread = || format!("cannot read the extension {}", show(&element));
+        let fields = row(&element)?;
+        let name = fields.first().and_then(|f| string(f)).ok_or_else(unread)?;
+        let needs = match fields.get(1).and_then(|f| f.first()) {
+            None => Needs::Nothing,
+            Some(Tok::Ident(check)) if NO_CHECK.contains(&check.as_str()) => Needs::Nothing,
+            Some(Tok::Ident(check)) if check == NOT_RERELEASE => Needs::Original,
+            Some(Tok::Ident(check)) if check.starts_with(OF_CLIENT) => {
+                let mut settings = OF_SETTING.iter();
+                settings
+                    .find(|(function, _)| function == check)
+                    .map_or(Needs::Client, |(_, setting)| Needs::Setting(setting))
+            }
+            Some(_) => return Err(unread()),
+        };
+        let mut builtins = Vec::new();
+        for builtin in fields.get(BUILTINS).map_or(Ok(Vec::new()), |f| row(f))? {
+            match (ident(&builtin), string(&builtin)) {
+                (Some("NULL"), _) => {}
+                (_, Some(builtin)) => builtins.push(builtin),
+                (_, None) => return Err(unread()),
+            }
+        }
+        extensions.push(Extension {
+            name,
+            needs,
+            builtins,
+        });
+    }
+    Ok(extensions)
 }
 
 /// The tokens of the initialiser of the array `name` that a build with the macros `defined`
@@ -143,9 +217,29 @@ fn variant(function: &str) -> String {
     out
 }
 
+/// The generated constant for `extensions`, which are from `path`.
+fn render_extensions(out: &mut String, path: &str, extensions: &[Extension]) {
+    _ = writeln!(
+        out,
+        "/// The extensions of `{path}`.\npub(super) const EXTENSIONS: &[Extension] = &["
+    );
+    for extension in extensions {
+        _ = writeln!(
+            out,
+            "Extension {{ name: {:?}, needs: Needs::{:?}, builtins: &{:?} }},",
+            extension.name, extension.needs, extension.builtins
+        );
+    }
+    out.push_str("];\n\n");
+}
+
 /// The generated module for the tables `tables`, each with its constant's name, the file it is from
-/// and its rows.
-pub(crate) fn render(tables: &[(&str, &str, Vec<Row>)], commit: &str) -> Result<String, String> {
+/// and its rows, and for the extensions, with the file they are from.
+pub(crate) fn render(
+    tables: &[(&str, &str, Vec<Row>)],
+    extensions: Option<&(&str, Vec<Extension>)>,
+    commit: &str,
+) -> Result<String, String> {
     let mut functions: BTreeMap<String, String> = BTreeMap::new();
     for function in tables
         .iter()
@@ -163,9 +257,12 @@ pub(crate) fn render(tables: &[(&str, &str, Vec<Row>)], commit: &str) -> Result<
         "// SPDX-License-Identifier: GPL-3.0-or-later\n\n\
          //! FTEQW's builtins, by name, function and number (FTEBI-1). Generated by\n\
          //! `cargo xtask engines` from `BuiltinList` of `fte-team/fteqw` at\n\
-         //! {commit}. Do not edit.\n\n\
-         use super::Row;\n\n"
+         //! {commit}. Do not edit.\n\n"
     );
+    if extensions.is_some() {
+        out.push_str("use super::extensions::{Extension, Needs};\n");
+    }
+    out.push_str("use super::Row;\n\n");
     for (name, path, rows) in tables {
         _ = writeln!(
             out,
@@ -186,6 +283,9 @@ pub(crate) fn render(tables: &[(&str, &str, Vec<Row>)], commit: &str) -> Result<
             );
         }
         out.push_str("];\n\n");
+    }
+    if let Some((path, extensions)) = extensions {
+        render_extensions(&mut out, path, extensions);
     }
     out.push_str("/// The functions, each named after FTE's.\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\npub enum Function {\n");
     for (name, function) in &functions {

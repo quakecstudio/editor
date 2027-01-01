@@ -43,6 +43,7 @@ impl SpawnHost for Spawner<'_, '_> {
     fn allocate(&mut self, place: EdictPlace) -> Result<EdictNumber, SpawnError> {
         if place == EdictPlace::World {
             // EDICT-4.2: the map's first entity goes into edict 0 without clearing it.
+            self.world.start_fte_entity(self.progs, EdictNumber::WORLD);
             return Ok(EdictNumber::WORLD);
         }
         let clock = self.world.server.builtins.engine().clock;
@@ -56,6 +57,7 @@ impl SpawnHost for Spawner<'_, '_> {
         if let Allocation::SteppedOn(number) = allocation {
             self.world.server.collision.unlink(number.index());
         }
+        self.world.start_fte_entity(self.progs, allocation.number());
         Ok(allocation.number())
     }
 
@@ -152,6 +154,10 @@ impl SpawnHost for Spawner<'_, '_> {
     }
 
     fn free(&mut self, edict: EdictNumber) {
+        // FTEBI-15.9: FTE never frees the world, even when the program has no `worldspawn`.
+        if edict == EdictNumber::WORLD && self.world.profile().runs_fte_vm() {
+            return;
+        }
         let clock = self.world.server.builtins.engine().clock;
         // WORLD-8.3: ED_Free unlinks; NET-6.8: "reset alpha for next entity".
         self.world.server.collision.unlink(edict.index());
