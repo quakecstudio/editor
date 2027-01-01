@@ -280,6 +280,7 @@ as C's conversion to a `size_t` gives on id's machine.
 - **FTEBI-10.2** `tokenize_console` cuts as the console does. Only spaces part its words, `'` is a letter, and `/*`
   starts a comment too. After `\"` the word has C's escapes. When the setting `dpcompat_console` is not 0, `\"` and `\\`
   between quotes are one `"` and one `\`, and this holds for `tokenize` too.
+  A command of the console itself keeps its first 80 words, and a program's text keeps them all.
 - **FTEBI-10.3** `tokenizebyseparator` cuts at any of up to 7 texts, and the first given that matches is the one used.
   Two separators in a row have an empty word between them. An empty text has no words. An empty separator is never
   found, where FTE would add words until its memory ends.
