@@ -37,7 +37,7 @@ impl GameFolder {
     #[must_use]
     pub fn new(files: Rc<Vfs<StdFs>>) -> Self {
         Self {
-            root: PathBuf::from(files.game_dir()),
+            root: files.game_path(),
             files,
             changed: RefCell::new(None),
         }

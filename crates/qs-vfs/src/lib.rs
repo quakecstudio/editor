@@ -55,6 +55,8 @@ pub use host::{DirEntry, EntryKind, HostFs, StdFs, find_entry};
 use host::{components, resolve};
 pub use quakeworld::{QW_GAMENAME, is_single_filename};
 
+/// What a Windows path starts with in which `/` does not separate folders.
+const VERBATIM: &str = r"\\?\";
 /// The game directory every search path starts with, id's `GAMENAME` (FS-1.7).
 pub const FS_GAMENAME: &str = "id1";
 
@@ -658,6 +660,16 @@ impl<H: HostFs> Vfs<H> {
     #[must_use]
     pub fn game_dir(&self) -> &str {
         &self.game_dir
+    }
+
+    /// [`Vfs::game_dir`] as a path of the host's. In a Windows path that starts with `\\?\` only
+    /// `\` stands between two folders, and the engine joins its folders with `/`.
+    #[must_use]
+    pub fn game_path(&self) -> PathBuf {
+        if self.game_dir.starts_with(VERBATIM) {
+            return PathBuf::from(self.game_dir.replace('/', "\\"));
+        }
+        PathBuf::from(&self.game_dir)
     }
 
     /// The game directories added after the base's `id1`, by name as the command line gave

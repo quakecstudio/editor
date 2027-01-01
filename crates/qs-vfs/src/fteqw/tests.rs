@@ -8,6 +8,8 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use std::path::Path;
+
 use qc_progs::{Engine, Game, GameProfile};
 use qs_bsp::PathId;
 
@@ -61,6 +63,15 @@ fn quake_is_told_by_its_pak() {
     let vfs = play(quake(), &["-game", "mod"]);
     assert_eq!(names(&vfs)[..2], ["q/mod", "q/fte"]);
     assert_eq!(vfs.game_dir(), "q/mod");
+}
+
+// spec FS-7.6: the folder of new files is a path of the host's, also on Windows where `/` separates
+// nothing after `\\?\`
+#[test]
+fn the_games_folder_is_a_path() {
+    let path = |base| Vfs::fteqw(quake(), &["-game", "mod"], base).game_path();
+    assert_eq!(path("q"), Path::new("q/mod"));
+    assert_eq!(path(r"\\?\C:\q"), Path::new(r"\\?\C:\q\mod"));
 }
 
 // spec FS-7.2: an option names the game, whatever files are there.
