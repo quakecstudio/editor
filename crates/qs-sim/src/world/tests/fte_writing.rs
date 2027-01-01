@@ -3,11 +3,12 @@
 //! The messages that a program under FTE writes, and who is sent them (FTEBI-24).
 
 use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
+use qs_bsp::Node;
 
 use super::P;
 use super::engine::two_rooms;
 use super::fte_messages::{ALL, FIRST, NONE, SECOND, Setup, TIC, calling, who};
-use crate::fixtures::MapSpec;
+use crate::fixtures::{MapSpec, plane};
 use crate::protocol::ProtocolVersion;
 use crate::world::quakeworld::tests::{
     REPLY_FRAMES, checked_models, first, frames, quake_world_progs_with, second, settled_on,
@@ -77,6 +78,37 @@ fn a_message_goes_to_who_may_see_its_place() {
         ..rooms()
     };
     assert_eq!(cast(blind, "100 0 0", 2, &[]), ALL, "no visibility");
+}
+
+// spec FTEBI-24.2: a player whose eyes are in the solid is sent what happens at any place
+#[test]
+fn eyes_in_the_solid_see_every_place() {
+    // The rooms, with the solid from x = -1000 on.
+    let map = || {
+        let mut map = two_rooms([1, 2]);
+        map.planes.push(plane([1.0, 0.0, 0.0], -1000.0, 0));
+        let far = Node {
+            planenum: 1,
+            children: [-2, -1],
+            ..map.nodes[0]
+        };
+        map.nodes[0].children = [-3, 1];
+        map.nodes.push(far);
+        map
+    };
+    let sent = |x: i32| {
+        let calls = format!(
+            "setorigin(first, '{x} 0 100'); setorigin(second, '2000 0 100'); \
+             WriteString(4, \"a mark\"); multicast('100 0 0', 2);"
+        );
+        let setup = Setup {
+            map: Some(map()),
+            ..writing(&calls)
+        };
+        who(&setup.sent(), MARK)
+    };
+    assert_eq!(sent(-500), SECOND);
+    assert_eq!(sent(-2000), ALL);
 }
 
 // spec FTEBI-24.6: a number that is no set of players ends the run, but not without a message
