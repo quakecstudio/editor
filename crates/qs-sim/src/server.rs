@@ -6,10 +6,10 @@
 
 use std::rc::Rc;
 
-use qc_builtins::engine_state::{ModelBounds, Overflow, Precache};
+use qc_builtins::engine_state::{MapOrigin, ModelBounds, Overflow, Precache};
 use qc_builtins::{BaseBuiltins, EngineState};
 use qc_progs::Game;
-use qs_bsp::{Bsp, Submodel};
+use qs_bsp::{Bsp, BspVersion, Submodel};
 
 use crate::clients::Clients;
 use crate::collision::Collision;
@@ -42,6 +42,8 @@ pub struct Server {
     pub(crate) clients: Clients,
     /// The world's collision.
     pub(crate) collision: Collision,
+    /// The console's aliases, newest first (PHYS-13.12).
+    pub(crate) aliases: Vec<(String, String)>,
     /// The sounds the server started, oldest first (PHYS-4.4, PHYS-5.1).
     pub(crate) sounds: Vec<Sound>,
     /// What the server has to say, before it goes to each client (NET-1 to NET-5).
@@ -87,16 +89,16 @@ impl Server {
         clients: Clients,
         messages: ServerMessages,
     ) -> Self {
-        let rules = PhysicsRules::from(engine.profile);
+        let profile = engine.profile;
         let mut builtins = BaseBuiltins::with_engine(engine);
-        builtins
-            .engine_mut()
-            .model_bounds
-            .extend(brush_model_bounds(name, map));
+        let engine = builtins.engine_mut();
+        engine.model_bounds.extend(brush_model_bounds(name, map));
+        engine.map_origin = origin_of(map);
         Self {
             builtins,
             clients,
-            collision: Collision::new(map),
+            collision: Collision::for_profile(map, profile),
+            aliases: Vec::new(),
             sounds: Vec::new(),
             messages,
             table,
@@ -110,7 +112,7 @@ impl Server {
             console_out: Vec::new(),
             loaded: false,
             quakeworld: QuakeWorldServer::default(),
-            rules,
+            rules: PhysicsRules::from(profile),
         }
     }
 
@@ -153,6 +155,7 @@ impl Server {
         );
         let world = format!("maps/{name}.bsp");
         self.messages.vis = Vis::new(bsp, game);
+        self.builtins.engine_mut().map_origin = origin_of(bsp);
         // QW-7.5: the new build's checksums are the ones `prespawn` checks.
         match game {
             Game::QuakeWorld => {
@@ -186,4 +189,14 @@ fn brush_model_bounds(name: &str, bsp: &Bsp<'_>) -> Vec<(String, ModelBounds)> {
             (key, bounds)
         })
         .collect()
+}
+
+/// Which game's tools made `map`.
+const fn origin_of(map: &Bsp<'_>) -> MapOrigin {
+    match map.version {
+        BspVersion::Valve => MapOrigin::HalfLife,
+        BspVersion::Bsp29 | BspVersion::Bsp2Psb | BspVersion::Bsp2 | BspVersion::Quake64 => {
+            MapOrigin::Quake
+        }
+    }
 }

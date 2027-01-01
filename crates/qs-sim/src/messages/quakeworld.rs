@@ -1181,17 +1181,6 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
-    /// Whether edict `n` touches a leaf `pvs` has: `if (pvs[ent->leafnums[i] >> 3] & (1 <<
-    /// (ent->leafnums[i]&7) ))`.
-    fn touches(&self, n: usize, pvs: &[u8]) -> bool {
-        self.server.collision.leafs_of(n).iter().any(|&leaf| {
-            usize::try_from(leaf).ok().is_some_and(|leaf| {
-                pvs.get(leaf >> BYTE_SHIFT)
-                    .is_some_and(|byte| byte & (1 << (leaf & BIT_MASK)) != 0)
-            })
-        })
-    }
-
     /// Slot `slot`'s userinfo, empty for a slot the world does not have.
     fn userinfo(&self, slot: InfoSlot) -> &InfoString {
         self.server
@@ -1520,7 +1509,7 @@ impl ServerCall<'_, '_, '_> {
             if modelindex == 0.0 || self.string_text(self.entity_raw(e, "model")).is_empty() {
                 continue;
             }
-            if !self.touches(e, &pvs) {
+            if !self.server.collision.in_pvs(e, &pvs) {
                 continue;
             }
             #[expect(
@@ -1701,7 +1690,8 @@ impl ServerCall<'_, '_, '_> {
             // "ZOID visibility tracking": `!(client->spec_track && client->spec_track - 1 ==
             // j)`.
             let is_tracked = tracked == Some(j);
-            if ent != clent && !is_tracked && (spectator || !self.touches(ent, pvs)) {
+            if ent != clent && !is_tracked && (spectator || !self.server.collision.in_pvs(ent, pvs))
+            {
                 continue;
             }
             let velocity = self.vector(ent, "velocity").get();

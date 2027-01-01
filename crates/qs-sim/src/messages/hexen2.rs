@@ -11,7 +11,7 @@ use qc_edict::{Clearings, EdictNumber};
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_int, float_to_int, int_to_float};
 
-use super::{BIT_MASK, BYTE_SHIFT, Baseline, Message, ORIGIN_TOLERANCE, Overflow};
+use super::{Baseline, Message, ORIGIN_TOLERANCE, Overflow};
 use crate::ClientId;
 use crate::builtins::PARM0;
 use crate::clients::Lifecycle;
@@ -460,12 +460,7 @@ impl ServerCall<'_, '_, '_> {
             if !remove && e != client {
                 remove = self.float(e, "modelindex") == 0.0
                     || self.string_text(self.entity_raw(e, "model")).is_empty()
-                    || !self.server.collision.leafs_of(e).iter().any(|&leaf| {
-                        usize::try_from(leaf).ok().is_some_and(|leaf| {
-                            pvs.get(leaf >> BYTE_SHIFT)
-                                .is_some_and(|byte| byte & (1 << (leaf & BIT_MASK)) != 0)
-                        })
-                    });
+                    || !self.server.collision.in_pvs(e, &pvs);
             }
             let flagtest = float_to_int(self.float(e, "flags"));
             let ignore = !remove

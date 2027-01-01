@@ -79,6 +79,16 @@ pub trait FteHost: Builtins {
     /// `World_UnlinkEdict`: takes `entity` out of the map.
     fn unlink(&mut self, _entity: EdictNumber) {}
 
+    /// Answers a call of `function` when it is one that looks at the map or moves things through it;
+    /// `None` when it is not.
+    fn map_builtin(
+        &mut self,
+        _function: Function,
+        _context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), RunError>> {
+        None
+    }
+
     /// Whether the client whose entity is `entity` reads what the server sends it. A bot does not.
     fn reads_messages(&self, _entity: EdictNumber) -> bool {
         true
@@ -146,6 +156,10 @@ impl<'m, 'p> HostCall<'_, 'm, 'p> {
         self.entities(function)
             .or_else(|| self.programs(function))
             .or_else(|| self.call().function(function))
+            .or_else(|| {
+                let answer = self.host.map_builtin(function, self.context)?;
+                Some(answer.map_err(BuiltinError::from))
+            })
     }
 }
 

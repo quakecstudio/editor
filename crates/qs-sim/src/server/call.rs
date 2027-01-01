@@ -20,7 +20,8 @@ use qs_units::{Bounds, Vec3};
 
 use super::Server;
 use crate::collision::{
-    Body, Collision, CollisionError, Host, MoveKind, Outline, Solid, Trace, link_edict, sv_move,
+    Body, Collision, CollisionError, FteBody, Host, MoveKind, Outline, Solid, Trace, link_edict,
+    sv_move,
 };
 use crate::debug::Watch;
 use crate::physics::MoveType;
@@ -629,6 +630,31 @@ impl Host for ServerCall<'_, '_, '_> {
     fn set_abs(&mut self, n: usize, abs: Bounds) {
         self.set_vector(n, "absmin", abs.mins());
         self.set_vector(n, "absmax", abs.maxs());
+    }
+
+    fn fte_body(&self, n: usize) -> FteBody {
+        let field = |name| self.progs_field(n, name);
+        let float = |name| field(name).map_or(0.0, Slot::as_f32);
+        let dimension =
+            |name| field(name).map_or(FteBody::DIMENSIONS, |slot| float_to_int(slot.as_f32()));
+        FteBody {
+            skin: self.float(n, "skin"),
+            dimension_solid: dimension("dimension_solid"),
+            dimension_hit: dimension("dimension_hit"),
+            hitcontentsmaski: field("hitcontentsmaski").map_or(0, Slot::as_i32),
+            dphitcontentsmask: float("dphitcontentsmask"),
+            hull: float("hull"),
+            geomtype: float("geomtype"),
+            impulse: self.float(n, "impulse"),
+        }
+    }
+
+    fn other(&self) -> usize {
+        self.edict_of(self.global("other").as_i32())
+    }
+
+    fn links_nonsolid(&self) -> bool {
+        self.is_on("sv_gameplayfix_nolinknonsolid")
     }
 
     fn touch(&mut self, trigger: usize, other: usize) -> Result<(), CollisionError> {

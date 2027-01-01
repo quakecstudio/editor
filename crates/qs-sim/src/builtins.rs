@@ -15,6 +15,7 @@
 use qc_builtins::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache,
 };
+use qc_builtins::fte::Function;
 use qc_builtins::info::InfoTable;
 use qc_builtins::math;
 use qc_builtins::table::{
@@ -680,6 +681,14 @@ impl FteHost for Server {
         self.collision.unlink(entity.index());
         // NET-6.8: the next entity of the number has no alpha.
         self.messages.set_alpha(entity.index(), EntAlpha::DEFAULT);
+    }
+
+    fn map_builtin(
+        &mut self,
+        function: Function,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), RunError>> {
+        ServerCall::in_builtin(context, self).map_builtin(function)
     }
 
     fn reads_messages(&self, entity: EdictNumber) -> bool {

@@ -14,7 +14,7 @@
 use qs_units::{DBounds, DVec3};
 use std::rc::Rc;
 
-use qc_progs::{Definitions, Game, GameProfile, Progs, ReadOptions};
+use qc_progs::{Definitions, Engine, Game, GameProfile, Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_sim::{ClientId, LoadOptions, MaxPlayers, QcValue, UserCmd, World, WorldError};
@@ -114,7 +114,16 @@ fn options_of(game: Game) -> LoadOptions {
 
 /// A QuakeWorld world of `progs` on `bsp`, loaded and settled.
 pub(super) fn settled(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
-    let mut world = World::load(progs, "room", bsp, checked_models(), options()).unwrap();
+    settled_on(Engine::QuakeWorld, progs, bsp)
+}
+
+/// [`settled`] on `engine`.
+fn settled_on(engine: Engine, progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::QuakeWorld, engine).unwrap(),
+        ..LoadOptions::default()
+    };
+    let mut world = World::load(progs, "room", bsp, checked_models(), options).unwrap();
     world.settle(progs).unwrap();
     world
 }
@@ -903,12 +912,12 @@ fn fixangle_keeps_the_body() {
 // spec QW-11.3: an entity the player owns is not a physent, so the player walks through it
 #[test]
 fn the_player_touches_what_stops_it_but_not_what_it_owns() {
-    let walk = |put: &str| {
+    let walk = |engine: Engine, put: &str| {
         let bsp_bytes = compiled(&map());
         let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
         let bytes = quake_world(&mover_source(BLOCKER, put, ""));
         let progs = read(&bytes);
-        let mut world = settled(&progs, &bsp);
+        let mut world = settled_on(engine, &progs, &bsp);
         let id = ClientId::new(0).unwrap();
         sign_on(&mut world, &progs, id, "\\name\\player");
         world.set_command(
@@ -926,13 +935,15 @@ fn the_player_touches_what_stops_it_but_not_what_it_owns() {
             global(&world, &progs, "toucher"),
         )
     };
-    let (x, touches, posts, toucher) = walk("");
-    assert!(x < -150.0 - 8.0 - 16.0 + 0.1, "{x}");
-    assert!(touches >= 1.0 && touches < posts, "{touches} of {posts}");
-    assert_eq!(entity(&toucher), 1);
-    let (x, touches, _, _) = walk("blocker.owner = self;");
-    assert!(x > -150.0, "{x}");
-    assert_eq!(touches, 0.0);
+    for engine in [Engine::QuakeWorld, Engine::Fteqw] {
+        let (x, touches, posts, toucher) = walk(engine, "");
+        assert!(x < -150.0 - 8.0 - 16.0 + 0.1, "{x}");
+        assert!(touches >= 1.0 && touches < posts, "{touches} of {posts}");
+        assert_eq!(entity(&toucher), 1);
+        let (x, touches, _, _) = walk(engine, "blocker.owner = self;");
+        assert!(x > -150.0, "{x}");
+        assert_eq!(touches, 0.0);
+    }
 }
 
 // spec QW-11.3: a solid BSP entity whose model index names no brush model is clipped as the

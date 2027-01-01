@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_builtins::EngineState;
-use qc_builtins::engine_state::{BuiltinSet, LevelState, SetString};
+use qc_builtins::engine_state::{BuiltinSet, LevelState, MapOrigin, SetString};
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::info::InfoTable;
 use qc_builtins::localization::Localization;
@@ -27,6 +27,7 @@ use qc_builtins::system::Host;
 use qc_edict::EdictCapacity;
 use qc_progs::{Game, GameProfile, Progs};
 use qc_types::Slot;
+use qc_vm::convert::float_to_int;
 use qc_vm::{Machine, ServerState};
 use qs_bsp::Bsp;
 use qs_bytes::crc::crc_block;
@@ -247,6 +248,9 @@ impl World {
             Game::QuakeWorld => world.start_quakeworld_level(progs, bsp, quakeworld, model_checks),
             Game::Quake | Game::Hexen2 => {}
         }
+        if options.profile.starts_as_fte() {
+            world.tell_fte_level();
+        }
         world.pending_spawn = Some(PendingSpawn {
             entities: world.map_text.clone(),
             inhibit: rules.inhibit,
@@ -293,9 +297,11 @@ impl World {
         let clients = Clients::new(options.maxplayers, game);
         let messages = ServerMessages::new(bsp, crc, game);
         let table = options.builtins;
+        let mut server = Server::new(engine, map, bsp, files, table, clients, messages);
+        server.aliases = host.aliases;
         Self {
             machine,
-            server: Server::new(engine, map, bsp, files, table, clients, messages),
+            server,
             focus: KeyFocus::Game,
             pending_host: None,
             bot_changes: Vec::new(),
@@ -304,7 +310,6 @@ impl World {
             local_userinfo: BTreeMap::new(),
             local_consoles: host.local_consoles,
             client_commands: Vec::new(),
-            aliases: host.aliases,
             program_file: core::mem::take(&mut options.program_file),
             after_defaults: core::mem::take(&mut options.after_defaults),
             command_line: core::mem::take(&mut options.command_line),
@@ -550,6 +555,35 @@ impl World {
         engine.sync_info_buffers();
     }
 
+    /// What FTE's server says of a level as it starts (FTEBI-48.3).
+    fn tell_fte_level(&mut self) {
+        let engine = self.server.builtins.engine_mut();
+        let is_cheating = engine.cvars.value("sv_cheats").unwrap_or(0.0);
+        let cheats = if float_to_int(is_cheating) == 0 {
+            ""
+        } else {
+            "ON"
+        };
+        let version = match engine.map_origin {
+            MapOrigin::Quake => "",
+            MapOrigin::HalfLife => "30",
+        };
+        let high = engine.cvars.high_chars();
+        for (key, value) in [
+            (b"*cheats".as_slice(), cheats),
+            (b"*bspversion", version),
+            (b"*startspot", &self.startspot),
+        ] {
+            let _refused = engine.cvars.info_mut().set_value_for_star_key(
+                InfoTable::Server,
+                key,
+                value.as_bytes(),
+                high,
+            );
+        }
+        engine.sync_info_buffers();
+    }
+
     /// Spawns the map's entities [`World::prepare`] kept, at the settings' skill and deathmatch
     /// (EDICT-8, DIFF-3.5), each spawn function watched by the debugger when there is one
     /// (WORLD-9.6); then the server is active. Nothing is spawned a second time.
@@ -615,21 +649,25 @@ impl World {
             Game::Quake | Game::Hexen2 => {}
         }
         call.create_baselines().map_err(WorldError::Frame)?;
-        // QW-9.4: the level's name in the serverinfo once it has spawned, `Info_SetValueForKey
-        // (svs.info, "map", sv.name, MAX_SERVERINFO_STRING);`.
-        match game {
-            Game::QuakeWorld => {
-                let cvars = &mut self.server.builtins.engine_mut().cvars;
-                let high = cvars.high_chars();
-                let _refused = cvars.info_mut().set_value_for_key(
-                    InfoTable::Server,
-                    b"map",
-                    self.map.as_bytes(),
-                    high,
-                );
-                self.server.builtins.engine_mut().sync_info_buffers();
+        // QW-9.4, FTEBI-48.3: the level's name in the serverinfo once it has spawned,
+        // `Info_SetValueForKey (svs.info, "map", sv.name, MAX_SERVERINFO_STRING);`.
+        let tells_name = match game {
+            Game::QuakeWorld => true,
+            Game::Quake | Game::Hexen2 => {
+                let engine = self.server.builtins.engine();
+                engine.profile.starts_as_fte()
             }
-            Game::Quake | Game::Hexen2 => {}
+        };
+        if tells_name {
+            let engine = self.server.builtins.engine_mut();
+            let high = engine.cvars.high_chars();
+            let _refused = engine.cvars.info_mut().set_value_for_key(
+                InfoTable::Server,
+                b"map",
+                self.map.as_bytes(),
+                high,
+            );
+            engine.sync_info_buffers();
         }
         // QW-22.5: `SV_Map_f`'s `SV_BroadcastCommand ("reconnect\n");` once the level spawned.
         if core::mem::take(&mut self.reconnect) == Reconnect::Due {

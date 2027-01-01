@@ -18,9 +18,9 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qs_units::Vec3;
 
 use super::{
-    BIT_MASK, BYTE_SHIFT, DEFAULT_VIEWHEIGHT, GameKind, ITEM_BITS, Inventory, LERP_FINISH_STEPS,
-    LONG_ENTITY, Message, NET_MAX_FORWARD, NET_PACKET_SLACK, ORIGIN_TOLERANCE, Overflow,
-    PacketSize, SERVERFLAGS_SHIFT, ThinkInterval,
+    DEFAULT_VIEWHEIGHT, GameKind, ITEM_BITS, Inventory, LERP_FINISH_STEPS, LONG_ENTITY, Message,
+    NET_MAX_FORWARD, NET_PACKET_SLACK, ORIGIN_TOLERANCE, Overflow, PacketSize, SERVERFLAGS_SHIFT,
+    ThinkInterval,
 };
 use crate::POINT;
 use crate::clients::{ClientId, Lifecycle};
@@ -137,13 +137,7 @@ impl ServerCall<'_, '_, '_> {
                 {
                     continue;
                 }
-                let visible = self.server.collision.leafs_of(e).iter().any(|&leaf| {
-                    usize::try_from(leaf).ok().is_some_and(|leaf| {
-                        pvs.get(leaf >> BYTE_SHIFT)
-                            .is_some_and(|byte| byte & (1 << (leaf & BIT_MASK)) != 0)
-                    })
-                });
-                if !visible {
+                if !self.server.collision.in_pvs(e, &pvs) {
                     continue;
                 }
             }

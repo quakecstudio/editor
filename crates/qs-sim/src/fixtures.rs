@@ -5,6 +5,7 @@
 
 pub(crate) mod folder;
 
+use qs_bsp::bspx::Bspx;
 use qs_bsp::{
     BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_NUM_AMBIENTS, Bsp, BspFormat, BspVersion, ClipNode,
     Leaf, Lump, Model, Node, Plane,
@@ -71,6 +72,9 @@ pub(crate) struct MapSpec {
     pub(crate) submodels: Vec<([f32; 3], [f32; 3])>,
     /// The game the map is for.
     pub(crate) format: BspFormat,
+    pub(crate) version: BspVersion,
+    /// Where each hull of every brush model starts.
+    pub(crate) heads: [i32; BSP_HEADNODE_SLOTS],
 }
 
 impl Default for MapSpec {
@@ -91,13 +95,15 @@ impl Default for MapSpec {
             visofs: Vec::new(),
             submodels: Vec::new(),
             format: BspFormat::Quake,
+            version: BspVersion::Bsp29,
+            heads: [0; BSP_HEADNODE_SLOTS],
         }
     }
 }
 
 pub(crate) fn bsp(spec: &MapSpec) -> Bsp<'static> {
     Bsp {
-        version: BspVersion::Bsp29,
+        version: spec.version,
         format: spec.format,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
         bytes: &[],
@@ -127,7 +133,7 @@ pub(crate) fn bsp(spec: &MapSpec) -> Bsp<'static> {
             mins: [-1000.0, -1000.0, -1000.0],
             maxs: [1000.0, 500.0, 1000.0],
             origin: [0.0; 3],
-            headnode: [0; BSP_HEADNODE_SLOTS],
+            headnode: spec.heads,
             visleafs: if spec.visibility.is_empty() {
                 0
             } else {
@@ -141,7 +147,7 @@ pub(crate) fn bsp(spec: &MapSpec) -> Bsp<'static> {
             mins,
             maxs,
             origin: [0.0; 3],
-            headnode: [0; BSP_HEADNODE_SLOTS],
+            headnode: spec.heads,
             visleafs: 0,
             firstface: 0,
             numfaces: 0,
@@ -149,4 +155,21 @@ pub(crate) fn bsp(spec: &MapSpec) -> Bsp<'static> {
         }))
         .collect(),
     }
+}
+
+/// A file with no more than a map's header and, in its extended part, `lump` as its list of
+/// brushes (FTEBI-47.1).
+pub(crate) fn listed_brushes(lump: Vec<u8>) -> Vec<u8> {
+    const HEADER: u8 = 124;
+    /// Where the offset of the third lump is, after its ident and two lumps before it.
+    const OFFSET: usize = 20;
+    let mut file = vec![0; usize::from(HEADER)];
+    if let Some(offset) = file.get_mut(OFFSET) {
+        *offset = HEADER;
+    }
+    let mut lumps = Bspx::default();
+    lumps.set(b"BRUSHLIST", lump);
+    let written = lumps.append_to(&mut file);
+    debug_assert!(written.is_ok(), "the lump is small");
+    file
 }

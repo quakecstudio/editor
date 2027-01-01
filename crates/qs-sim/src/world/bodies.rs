@@ -123,7 +123,13 @@ impl Body {
         let stands = match Solid::from_float(self.solid) {
             Solid::BBox | Solid::SlideBox => true,
             Solid::Bsp => self.takedamage != 0.0 && !OPENED.contains(&self.classname.as_slice()),
-            Solid::Not | Solid::Trigger | Solid::Other(_) => false,
+            Solid::Not
+            | Solid::Trigger
+            | Solid::Corpse
+            | Solid::Ladder
+            | Solid::Portal
+            | Solid::BspTrigger
+            | Solid::Other(_) => false,
         };
         stands
             && float_to_int(self.flags) & (FL_CLIENT | FL_MONSTER) == 0
@@ -158,7 +164,15 @@ impl Body {
         }
         let model = match Solid::from_float(self.solid) {
             Solid::Bsp => collision.model(self.modelindex),
-            Solid::Not | Solid::Trigger | Solid::BBox | Solid::SlideBox | Solid::Other(_) => None,
+            Solid::Not
+            | Solid::Trigger
+            | Solid::BBox
+            | Solid::SlideBox
+            | Solid::Corpse
+            | Solid::Ladder
+            | Solid::Portal
+            | Solid::BspTrigger
+            | Solid::Other(_) => None,
         };
         let Some(model) = model else { return true };
         let sides = [-clear, 0.0, clear];

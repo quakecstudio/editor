@@ -18,8 +18,6 @@ use super::pusher::PushMove;
 use super::rules::Chain;
 use crate::server::{FL_ONGROUND, ServerCall};
 
-/// `SOLID_PHASE`: "won't slow down when hitting entities flagged as FL_MONSTER" (H2-12.4).
-pub(super) const H2_SOLID_PHASE: f32 = 5.0;
 /// `FL_MOVECHAIN_ANGLE`: "when in a move chain, will update the angle" (H2-12.2).
 const FL_MOVECHAIN_ANGLE: i32 = 32_768;
 /// "chain a max of 10 objects" (H2-12.2).

@@ -12,7 +12,7 @@
 use qc_vm::convert::{float_to_int, int_to_float};
 
 use super::{Call, Outcome};
-use crate::engine_state::{Access, Setting};
+use crate::engine_state::{Access, MapOrigin, Setting};
 use crate::error::BuiltinError;
 use crate::fte::guarded::{is_only_players, is_read_only};
 use crate::fte::settings::REFUSED;
@@ -103,6 +103,14 @@ impl Call<'_, '_, '_> {
             "pr_checkextension" => "checkextension",
             "pr_builtin_find" => "builtin_find",
             "pr_map_builtin" => "map_builtin",
+            // FTEBI-48.2: this asks whose map the level is.
+            "halflifebsp" => {
+                let is_half_lifes = match self.engine.map_origin {
+                    MapOrigin::Quake => 0.0,
+                    MapOrigin::HalfLife => 1.0,
+                };
+                return self.return_float(is_half_lifes);
+            }
             _ => return self.cvar_value(&name),
         };
         let taken = Taken::of(&self.engine.cvars);

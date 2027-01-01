@@ -728,14 +728,14 @@ groups:
           - `crates/qs-sim/src/fteqw/world.rs`
           - `crates/qs-sim/proptest-regressions/`
 
-          **The spec.** FTEBI-20, FTEBI-47 and FTEBI-48 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-20, FTEBI-21.1 to 21.15, FTEBI-22.1 to 22.3, FTEBI-47 and FTEBI-48 on the same branch. The triangles of models (FTEBI-47.4) are P9-12's, and added brushes come with FTEBI-45. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
           - P9-02
         deliverable:
           - 'crates/qs-sim/src/collision/ and crates/qs-sim/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEBI-20, FTEBI-47 and FTEBI-48'
+          - 'docs/spec/: FTEBI-20, FTEBI-21.1 to 21.15, FTEBI-22.1 to 22.3, FTEBI-47 and FTEBI-48'
         acceptance:
           - The failing case named above passes
           - A player walks through a Half-Life map without falling out of it, in a test
@@ -764,14 +764,14 @@ groups:
           - `crates/qs-sim/src/fteqw/pusher.rs`
           - `crates/qs-sim/src/fteqw/placing.rs`
 
-          **The spec.** FTEBI-21 and FTEBI-22 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands. FTEBI-21 also needs a statement for a move that is given the world to ignore. In FTE it ignores nothing (`World_Move`). In id's engine it ignores all that the world owns.
+          **The spec.** The rest of FTEBI-21 and FTEBI-22 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands. FTEBI-21 also needs a statement for a move that is given the world to ignore. In FTE it ignores nothing (`World_Move`). In id's engine it ignores all that the world owns.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
           - P9-07
         deliverable:
           - 'crates/qs-sim/src/physics/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEBI-21 and FTEBI-22'
+          - 'docs/spec/: FTEBI-21.16 to 21.33, FTEBI-21.64, and FTEBI-22.4 to 22.9'
         acceptance:
           - '`cargo xtask oracles fte-server` gives what FTE''s server recorded for the programs that move things'
           - '`cargo xtask sim-diff` for the other three games gives the results it gave before'
@@ -921,7 +921,7 @@ groups:
           - `crates/qs-sim/src/fteqw/models.rs`
           - `crates/qs-sim/src/fteqw/model_hits.rs`
 
-          **The spec.** FTEMDL-1 to FTEMDL-5 and the sections of the formats, FTEBI-43, FTEBI-44 and FTEBI-46 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEMDL-1 to FTEMDL-5 and the sections of the formats, FTEBI-43, FTEBI-44, FTEBI-46 and FTEBI-47.4 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -929,7 +929,7 @@ groups:
         deliverable:
           - 'crates/qs-mdl/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEMDL-1 to FTEMDL-5 and the sections of the formats, FTEBI-43, FTEBI-44 and FTEBI-46'
+          - 'docs/spec/: FTEMDL-1 to FTEMDL-5 and the sections of the formats, FTEBI-43, FTEBI-44, FTEBI-46 and FTEBI-47.4'
         acceptance:
           - The PR lists every model of the two mods with its format, and each loads
           - A model of each format is drawn in the preview host, with a picture in the PR

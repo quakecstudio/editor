@@ -12,6 +12,7 @@ mod console;
 pub mod debug;
 #[cfg(test)]
 mod fixtures;
+mod fte_map;
 mod fte_start;
 mod game_folder;
 pub mod input;

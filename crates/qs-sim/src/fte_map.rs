@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, set_trace_globals, PF_svtraceline, PF_traceboxh2, PF_traceboxdp, PF_pointcontentsmask
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_getsurfacenumpoints, PF_getsurfacepoint, PF_getsurfacenormal, PF_getsurfacetexture, PF_getsurfacenearpoint, PF_getsurfaceclippedpoint, PF_getsurfacenumtriangles, PF_getsurfacetriangle, PF_getsurfacepointattribute, PF_checkpvs, PF_checkcommand, PF_physics_supported, PF_physics_enable, PF_physics_addforce, PF_physics_addtorque
+
+//! FTE's builtins that look at the map (FTEBI-20) or move a box through it (FTEBI-22.1 to 22.3).
+
+use qc_builtins::fte::Function;
+use qc_types::{DefType, Etype, Slot};
+use qc_vm::RunError;
+use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
+use qs_units::Vec3;
+
+use crate::POINT;
+use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, PARM5};
+use crate::collision::surfaces::{Attribute, Surface, Surfaces};
+use crate::collision::{CollisionError, Impact, MoveFlags, all_contents, whole, world_move};
+use crate::console::command_names;
+use crate::server::ServerCall;
+
+/// `traceline`'s count of parameters when it leaves out whose line it is, and when it has a box.
+const OWN_LINE: usize = 3;
+const BOX_LINE: usize = 6;
+/// `PF_checkcommand`'s answer for a setting.
+const IS_SETTING: f32 = 3.0;
+/// `ev_integer`, FTE's type for an int.
+const EV_INTEGER: DefType = DefType::Unknown(8);
+
+impl ServerCall<'_, '_, '_> {
+    /// Answers `function` when it is one of these; `None` when it is not.
+    pub(crate) fn map_builtin(&mut self, function: Function) -> Option<Result<(), RunError>> {
+        Some(match function {
+            Function::Svtraceline => self.fte_traceline(),
+            Function::Traceboxh2 => self.fte_tracebox([PARM0, PARM2, PARM3, PARM1]),
+            Function::Traceboxdp => self.fte_tracebox([PARM0, PARM1, PARM2, PARM3]),
+            Function::Pointcontentsmask => self.pointcontentsmask(),
+            Function::Getsurfacenumpoints => self.surface_count(Surface::corner_count),
+            Function::Getsurfacenumtriangles => self.surface_count(Surface::triangles),
+            Function::Getsurfacepoint => self.surface_point(Attribute::Position),
+            Function::Getsurfacepointattribute => self.surface_attribute(),
+            Function::Getsurfacenormal => self.surface_normal(),
+            Function::Getsurfacetexture => self.surface_texture(),
+            Function::Getsurfacenearpoint => self.surface_near(),
+            Function::Getsurfaceclippedpoint => self.surface_clipped(),
+            Function::Getsurfacetriangle => self.surface_triangle(),
+            Function::Checkpvs => self.checkpvs(),
+            Function::Checkcommand => self.checkcommand(),
+            // FTEBI-20.8: there is no rigid body engine to start.
+            Function::PhysicsSupported => self.set_return(0.0),
+            Function::PhysicsEnable | Function::PhysicsAddforce | Function::PhysicsAddtorque => {
+                Ok(())
+            }
+            _ => return None,
+        })
+    }
+
+    /// `callargc`: how many parameters the program gave.
+    fn argc(&self) -> usize {
+        self.vm.machine_view().argc()
+    }
+
+    /// A place or a size in parameter `n`.
+    fn parm_place(&self, n: u16) -> Vec3 {
+        Vec3::from(self.vm.parm_vector(n))
+    }
+
+    /// The move of a builtin for entity `mover`, and the globals that tell the program of it.
+    fn trace_for(
+        &mut self,
+        line: (Vec3, Vec3, Vec3, Vec3),
+        flags: f32,
+        mover: usize,
+    ) -> Result<(), RunError> {
+        let moved = world_move(self, line, MoveFlags::of_program(flags), mover)
+            .map_err(|error| self.error(error))?;
+        // `World_ClipToLinks`, for a move that only asks what it meets.
+        for (met, before) in moved.chained {
+            self.set_entity(met, "chain", before);
+        }
+        self.set_impact_globals(&moved.impact);
+        Ok(())
+    }
+
+    /// `PF_svtraceline`.
+    fn fte_traceline(&mut self) -> Result<(), RunError> {
+        let argc = self.argc();
+        let mover = if argc == OWN_LINE {
+            self.self_edict()
+        } else {
+            self.vm.parm_edict(PARM3)?
+        };
+        let (mins, maxs) = if argc == BOX_LINE {
+            (self.parm_place(PARM4), self.parm_place(PARM5))
+        } else {
+            (POINT, POINT)
+        };
+        let line = (self.parm_place(PARM0), mins, maxs, self.parm_place(PARM1));
+        self.trace_for(line, self.vm.parm_float(PARM2), mover)
+    }
+
+    /// `PF_traceboxdp`, and `PF_traceboxh2` with its parameters in another order: those of the
+    /// start, the box's corners and the end.
+    fn fte_tracebox(&mut self, line: [u16; 4]) -> Result<(), RunError> {
+        let [start, mins, maxs, end] = line.map(|n| self.parm_place(n));
+        let flags = self.vm.parm_float(PARM4);
+        let mover = self.vm.parm_edict(PARM5)?;
+        self.trace_for((start, mins, maxs, end), flags, mover)
+    }
+
+    /// `PF_pointcontentsmask`: the bits of the map alone, or of its brush models too.
+    fn pointcontentsmask(&mut self) -> Result<(), RunError> {
+        let point = self.parm_place(PARM0);
+        let is_of_map = self.vm.parm_float(PARM1) != 0.0;
+        let contents = self.in_world(if is_of_map {
+            self.server.collision.map_contents(point)
+        } else {
+            all_contents(self, point)
+        })?;
+        self.set_return_int(contents.bits())
+    }
+
+    /// What the world answered, its error as the run's.
+    fn in_world<T>(&self, answer: Result<T, CollisionError>) -> Result<T, RunError> {
+        answer.map_err(|error| self.error(error))
+    }
+
+    /// `set_trace_globals` (FTEBI-22.2): what a move did, in the globals that the program has.
+    fn set_impact_globals(&mut self, impact: &Impact) {
+        let trace = &impact.trace;
+        let truth = |is_so: bool| [Slot::from_f32(f32::from(u8::from(is_so)))];
+        let fraction = if trace.startsolid && !self.is_on("sv_gameplayfix_honest_tracelines") {
+            1.0
+        } else {
+            trace.fraction
+        };
+        let ent = self.value_of(trace.ent.unwrap_or(0));
+        self.set_named_global("trace_allsolid", truth(trace.allsolid));
+        self.set_named_global("trace_startsolid", truth(trace.startsolid));
+        self.set_named_global("trace_inwater", truth(trace.inwater));
+        self.set_named_global("trace_inopen", truth(trace.inopen));
+        self.set_named_global("trace_fraction", [Slot::from_f32(fraction)]);
+        let endpos = trace.endpos.get().map(Slot::from_f32);
+        self.set_named_global("trace_endpos", endpos);
+        let normal = trace.plane.normal.get().map(Slot::from_f32);
+        self.set_named_global("trace_plane_normal", normal);
+        self.set_named_global("trace_plane_dist", [Slot::from_f32(trace.plane.dist)]);
+        self.set_named_global("trace_ent", [Slot::from_i32(ent)]);
+        self.set_trace_bits("trace_endcontents", impact.contents.bits());
+        let hit = int_to_float(impact.contents.darkplaces());
+        self.set_named_global("trace_dphitcontents", [Slot::from_f32(hit)]);
+        // A map's own hulls and brushes do not say which face a move met.
+        self.set_trace_bits("trace_surfaceflags", 0);
+        for name in [
+            "trace_surfacename",
+            "trace_dphittexturename",
+            "trace_dpstartcontents",
+            "trace_dphitq3surfaceflags",
+            "trace_brush_id",
+            "trace_brush_faceid",
+            "trace_surface_id",
+            "trace_bone_id",
+            "trace_triangle_id",
+        ] {
+            self.set_named_global(name, [Slot::ZERO]);
+        }
+    }
+
+    /// Sets a global of bits that FTE has as a float, `name` with an `f`, and as an int, with an
+    /// `i`. `DarkPlaces` has it under `name` alone as either.
+    fn set_trace_bits(&mut self, name: &str, bits: i32) {
+        let as_float = Slot::from_f32(double_to_float(f64::from(bits.cast_unsigned())));
+        let as_int = Slot::from_i32(bits);
+        let (float, int) = (format!("{name}f"), format!("{name}i"));
+        if self.global_at(&float).is_some() || self.global_at(&int).is_some() {
+            self.set_named_global(&float, [as_float]);
+            self.set_named_global(&int, [as_int]);
+            return;
+        }
+        let def = self.vm.progs().ed_find_global(name.as_bytes());
+        let kind = def.map(|def| def.def_type());
+        if kind == Some(DefType::Known(Etype::Float)) {
+            self.set_named_global(name, [as_float]);
+        } else if kind == Some(EV_INTEGER) {
+            self.set_named_global(name, [as_int]);
+        }
+    }
+
+    /// Where the program has a global that it names `name`.
+    fn global_at(&self, name: &str) -> Option<i32> {
+        let def = self.vm.progs().ed_find_global(name.as_bytes())?;
+        i32::try_from(def.ofs).ok()
+    }
+
+    /// Sets the global that the program names `name`, when it has one (FTEBI-21.15).
+    fn set_named_global<const N: usize>(&mut self, name: &str, values: [Slot; N]) {
+        let Some(first) = self.global_at(name) else {
+            return;
+        };
+        for (slot, value) in (first..).zip(values) {
+            // A program's own global is always in range.
+            let _written = self.vm.machine().set_global(slot, value);
+        }
+    }
+
+    /// Whether a setting of FTE's is on: its number, cut to a whole one, is not 0.
+    pub(crate) fn is_on(&self, name: &str) -> bool {
+        let cvars = &self.server.builtins.engine().cvars;
+        float_to_int(cvars.value(name).unwrap_or(0.0)) != 0
+    }
+
+    /// The faces of the model of the entity that is the first parameter.
+    fn surfaces(&self) -> Result<Option<&Surfaces>, RunError> {
+        let entity = self.vm.parm_edict(PARM0)?;
+        let model = self.float(entity, "modelindex");
+        Ok(self.server.collision.surfaces(model))
+    }
+
+    /// Parameter `n` as a number from 0; `None` for one below it.
+    fn parm_number(&self, n: u16) -> Option<usize> {
+        whole(self.vm.parm_float(n))
+    }
+
+    /// The face that the first two parameters name, with the model's.
+    fn surface(&self) -> Result<Option<(&Surfaces, &Surface)>, RunError> {
+        let number = self.parm_number(PARM1);
+        Ok(self
+            .surfaces()?
+            .and_then(|surfaces| Some((surfaces, surfaces.surface(number?)?))))
+    }
+
+    fn surface_count(&mut self, count: fn(&Surface) -> usize) -> Result<(), RunError> {
+        let count = self.surface()?.map_or(0, |(_, surface)| count(surface));
+        self.set_return(as_float(count))
+    }
+
+    fn surface_point(&mut self, attribute: Attribute) -> Result<(), RunError> {
+        let corner = self.parm_number(PARM2);
+        let value = self
+            .surface()?
+            .and_then(|(surfaces, surface)| surfaces.attribute(surface, corner?, attribute));
+        self.set_return_vector(value.unwrap_or(Vec3::ZERO))
+    }
+
+    fn surface_attribute(&mut self) -> Result<(), RunError> {
+        let attribute = self.parm_number(PARM3).and_then(|n| Attribute::ALL.get(n));
+        match attribute {
+            Some(&attribute) => self.surface_point(attribute),
+            None => self.set_return_vector(Vec3::ZERO),
+        }
+    }
+
+    fn surface_normal(&mut self) -> Result<(), RunError> {
+        let normal = self.surface()?.map(|(_, surface)| surface.normal());
+        self.set_return_vector(normal.unwrap_or(Vec3::ZERO))
+    }
+
+    fn surface_texture(&mut self) -> Result<(), RunError> {
+        let number = float_to_int(self.vm.parm_float(PARM1));
+        let name = self.surfaces()?.and_then(|surfaces| {
+            if let Ok(number) = usize::try_from(number) {
+                return surfaces.texture_of(surfaces.surface(number)?);
+            }
+            surfaces.texture(usize::try_from((-1_i32).wrapping_sub(number)).ok()?)
+        });
+        let value = name.map(<[u8]>::to_vec).map_or(0, |name| {
+            self.server.builtins.engine_mut().strings.set_temp(name)
+        });
+        self.set_return_int(value)
+    }
+
+    fn surface_near(&mut self) -> Result<(), RunError> {
+        let point = self.parm_place(PARM1);
+        let nearest = self
+            .surfaces()?
+            .and_then(|surfaces| surfaces.nearest(point));
+        self.set_return(nearest.map_or(-1.0, as_float))
+    }
+
+    fn surface_clipped(&mut self) -> Result<(), RunError> {
+        let point = self.parm_place(PARM2);
+        let place = self
+            .surface()?
+            .map_or(point, |(surfaces, surface)| surfaces.onto(surface, point));
+        self.set_return_vector(place)
+    }
+
+    fn surface_triangle(&mut self) -> Result<(), RunError> {
+        let number = self.parm_number(PARM2);
+        let corners = self
+            .surface()?
+            .and_then(|(_, surface)| surface.triangle(number?));
+        self.set_return_vector(Vec3::from(corners.unwrap_or_default().map(as_float)))
+    }
+
+    /// `PF_checkpvs`: whether an entity may be seen from a place.
+    fn checkpvs(&mut self) -> Result<(), RunError> {
+        let from = self.parm_place(PARM0);
+        let entity = self.vm.parm_edict(PARM1)?;
+        let vis = &self.server.messages.vis;
+        let row = vis.point_in_leaf(from).and_then(|leaf| vis.leaf_row(leaf));
+        let is_seen = row.is_some_and(|row| self.server.collision.in_pvs(entity, &row));
+        self.set_return(f32::from(u8::from(is_seen)))
+    }
+
+    /// `PF_checkcommand`: what the console has of a name.
+    fn checkcommand(&mut self) -> Result<(), RunError> {
+        let name = self.string_text(self.vm.parm_raw(PARM0));
+        let name = String::from_utf8_lossy(&name);
+        let engine = self.server.builtins.engine();
+        let answer = if command_names(engine.profile).iter().any(|own| *own == name) {
+            1.0
+        } else if self.server.aliases.iter().any(|(alias, _)| *alias == name) {
+            2.0
+        } else if engine.cvars.text(&name).is_some() {
+            IS_SETTING
+        } else {
+            0.0
+        };
+        self.set_return(answer)
+    }
+}
+
+/// A count as a float.
+fn as_float(count: usize) -> f32 {
+    int_to_float(i32::try_from(count).unwrap_or(i32::MAX))
+}

@@ -509,6 +509,126 @@ the first program that has the name, and -3 the last. A game has one program her
 - **FTEBI-19.5** `setwatchpoint` watches the word at an address (FTEVM-22). It is a float for type 2, a string for type
   1, and a whole number for any other. An address outside the program's memory is `Watchpoint failure`.
 
+## FTEBI-20 The map
+
+**Source:** `common/pr_bgcmd.c`, `PF_getsurfacenumpoints`, `PF_getsurfacepoint`, `PF_getsurfacenormal`,
+`PF_getsurfacetexture`, `PF_getsurfacenearpoint`, `PF_getsurfaceclippedpoint`, `PF_getsurfacenumtriangles`,
+`PF_getsurfacetriangle`, `PF_getsurfacepointattribute`, `getsurface_clippointpoly`, `getsurface_clippointtri`,
+`Mod_GetSurfaceNearPoint`, `PF_checkpvs`, `PF_checkcommand`, `PF_physics_supported`; `gl/gl_model.c`,
+`ModQ1_Batches_BuildQ1Q2Poly`, `Mod_LoadTextures`, `Mod_LoadTexinfo`; `common/q1bsp.c`, `Q1BSP_EdictInFatPVS`,
+`Q1BSP_ClusterForPoint`.
+
+- **FTEBI-20.1** The faces of an entity's brush model have numbers from 0. The corners of a face are in the order that
+  the map's file has them. `getsurfacenumpoints` counts them, and `getsurfacepoint` gives the place of one. In FTE,
+  `getsurfacepoint` reads wrong memory for a corner that the face does not have. Ours gives `'0 0 0'`.
+- **FTEBI-20.2** A face with `n` corners has `n - 2` triangles. Triangle `i` has the corners 0, `i + 1` and `i + 2`.
+- **FTEBI-20.3** `getsurfacepointattribute` gives one of these about a corner:
+
+  - 0 is its place.
+  - 1 and 2 are the ways that the texture goes to the right and up. They are along the face and 1 long.
+  - 3 is the way that the face looks.
+  - 4 is its place in the texture, where 1 is the texture's whole width or height.
+  - 5 is its place in the lightmap. It is counted as if each face were alone in a picture of 128 by 128, which is what
+    FTE's dedicated server does.
+  - 6 is its colour, always `'1 1 1'`.
+- **FTEBI-20.4** `getsurfacenearpoint` gives the number of the face that is nearest to a point, or -1 when the entity
+  has no brush model. `getsurfaceclippedpoint` gives a point's place on one face. For a map of Quake's, FTE has a sign
+  the wrong way round. So a point off the face's plane goes away from the plane by its distance and not onto it. Ours
+  does the same. For a map of Half-Life's the point does come onto the face.
+- **FTEBI-20.5** For a face that the model does not have, the answer is 0, the null string, `'0 0 0'`, or the point
+  itself.
+- **FTEBI-20.6** `checkpvs` tells whether an entity that is linked may be seen from a point: whether the point's leaf
+  sees one that the entity is in. The answer is yes for an entity that is in more than 32 leaves, and for every entity
+  in a leaf when the point is in the solid.
+- **FTEBI-20.7** `checkcommand` gives 1 for a command of the console, 2 for an alias, 3 for a setting and 0 for anything
+  else. For commands and aliases, the case of the letters counts.
+- **FTEBI-20.8** There is no rigid body engine, as in FTE without its plugin. So `physics_supported` gives 0, and the
+  other `physics_` builtins do nothing.
+- **FTEBI-20.9** `getsurfacetexture` gives the name of a face's texture. A number below 0 is a texture of the file,
+  where -1 is the first. A texture that the file does not have is `unnamed` and its number, and 16 by 16. A liquid with
+  light on its faces has `#LIT` after its name. FTE's dedicated server loads no textures. So this is what its client
+  does.
+
+## FTEBI-21 How things move
+
+**Source:** `server/world.c`, `World_LinkEdict`, `World_TouchAllLinks`, `World_ClipMoveToEntity`, `World_ClipToLinks`,
+`World_ClipToEverything`, `World_Move`, `World_PortalCSG`, `World_PointContentsAllBSPs`; `common/q1bsp.c`,
+`Q1BSP_TranslateContents`, `Q1BSP_ChooseHull`, `Q1BSP_RecursiveHullCheck`, `Q1BSP_RFindTouchedLeafs`, `Q1BSP_Trace`.
+
+- **FTEBI-21.1** What fills a place is a set of bits, and more than one can be set. Solid is 1, lava 8, slime 16, water
+  32, a ladder 0x4000, what stops only players 0x10000, what stops only monsters 0x20000, a body 0x2000000, a corpse
+  0x4000000 and the sky 0x80000000. The sky of a map also stops players and monsters.
+- **FTEBI-21.2** A box moves through a brush model as a point does through one of the model's hulls. The hull is chosen
+  by the box's size. The move ends 1/32 of a unit before what stops it.
+- **FTEBI-21.3** The move tells whether it passed through the open, and whether it passed through a liquid. It also
+  tells what stopped it, or what it ended in.
+- **FTEBI-21.4** A model or a box that is turned is met as it stands. The move is turned into the model's own place, and
+  what it met is turned back.
+- **FTEBI-21.5** The linked entities are in a grid over the map, by where their boxes are. An entity too large for its
+  squares, or past the edge of the map, is in a list of its own, and so is a portal. The large ones come first in a
+  search, and the portals last.
+- **FTEBI-21.6** Linking an entity sets `absmin` and `absmax`. They are 1 unit past its box, and 15 units past it to the
+  sides for an entity with the flag for items. A turned brush model has a cube that it fits in however it turns.
+  Linking also records up to 32 leaves that the entity is in. One that is in more is seen from everywhere. An entity of
+  `solid` 0 is not listed for moves when `sv_gameplayfix_nolinknonsolid` is 0.
+- **FTEBI-21.7** When an entity that is solid in any way is linked after a move, it touches the triggers it is in. The
+  last one linked is touched first. Each one is looked at again just before its turn, since an earlier one may have
+  changed it. A trigger of `solid` 22 is touched only when the entity is in its model.
+- **FTEBI-21.8** An entity whose `skin` is below 0 is filled with the contents of that number. It stops only a move that
+  those contents stop. A corpse, `solid` 5, is filled with a corpse's contents in the same way.
+- **FTEBI-21.9** What stops an entity is its `hitcontentsmaski`, or else its `dphitcontentsmask`. When neither is set it
+  is the solid, windows and bodies, and with them one of these:
+
+  - what stops monsters, for a monster that slides;
+  - what stops players, for anything else that slides and has a width;
+  - corpses, for an entity that is not solid or is solid as a box or a model.
+- **FTEBI-21.10** A move is not stopped by any of these:
+
+  - the entity that moves, its owner, and what it owns;
+  - an entity whose `dimension_solid` shares no bit with the mover's `dimension_hit`;
+  - an entity that has no width, for a mover that has one.
+
+  The kind of a move is a number of bits. A move of kind 1 meets only brush models and portals, and one of kind 3 only
+  the map. One of kind 2, a missile's, meets monsters with a box of 15 units each way in place of its own.
+- **FTEBI-21.11** Of the entities that a move meets, the nearest stops it. A later one that is just as near does not
+  take its place, unless the move began in both.
+- **FTEBI-21.12** A portal is an entity of `solid` 21. It makes a hole in what is behind it. A move into the hole ends
+  at the portal, or at the edge of the hole.
+
+  - The hole reaches half of the portal's `impulse`, less 24 units, to each side of its middle.
+  - The portal has to lie within 1/8 of a unit of what it makes the hole in.
+  - A portal without a brush model stops a mover by the mover's box. One with a brush model stops only the middle of the
+    mover.
+- **FTEBI-21.13** These bits in the kind of a move change which entities it meets:
+
+  - 16: triggers and ladders that have the flag 16384 stop it too.
+  - 32: it looks at every entity there is, linked or not. One that is not solid, or is a trigger, needs the flag 16384.
+  - 128: an entity that it meets does not stop it. Each one's `chain` names the one that it met before.
+  - 256: the entity in `other` alone stops it.
+- **FTEBI-21.14** The contents at a point are the map's. For a player's depth and for a program that asks, they are the
+  brush models' too.
+- **FTEBI-21.15** FTE has fields and globals that a program need not have, such as `gravitydir` or `hull`. FTE finds
+  each by its name. One the program lacks reads as 0, and a `dimension_` field as 255.
+
+## FTEBI-22 Moves that a program asks for
+
+**Source:** `server/pr_cmds.c`, `PF_svtraceline`, `PF_traceboxdp`, `PF_traceboxh2`, `set_trace_globals`,
+`PF_pointcontents`, `PF_pointcontentsmask`.
+
+- **FTEBI-22.1** `traceline` and `tracebox` move a point or a box (FTEBI-21.2 to 21.13). Nothing in the map changes. A
+  `traceline` with three parameters is for `self`. One with six has a box in the last two. `tracearea` is `tracebox` with
+  the end before the box.
+- **FTEBI-22.2** What a move did is in the `trace_` globals that the program has.
+
+  - `trace_fraction` is 1 for a move that began in a solid, when `sv_gameplayfix_honest_tracelines` is 0.
+  - `trace_endcontentsf` and `trace_endcontentsi` are the contents as a float and as an int. A program without either
+    may have `trace_endcontents`, as a float or an int.
+  - `trace_dphitcontents` is the contents by the bits that DarkPlaces has.
+  - The ones that say which face was met are 0 for a Quake map.
+- **FTEBI-22.3** `pointcontents` gives the number that Quake has for what the map has at a point. `pointcontentsmask`
+  gives the bits of FTEBI-21.1. With a second parameter of 0 it counts the brush models that stand in the map too.
+  Without one, FTE reads what an earlier call left in its place, and so does ours.
+
 ## FTEBI-36 What the engine has
 
 **Source:** `common/pr_bgcmd.c`, `QSG_Extensions`, `check_pext_rpd`, `check_notrerelease`; `server/pr_cmds.c`,
@@ -536,6 +656,44 @@ web. Our engine has none of those.
   program's own, for a number with no builtin, and for the builtins of FTEBI-36.6.
 - **FTEBI-36.6** Some builtins do nothing and give 0, such as `ignore`, `getsoundtime`, `getchannellevel` and
   `soundlength`.
+
+## FTEBI-47 Solids of any size of mover
+
+**Source:** `common/com_bih.c`, `BIH_ClipBoxToBrush`, `BIH_TestBoxInBrush`, `BIH_RecursiveTrace`, `BIH_RecursiveTest`,
+`BIH_Trace`, `BIH_TestContents`, `BIH_BuildNode`, `BIH_Build`; `common/q1bsp.c`, `Q1BSP_LoadBrushes`.
+
+A map's hulls suit a few sizes of mover. A map can also list its brushes, in the lump `BRUSHLIST` of its extended part.
+FTE keeps those in a tree that stops a mover of any size.
+
+- **FTEBI-47.1** The lump has one list after another. Each has a version, the number of a model of the map, how many
+  brushes there are, and how many planes. A brush has its box, its contents as a leaf of the map has them, how many
+  planes there are, and the planes. The six sides of its box are planes too, which the list leaves unsaid.
+- **FTEBI-47.2** Reading ends at a list of another version, of a model that the map lacks, or that says it is longer
+  than the lump. A list that breaks off in a brush gives its model no brushes, and reading ends there. A list that has
+  been read replaces all hulls of its model, for points too.
+- **FTEBI-47.3** A move is stopped where the mover's box first meets a solid, one 32nd of a unit before it. One that
+  starts in a solid starts solid, and goes on to what else is in its way. What does not move is only tested for being in
+  one. An entity whose `geomtype` is 3 moves as a pillar with round ends.
+- **FTEBI-47.5** The tree does not change how far a move gets to a solid. Fewer than 8 solids are looked at in turn, and
+  more are divided in halves along an axis. Of two solids that are just as far off, the one that the tree looks at last
+  stops the move. Each ends the move a 32nd of a unit before its own face, so `trace_fraction` can depend on which one
+  it is.
+
+## FTEBI-48 Half-Life's maps
+
+**Source:** `gl/gl_model.c`, `Mod_LoadClipnodes`, `Mod_LoadSubmodels`, `Mod_LoadBrushModel`; `common/q1bsp.c`,
+`Q1BSP_ChooseHull`; `server/pr_cmds.c`, `PF_cvar`; `server/sv_init.c`, `SV_SpawnServer`.
+
+- **FTEBI-48.1** A map of version 30 has Half-Life's hulls. A box less than 3 wide is a point. One up to 32.1 wide takes
+  the hull of a player that ducks (32 by 32 by 36) when it is less than 54.1 high, or else that of a player (32 by 32 by
+  72). A wider one takes the hull of 64 by 64 by 64. A map of Quake's has no hull for a player that ducks. A model whose
+  hull starts past the last node does not have that hull, and a smaller box or a point stands for it.
+- **FTEBI-48.2** `cvar("halflifebsp")` is 1 in such a map and 0 in any other. There is no setting of the name.
+- **FTEBI-48.3** The server's info tells of the level as it starts.
+  - `*bspversion` is `30` for such a map.
+  - `*startspot` is the place that the last level named for the players to start at.
+  - `*cheats` is `ON` when `sv_cheats` is set.
+  - `map` is the level's name, from the end of its start on.
 
 ## FTEBI-51 Settings and translated texts in globals
 

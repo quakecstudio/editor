@@ -69,9 +69,9 @@ impl MeshSigns {
     }
 }
 
-/// Three directions at right angles: forward, left and up.
+/// Three directions at right angles: forward, left and up (FTEBI-5).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Axes(pub(crate) [Vector; 3]);
+pub struct Axes(pub(crate) [Vector; 3]);
 
 impl Axes {
     /// The world's own.
@@ -100,9 +100,36 @@ impl Axes {
 
     /// The axes of a view with these angles.
     #[must_use]
-    pub(crate) fn of_angles(angles: Vector) -> Self {
+    pub fn of_angles(angles: [f32; 3]) -> Self {
         let (forward, right, up) = makevectors(angles);
         Self([forward, negate(right), up])
+    }
+
+    /// The directions themselves: forward, left and up.
+    #[must_use]
+    pub const fn directions(self) -> [[f32; 3]; 3] {
+        self.0
+    }
+
+    /// `v` of the world, told along the axes.
+    #[must_use]
+    pub fn seen(self, v: [f32; 3]) -> [f32; 3] {
+        self.0.map(|axis| dot(v, axis))
+    }
+
+    /// `v`, told along the axes, in the world: by the axes that `Matrix3x3_RM_Invert_Simple` makes.
+    /// The axes are not quite 1 long, which is made good by the length of the first.
+    #[must_use]
+    pub fn unseen(self, v: [f32; 3]) -> [f32; 3] {
+        let Self([forward, left, up]) = self;
+        let scale = 1.0 / f64::from(dot(forward, forward));
+        let scaled = |part: f32| double_to_float(f64::from(part) * scale);
+        [
+            [forward[0], left[0], up[0]],
+            [forward[1], left[1], up[1]],
+            [forward[2], left[2], up[2]],
+        ]
+        .map(|column| dot(v, column.map(scaled)))
     }
 
     /// `R_ConcatRotations (self, other)`: these axes as directions of `other`.
@@ -276,6 +303,16 @@ mod tests {
             let (_, yaw) = Axes::WORLD.change_yaw([0.0, from, 0.0], ideal, speed, MeshSigns::QUAKE);
             assert!((yaw - expected).abs() < 0.01, "{from} to {ideal}: {yaw}");
         }
+    }
+
+    // Not a statement: the axes of a matrix may be longer than 1, and a place goes there and back.
+    #[test]
+    fn a_place_goes_to_the_axes_and_back() {
+        let axes = Axes([[0.0, 2.0, 0.0], [-2.0, 0.0, 0.0], [0.0, 0.0, 2.0]]);
+        let place = [3.0, 5.0, -7.0];
+        let parts = |v: [f32; 3]| v.map(f32::to_bits);
+        assert_eq!(parts(axes.seen(place)), parts([10.0, -6.0, -14.0]));
+        assert_eq!(parts(axes.unseen(axes.seen(place))), parts(place));
     }
 
     // Not a statement: FTE divides by the square of the vector's length twice, so for a vector whose

@@ -486,11 +486,13 @@ mod tests {
                 "extensions",
                 "files",
                 "memory",
+                "moves",
                 "numbers",
                 "programs",
                 "server",
                 "settings",
                 "stores",
+                "surfaces",
                 "text",
                 "words"
             ]
@@ -665,5 +667,39 @@ mod tests {
     #[test]
     fn files_are_what_ftes_are() {
         prints_what_ftes_printed("files");
+    }
+
+    // spec FTEBI-21.1: the bits of what fills a place
+    // spec FTEBI-21.2: the hull of a box, and how far before a wall it stops
+    // spec FTEBI-21.3: a move through water, and out of it
+    // spec FTEBI-21.4: a brush model that is turned
+    // spec FTEBI-21.6: where a linked entity's box is
+    // spec FTEBI-21.7: the triggers that a mover is in, the last linked first
+    // spec FTEBI-21.8: a brush model that is water, and a corpse
+    // spec FTEBI-21.9: the contents that stop a mover
+    // spec FTEBI-21.10: what does not stop a move, and its kinds
+    // spec FTEBI-21.11: the nearest of two
+    // spec FTEBI-21.12: holes in a wall
+    // spec FTEBI-21.13: triggers, everything, a chain, and one entity alone
+    // spec FTEBI-21.14: the contents of brush models
+    // spec FTEBI-22.1: `traceline` and `tracebox`
+    // spec FTEBI-22.2: what a move did
+    // spec FTEBI-22.3: `pointcontents` and `pointcontentsmask`
+    #[test]
+    fn moves_are_what_ftes_are() {
+        prints_what_ftes_printed("moves");
+    }
+
+    // spec FTEBI-20.1: the corners of a face
+    // spec FTEBI-20.2: its triangles
+    // spec FTEBI-20.3: what a corner has
+    // spec FTEBI-20.4: the nearest face, and a place on it
+    // spec FTEBI-20.5: a face that the model does not have
+    // spec FTEBI-20.6: an entity that a place sees
+    // spec FTEBI-20.7: a command, a setting, and no such name
+    // spec FTEBI-20.8: no rigid bodies
+    #[test]
+    fn surfaces_are_what_ftes_are() {
+        prints_what_ftes_printed("surfaces");
     }
 }
