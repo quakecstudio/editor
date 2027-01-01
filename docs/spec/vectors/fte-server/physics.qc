@@ -434,8 +434,8 @@ float() next_case =
 	case 50:
 		// spec PRULE-2.29: a place is rounded once, and not for each part of the sum
 		case_name = "precise";
-		mover = ball('100.3 200.7 60.1', MOVETYPE_NOCLIP);
-		mover.velocity = '33.37 -12.341 7.77';
+		mover = ball('83.59 100.21 60.1', MOVETYPE_NOCLIP);
+		mover.velocity = '777.95 362.19 7.77';
 		return 5;
 	case 51:
 	case 52:
@@ -618,7 +618,15 @@ void(vector turn) squeezes =
 	other_one.solid = SOLID_NOT;
 	squeezed(turn);
 	print(vtos(other_one.mins), " ", vtos(other_one.maxs), "\n");
+	// and what is stuck in something else keeps its size
+	setorigin(wall, '191 0 0');
+	setorigin(other_one, '500 288 64');
+	pushed('20 0 0', turn);
+	print(vtos(other_one.mins), " ", vtos(other_one.maxs), "\n");
 	other_one.solid = SOLID_SLIDEBOX;
+	setorigin(wall, '191 0 0');
+	setorigin(other_one, '500 288 64');
+	pushed('20 0 0', turn);
 	wall.skin = 0;
 };
 
@@ -658,8 +666,11 @@ void() nudges =
 	wall.skin = 0;
 	// spec FTEBI-21.32: it meets what it turns into where it goes, and not where it was
 	setorigin(wall, '-200 0 0');
-	setorigin(other_one, '300 300 64');
+	setorigin(other_one, '290.8 318 64');
 	pushed('200 20 0', '0 2 0');
+	setorigin(wall, '200 0 0');
+	setorigin(other_one, '290.8 318 64');
+	pushed('-200 20 0', '0 2 0');
 	setorigin(wall, '-200 0 0');
 	setorigin(other_one, '80 288 64');
 	pushed('200 20 0', '0 2 0');

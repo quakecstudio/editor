@@ -10,6 +10,7 @@ second try 1 370 440 24.03 0 0 0 512 world 0
 first try 1 100 100 24.03 0 0 0 512 world 0
 lopsided 1 370 440 24.03 0 0 0 512 world 0
 its foot too 1 382 440 24.03 0 0 0 512 world 0
+something lower 1 370 440 34.03 0 0 0 512 wall 0
 sideways 1 496 100 100 0 0 0 512 world 0
 sideways stuck 0 505 440 90 0 0 0 0 world 0
 == checkbottom
@@ -123,3 +124,6 @@ on a wall 490 486.8 22.74 215
 up it 490 495 27 270
 along it 490 485 17 180
 turns slowly 490 495 27 270
+from y 490 495 17 270
+from below 490 495 27 270
+from above 490 495 17 270

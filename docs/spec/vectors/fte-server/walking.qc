@@ -81,6 +81,9 @@ void() drops =
 	setsize(monster, '-16 -40 -24', '24 16 30');
 	stands('370 440 40', 0); told("lopsided", droptofloor());
 	stands('382 440 40', 0); told("its foot too", droptofloor());
+	setorigin(wall, '96 120 -86');
+	stands('370 440 40', 0); told("something lower", droptofloor());
+	setorigin(wall, '0 0 0');
 	setsize(monster, '-16 -16 -24', '16 16 32');
 	monster.gravitydir = '1 0 0';
 	stands('400 100 100', 0); told("sideways", droptofloor());
@@ -297,6 +300,12 @@ void() ways =
 	monster.yaw_speed = 10;
 	monster.angles = '0 0 0';
 	flies_along("turns slowly", '490 495 17', 45, '490 495 200');
+	monster.angles = '0 90 0';
+	flies_along("from y", '490 495 17', 45, '490 495 200');
+	monster.angles = '90 0 0';
+	flies_along("from below", '490 495 17', 45, '490 495 200');
+	monster.angles = '270 0 0';
+	flies_along("from above", '490 495 17', 45, '490 495 200');
 	setsize(monster, '-16 -16 -24', '16 16 32');
 	monster.gravitydir = '0 0 0';
 	monster.angles = '0 0 0';

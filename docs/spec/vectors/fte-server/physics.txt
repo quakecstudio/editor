@@ -49,6 +49,13 @@
  wall at 211 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
  other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 \'-16.000000 -16.000000 -24.000000\' \'16.000000 16.000000 32.000000\'
+1
+ wall at 211 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 500 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+\'-16.000000 -16.000000 -24.000000\' \'16.000000 16.000000 32.000000\'
+1
+ wall at 211 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 500 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
   blocked wall by mover
 0
  wall at 191 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
@@ -73,10 +80,17 @@
  wall at 211 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
  other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 \'-16.000000 -16.000000 -24.000000\' \'16.000000 16.000000 32.000000\'
+1
+ wall at 211 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 519.9 287.9 63.88 speed 0 0 0 faces 0 0.5 0 off wall 0 0
+\'-16.000000 -16.000000 -24.000000\' \'16.000000 16.000000 32.000000\'
+1
+ wall at 211 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 519.9 287.9 63.88 speed 0 0 0 faces 0 1 0 off wall 0 0
   mover touched by wall 0.0000 0 0 1 world
 1
  wall at 0 0 0 speed 0 0 0 faces 0 5 0 off world 0 0
- other at 293 310 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ other at 293 310 64 speed 0 0 0 faces 0 1 0 off wall 0 0
 == nudges
 1
  wall at 8 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
@@ -118,19 +132,22 @@
  other at 300 288 64 speed 0 0 0 faces 0 0 0 off world 0 0
 1
  wall at 0 20 0 speed 0 0 0 faces 0 2 0 off world 0 0
- other at 300 300 64 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 479.4 354.9 64 speed 0 0 0 faces 0 2 0 off world 0 0
 1
  wall at 0 20 0 speed 0 0 0 faces 0 2 0 off world 0 0
- other at 80 288 64 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 79.65 341 64 speed 0 0 0 faces 0 4 0 off world 0 0
+1
+ wall at 0 20 0 speed 0 0 0 faces 0 2 0 off world 0 0
+ other at 80 288 64 speed 0 0 0 faces 0 4 0 off world 0 0
 1
  wall at 8 0 0 speed 0 0 0 faces 0 2 0 off world 0 0
- other at 303 288 64 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 303 288 64 speed 0 0 0 faces 0 4 0 off world 0 0
 1
  wall at 8 0 0 speed 0 0 0 faces 0 2 0 off world 0 0
- other at 269.8 297.3 120.5 speed 0 0 0 faces 0 2 0 off wall 0 0
+ other at 269.8 297.3 120.5 speed 0 0 0 faces 0 6 0 off wall 0 0
 1
  wall at 8 0 0 speed 0 0 0 faces 0 2 0 off world 0 0
- other at 269.8 297.3 120.5 speed 0 0 0 faces 0 2 0 off wall 0 0
+ other at 269.8 297.3 120.5 speed 0 0 0 faces 0 6 0 off wall 0 0
 == toss
 toss at 103 101 58 speed 60 20 -40 faces 0.5 1 1.5 off world 0 0
 toss at 106 102 54 speed 60 20 -80 faces 1 2 3 off world 0 0
@@ -517,16 +534,16 @@ think push one way at 0 0 0 speed 0 0 0 faces 0 20 0 off world 0 0
 think push one way at 0 0 0 speed 0 0 0 faces 0 20 0 off world 0 0
  other at 217.9 330.9 100 speed 0 0 0 faces 0 10 0 off wall 0 0
 == precise
-precise at 102 200.1 60.49 speed 33.37 -12.34 7.77 faces 0 0 0 off world 0 0
-  at 101.968506 200.082947 60.4884987
-precise at 103.6 199.5 60.88 speed 33.37 -12.34 7.77 faces 0 0 0 off world 0 0
-  at 103.637009 199.465897 60.8769989
-precise at 105.3 198.8 61.27 speed 33.37 -12.34 7.77 faces 0 0 0 off world 0 0
-  at 105.305511 198.848846 61.2654991
-precise at 107 198.2 61.65 speed 33.37 -12.34 7.77 faces 0 0 0 off world 0 0
-  at 106.974014 198.231796 61.6539993
-precise at 108.6 197.6 62.04 speed 33.37 -12.34 7.77 faces 0 0 0 off world 0 0
-  at 108.642517 197.614746 62.0424995
+precise at 122.5 118.3 60.49 speed 778 362.2 7.77 faces 0 0 0 off world 0 0
+  at 122.487495 118.319496 60.4884987
+precise at 161.4 136.4 60.88 speed 778 362.2 7.77 faces 0 0 0 off world 0 0
+  at 161.384995 136.429001 60.8769989
+precise at 200.3 154.5 61.27 speed 778 362.2 7.77 faces 0 0 0 off world 0 0
+  at 200.282501 154.538498 61.2654991
+precise at 239.2 172.6 61.65 speed 778 362.2 7.77 faces 0 0 0 off world 0 0
+  at 239.180008 172.647995 61.6539993
+precise at 278.1 190.8 62.04 speed 778 362.2 7.77 faces 0 0 0 off world 0 0
+  at 278.077515 190.757492 62.0424995
 == leaves
 leaves at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 1
 == leaves
