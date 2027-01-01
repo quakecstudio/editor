@@ -9,12 +9,14 @@ use qc_builtins::info::InfoTable;
 use qc_builtins::system::{Host, MemorySystem};
 use qc_edict::EdictNumber;
 use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
+use qc_vm::convert::double_to_float;
 use qs_bsp::Bsp;
 use qs_bytes::crc::crc_block;
 
 use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::{Running, compile_for_fteqw, ledge, quake_on};
 use crate::fixtures::bsp;
+use crate::messages::{Message, Overflow};
 use crate::protocol::EntAlpha;
 use crate::world::EditError;
 use crate::world::quakeworld::tests::{checked_models, quake_world_progs_with, settled_with};
@@ -348,6 +350,14 @@ fn a_function_runs_after_an_entity_has_spawned() {
     let expected = "before\nafter worldspawn\nbefore\nthing 1\nafter thing\n";
     assert!(printed.contains(expected), "{printed}");
     assert_eq!(printed.matches("after").count(), 2, "{printed}");
+    let gone = Level {
+        source: "void() SV_OnEntityPostSpawnFunction = { print(\"after\\n\"); };\n\
+                 void() leaving = { remove(self); };\n",
+        entities: "{\n\"classname\" \"leaving\"\n}\n",
+        ..Level::default()
+    }
+    .says();
+    assert_eq!(gone.matches("after").count(), 1, "the world alone: {gone}");
 }
 
 // spec FTEBI-49.7: a developer is told of a function that wants parameters
@@ -392,6 +402,57 @@ fn a_class_without_a_function_may_still_be_in_the_level() {
     let printed = said(&mut run.world);
     let warning = "Couldn't find spawn function for nobody";
     assert_eq!(printed.matches(warning).count(), 1, "{printed}");
+}
+
+// spec FTEBI-49.8: the console names 32 classes that have no function, and no more
+#[test]
+fn only_the_first_unknown_classes_are_named() {
+    let classes: Vec<String> = (0..40)
+        .map(|n| format!("{{\n\"classname\" \"nobody{n}\"\n}}\n"))
+        .collect();
+    let entities = classes.concat();
+    let printed = Level {
+        entities: &entities,
+        ..Level::default()
+    }
+    .says();
+    let warnings = printed.matches("Couldn't find spawn function for");
+    assert_eq!(warnings.count(), 32, "{printed}");
+}
+
+// spec FTEBI-49.8: a model whose second angle is below 0 turns to any side, and another stays
+#[test]
+fn a_model_may_turn_to_any_side() {
+    /// `svc_spawnstatic`, and where it has the second angle: after the model, the frame, the
+    /// colours, the skin, two coordinates and the first angle.
+    const STATIC: u8 = 20;
+    const YAW: usize = 10;
+    let load = |entities: &str| {
+        Level {
+            entities,
+            ..Level::default()
+        }
+        .run()
+        .world
+    };
+    let yaw = |angle: &str| {
+        let world = load(&format!(
+            "{{\n\"classname\" \"misc_model\"\n\"model\" \"progs/tree.mdl\"\n\
+             \"angles\" \"0 {angle} 0\"\n}}\n"
+        ));
+        let signon = world.server.messages.signon.bytes();
+        let at = signon.iter().position(|byte| *byte == STATIC).unwrap();
+        signon[at + YAW]
+    };
+    // What a level without such a model would have drawn next.
+    let drawn = load("").server.builtins.engine_mut().rng.next_rand();
+    let side = f64::from(drawn) / 32767.0 * 360.0;
+    let mut sent = Message::new(1, Overflow::Fatal);
+    sent.write_angle(double_to_float(side));
+    assert_ne!(sent.bytes(), [0], "a side that tells a turn from none");
+    assert_eq!([yaw("-1")], sent.bytes());
+    assert_eq!(yaw("0"), 0);
+    assert_eq!(yaw("90"), 64);
 }
 
 // spec FTEBI-49.9: the world is written while the level loads, and not after
