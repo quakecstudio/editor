@@ -316,12 +316,12 @@ impl Solids {
         let around = boxes.iter().copied().reduce(Bounds::joined);
         let middle = around.map_or(Vec3::ZERO, |around| (around.maxs() + around.mins()) * HALF);
         let [x, y, z] = Axis::ALL.map(|axis| {
-            let count = |is_there: &dyn Fn(&Bounds) -> bool| {
-                boxes.iter().filter(|bounds| is_there(bounds)).count()
-            };
-            let left = count(&|bounds| bounds.maxs()[axis] < middle[axis]);
-            let right = count(&|bounds| middle[axis] > bounds.mins()[axis]);
-            left.min(right)
+            // FTE takes the smaller of this and of the count that starts left of the middle, which
+            // has all of these in it.
+            (boxes
+                .iter()
+                .filter(|bounds| bounds.maxs()[axis] < middle[axis]))
+            .count()
         });
         if x > y && x > z {
             Axis::X

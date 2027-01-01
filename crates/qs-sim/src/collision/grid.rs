@@ -177,10 +177,36 @@ mod tests {
         grid.insert(6, at(90.0, 300.0), GridList::Placed);
         let found = grid.near(at(0.0, 1000.0));
         assert_eq!(found.iter().filter(|n| **n == 6).count(), 1);
-        for n in 1..=6 {
+        grid.unlink(2);
+        assert_eq!(grid.near(at(100.0, 1.0)), [4, 5, 1, 6]);
+        grid.unlink(4);
+        grid.unlink(3);
+        assert_eq!(grid.near(at(100.0, 1.0)), [5, 1, 6]);
+        for n in [1, 5, 6] {
             grid.unlink(n);
         }
         assert_eq!(grid.near(at(0.0, 1000.0)), [0; 0]);
         assert_eq!(grid.portals(), [0; 0]);
+    }
+
+    // spec FTEBI-21.5: the grid of a small map goes past the map to each side as far
+    #[test]
+    fn a_small_maps_grid_goes_past_the_map() {
+        let mut grid = Grid::new(at(0.0, 1024.0));
+        // 128 squares of 128, whose middle is the map's.
+        for (n, x) in [(1, -7600.0), (2, 8300.0), (3, -7700.0), (4, 8600.0)] {
+            grid.insert(n, at(x, 32.0), GridList::Placed);
+        }
+        let far = at(500.0, 1.0);
+        assert_eq!(
+            grid.near(far),
+            [4],
+            "one past the edge is looked at from everywhere"
+        );
+        assert_eq!(grid.near(at(-7600.0, 1.0)), [4, 1, 3]);
+        // Past one of the two edges alone.
+        let beside = Bounds::new(Vec3::new(0.0, 8600.0, 0.0), Vec3::new(8.0, 8608.0, 8.0));
+        grid.insert(5, beside, GridList::Placed);
+        assert_eq!(grid.near(far), [4, 5]);
     }
 }

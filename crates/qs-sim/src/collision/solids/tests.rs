@@ -136,6 +136,7 @@ fn a_list_that_is_wrong_ends_the_reading() {
     assert_eq!(models(long), none);
     assert_eq!(models([good.as_slice(), &[1, 0, 0]].concat()), [0]);
     assert_eq!(models(Vec::new()), none);
+    assert_eq!(models(list(0, &[])), [0], "a list may be empty");
 
     // The brush has more planes than its list says.
     let mut broken = list(
@@ -195,7 +196,9 @@ fn a_capsule_has_round_ends() {
     let boxed = along(&solids, 20.0, size, MoverShape::Box);
     let round = along(&solids, 20.0, size, MoverShape::Capsule);
     assert!(round < boxed, "{round} is not past {boxed}");
-    assert!(round > 0.0, "the slope stops it");
+    // The middle of its lower end is 8 down and has to be 4 from the slope, a 32nd more away.
+    let expected = 16.0 - 20.0 + 8.0 + (4.0 + 1.0 / 32.0) / slope;
+    assert!(is_near(round, expected), "{round} and not {expected}");
 }
 
 // spec FTEBI-47.3: what starts in a solid starts solid; what does not move is tested
@@ -227,6 +230,81 @@ fn boxes(places: &[[f32; 3]]) -> Vec<Listed> {
         ..Listed::default()
     };
     places.iter().map(brush).collect()
+}
+
+/// The root of the tree of boxes at `places`, and along its axis the boxes' least corners in the
+/// order that a search looks at them.
+fn tree_of(places: &[[f32; 3]]) -> (Option<Axis>, Vec<f32>) {
+    fn order(tree: &Solids, at: usize, axis: Axis, found: &mut Vec<f32>) {
+        match &tree.nodes[at] {
+            Node::Solid(solid) => found.push(solid.bounds.mins()[axis]),
+            Node::List(children) => children.clone().for_each(|n| order(tree, n, axis, found)),
+            Node::Halves { first, .. } => {
+                order(tree, *first, axis, found);
+                order(tree, *first + 1, axis, found);
+            }
+        }
+    }
+    let tree = read(list(0, &boxes(places))).remove(&0).unwrap();
+    let axis = match &tree.nodes[0] {
+        Node::Halves { axis, .. } => Some(*axis),
+        Node::Solid(_) | Node::List(_) => None,
+    };
+    let mut found = Vec::new();
+    order(&tree, 0, axis.unwrap_or(Axis::X), &mut found);
+    (axis, found)
+}
+
+// spec FTEBI-47.5: fewer than 8 stay as they are listed, and 8 are divided in halves by the middles
+// of their boxes, along the axis that has the most of them wholly before the middle
+#[test]
+fn eight_solids_are_divided_along_an_axis() {
+    let listed = [48.0, 0.0, 32.0, 16.0, 56.0, 8.0, 40.0, 24.0];
+    let along = |parts: [f32; 3]| listed.map(|at| parts.map(|part| part * at - 20.0));
+    let (axis, found) = tree_of(&along([1.0, 0.0, 0.0])[..7]);
+    assert_eq!(axis, None);
+    assert_eq!(
+        found,
+        listed[..7].iter().map(|at| at - 20.0).collect::<Vec<_>>()
+    );
+    for (parts, expected) in [
+        ([1.0, 0.0, 0.0], Axis::X),
+        ([0.0, 1.0, 0.0], Axis::Y),
+        ([0.0, 0.0, 1.0], Axis::Z),
+        // Of two that are as good, the later.
+        ([1.0, 1.0, 0.0], Axis::Y),
+        ([0.0, 1.0, 1.0], Axis::Z),
+        ([1.0, 0.0, 1.0], Axis::Z),
+    ] {
+        let (axis, found) = tree_of(&along(parts));
+        assert_eq!(axis, Some(expected), "{parts:?}");
+        let halves = found.split_at(4);
+        let most = halves.0.iter().copied().fold(f32::MIN, f32::max);
+        let least = halves.1.iter().copied().fold(f32::MAX, f32::min);
+        assert_eq!((most, least), (4.0, 12.0), "{parts:?}");
+    }
+    // A box that ends at the middle is not before it, so x has 3 as y does.
+    let x = [0.0, 8.0, 16.0, 24.0, 40.0, 48.0, 56.0, 56.0];
+    let y = [0.0, 8.0, 16.0, 40.0, 40.0, 48.0, 56.0, 56.0];
+    let places = core::array::from_fn::<_, 8, _>(|n| [x[n], y[n], 0.0]);
+    assert_eq!(tree_of(&places).0, Some(Axis::Y));
+}
+
+// spec FTEBI-47.5: boxes of different sizes are in the order of their middles
+#[test]
+fn solids_are_divided_by_their_middles() {
+    // The wide one starts first and has the fifth middle, so it goes to the second half.
+    let mut brushes = boxes(&[10.0, 20.0, 30.0, 40.0, 60.0, 70.0, 80.0].map(|x| [x, 0.0, 0.0]));
+    brushes.push(Listed {
+        low: [0.0; 3],
+        high: [100.0, 8.0, 8.0],
+        ..Listed::default()
+    });
+    let tree = read(list(0, &brushes)).remove(&0).unwrap();
+    let Node::Halves { axis, reach, .. } = &tree.nodes[0] else {
+        panic!("eight are divided");
+    };
+    assert_eq!((*axis, *reach), (Axis::X, [(9.0, 49.0), (-1.0, 101.0)]));
 }
 
 fn place() -> impl Strategy<Value = [f32; 3]> {

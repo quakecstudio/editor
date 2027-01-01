@@ -266,3 +266,133 @@ fn a_map_built_again_has_ftes_world() {
             .is_none()
     );
 }
+
+/// A map that [`told_by_hull`] makes, with a mover 32 wide and 72 high that asks for `hull`.
+fn asks_for(hull: f32) -> TestHost {
+    let corner = Vec3::new(16.0, 16.0, 36.0);
+    let mover = Body {
+        bounds: Bounds::new(-corner, corner),
+        ..body()
+    };
+    let spec = told_by_hull(BspVersion::Valve, [36.0, 32.0, 18.0]);
+    let mut host = host(&spec, vec![mover]);
+    let asking = FteBody {
+        hull,
+        ..FteBody::default()
+    };
+    host.fte.insert(1, asking);
+    host
+}
+
+// spec FTEBI-21.2: an entity asks for a hull of the map in its `hull`, which a program's own move
+// does not use
+#[test]
+fn an_entity_asks_for_a_hull() {
+    let size = body_of(&asks_for(0.0), 1).bounds;
+    let fall = |hull: f32, kind: MoveKind| {
+        let host = asks_for(hull);
+        let (start, end) = (Vec3::new(0.0, 0.0, 200.0), Vec3::new(0.0, 0.0, -200.0));
+        let line = (start, size.mins(), size.maxs(), end);
+        let trace = sv_move(&host, line, kind, Some(1)).unwrap();
+        (trace.endpos.z() + size.mins().z()).round()
+    };
+    let floors = [0.0, 1.0, 2.0, 3.0, 4.0].map(|hull| fall(hull, MoveKind::Normal));
+    assert_eq!(floors, [10.0, 0.0, 10.0, 20.0, 30.0]);
+    let own = stop(
+        &asks_for(4.0),
+        size,
+        ([0.0, 0.0, 200.0], [0.0, 0.0, -200.0]),
+        1,
+    );
+    assert_eq!((own.z() + size.mins().z()).round(), 10.0);
+}
+
+fn body_of(host: &TestHost, n: usize) -> Body {
+    host.bodies[n]
+}
+
+// spec FTEBI-21.10: the kinds of move that the engine itself asks for
+#[test]
+fn the_engines_own_moves_have_their_kinds() {
+    let at = |x: f32, flags: i32| Body {
+        origin: Vec3::new(x, 0.0, 50.0),
+        flags,
+        ..body()
+    };
+    let mut host = host(&MapSpec::default(), vec![at(0.0, 0), at(200.0, FL_MONSTER)]);
+    link(&mut host, 1);
+    link(&mut host, 2);
+    let meets = |x: f32, kind: MoveKind| {
+        // 20 to the side of a box that is 16 wide each way: the missile's own box is 15 more.
+        let y = if kind == MoveKind::Missile { 20.0 } else { 0.0 };
+        let (start, end) = (Vec3::new(x + 90.0, y, 50.0), Vec3::new(x - 90.0, y, 50.0));
+        let line = (start, Vec3::ZERO, Vec3::ZERO, end);
+        sv_move(&host, line, kind, None).unwrap().ent
+    };
+    assert_eq!(meets(0.0, MoveKind::Normal), Some(1));
+    assert_eq!(meets(0.0, MoveKind::NoMonsters), None);
+    assert_eq!(meets(0.0, MoveKind::Missile), None);
+    assert_eq!(meets(200.0, MoveKind::Missile), Some(2));
+    assert_eq!(meets(200.0, MoveKind::Phase), None);
+}
+
+// spec FTEBI-21.13: what stops nothing is stuck only in the map, and for id in a box as well
+#[test]
+fn a_ghost_is_not_stuck_in_a_box() {
+    let ghost = |z: f32| Body {
+        solid: Solid::Not,
+        origin: Vec3::new(0.0, 0.0, z),
+        ..body()
+    };
+    let solid = Body {
+        origin: Vec3::new(0.0, 0.0, 50.0),
+        ..body()
+    };
+    let bodies = vec![ghost(50.0), solid, ghost(-50.0), solid];
+    let stuck = |mut host: TestHost| {
+        for n in 1..=4 {
+            link(&mut host, n);
+        }
+        [1, 2, 3].map(|n| test_entity_position(&host, n).unwrap())
+    };
+    let spec = MapSpec::default();
+    assert_eq!(stuck(host(&spec, bodies.clone())), [false, true, true]);
+    assert_eq!(stuck(TestHost::new(&spec, bodies)), [true, true, true]);
+}
+
+// spec FTEBI-21.6: a free entity is not linked
+#[test]
+fn a_free_entity_is_not_linked() {
+    let free = Body {
+        free: true,
+        origin: Vec3::new(0.0, 0.0, 50.0),
+        ..body()
+    };
+    let mut host = host(&MapSpec::default(), vec![free]);
+    link(&mut host, 1);
+    assert_eq!(host.bodies[1].abs, body().abs);
+}
+
+// spec FTEBI-21.8, FTEBI-21.9: 5 is a corpse in Quake, and in Hexen II it is a thing that a move
+// goes on through corpses for
+#[test]
+fn hexen2_has_no_corpses() {
+    let five = Body {
+        solid: Solid::Corpse,
+        origin: Vec3::new(0.0, 0.0, 50.0),
+        ..body()
+    };
+    let line = ([100.0, 0.0, 50.0], [-100.0, 0.0, 50.0]);
+    let met_by = |game: Game, solid: Solid| {
+        let mover = Body { solid, ..body() };
+        let mut host = host(&MapSpec::default(), vec![five, mover]);
+        let profile = GameProfile::new(game, Engine::Fteqw).unwrap();
+        host.collision = Collision::for_profile(&bsp(&MapSpec::default()), profile);
+        link(&mut host, 1);
+        stop(&host, Bounds::at(Vec3::ZERO), line, 2).x() > -99.0
+    };
+    // A trigger is stopped by bodies, and not by corpses.
+    assert!(!met_by(Game::Quake, Solid::Trigger));
+    assert!(met_by(Game::Hexen2, Solid::Trigger));
+    assert!(met_by(Game::Quake, Solid::BBox));
+}

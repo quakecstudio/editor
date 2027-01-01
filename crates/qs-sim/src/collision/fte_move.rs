@@ -327,7 +327,6 @@ impl Thing {
                 let hole = obstacle.grown(movement.size);
                 let point = Movement {
                     size: Bounds::at(Vec3::ZERO),
-                    hull: 0,
                     ..*movement
                 };
                 let mut impact = hole.clip(self.place(), &point)?;
@@ -680,7 +679,6 @@ impl<H: Host + ?Sized> MoveClip<'_, H> {
                 trace: Trace {
                     startsolid: met.trace.startsolid || before.startsolid,
                     allsolid: met.trace.allsolid || before.allsolid,
-                    ent: Some(number),
                     ..met.trace
                 },
                 ..*met

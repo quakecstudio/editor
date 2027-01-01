@@ -12,6 +12,8 @@ void(entity e, string m) setmodel = #0;
 void(entity e, vector min, vector max) setsize = #0;
 entity(entity start, .string field, string match) find = #0;
 string(string fmt, ...) sprintf = #0;
+string(string s, ...) strcat = #0;
+float(float a, float b) pow = #0;
 float(vector pos) pointcontents = #0;
 __uint(vector pos, optional float worldonly) pointcontentsmask = #0;
 void(vector v1, vector v2, float flags, entity ent) traceline = #0;
@@ -23,7 +25,7 @@ void(vector from, vector to, float kind, entity ignored, vector low, vector high
 void(optional entity ent, optional vector neworigin) touchtriggers = #0;
 
 const float SOLID_NOT = 0, SOLID_TRIGGER = 1, SOLID_BBOX = 2, SOLID_SLIDEBOX = 3, SOLID_CORPSE = 5;
-const float SOLID_LADDER = 20, SOLID_PORTAL = 21, SOLID_BSPTRIGGER = 22;
+const float SOLID_BSP = 4, SOLID_LADDER = 20, SOLID_PORTAL = 21, SOLID_BSPTRIGGER = 22;
 const float FL_MONSTER = 32, FL_FINDABLE_NONSOLID = 16384;
 const float CONTENT_WATER = -3;
 
@@ -54,7 +56,9 @@ void() told =
 	print(sprintf("%.5f", trace_fraction), " ", vtos(trace_endpos), " ", vtos(trace_plane_normal), " ");
 	print(sprintf("%.3f", trace_plane_dist), " ", who(trace_ent));
 	print(trace_allsolid ? " all solid" : "", trace_startsolid ? " starts solid" : "");
-	print(trace_inopen ? " open" : "", trace_inwater ? " water" : "", " ", ftos(trace_endcontentsf));
+	print(trace_inopen ? " open" : "", trace_inwater ? " water" : "", " ");
+	// `ftos` of the sky's bit differs from one processor to another.
+	print(sprintf("%.0f", trace_endcontentsf));
 	print(" ", ftos(trace_dphitcontents), trace_surfacename ? " named" : "", "\n");
 };
 
@@ -244,6 +248,72 @@ void() kinds =
 	remove(e); remove(box); remove(other_box);
 };
 
+// Whether each of FTE's numbers for what fills a brush model stops `e`.
+string(entity e, vector low, vector high) stopped_by =
+{
+	local float i;
+	local string all = "";
+	for (i = -1; i >= -20; i--)
+	{
+		wall.skin = i;
+		tracebox('200 288 64', low, high, '300 288 64', 0, e);
+		all = strcat(all, trace_ent == wall ? "1" : "0");
+	}
+	wall.skin = 0;
+	return all;
+};
+
+void() fillings =
+{
+	local entity e;
+	local float i;
+	title("fillings");
+	// spec FTEBI-21.1, FTEBI-21.8: what each number below 0 fills a brush model with
+	e = spawn(); e.hitcontentsmaski = -1;
+	for (i = -1; i >= -20; i--)
+	{
+		wall.skin = i;
+		print(ftos(i), " ", ftos((float)pointcontentsmask('270 270 64', 0)), " ");
+		line('200 288 64', '300 288 64', 0, e);
+	}
+	wall.skin = 0;
+	// spec FTEBI-21.9: the contents that stop each kind of mover, a point and a box
+	e.hitcontentsmaski = 0;
+	for (i = 0; i < 12; i++)
+	{
+		e.dphitcontentsmask = pow(2, i);
+		print("bit ", ftos(i), " ", stopped_by(e, '0 0 0', '0 0 0'), "\n");
+	}
+	e.dphitcontentsmask = 0;
+	for (i = 0; i < 6; i++)
+	{
+		e.solid = i; e.flags = 0;
+		print("solid ", ftos(i), " ", stopped_by(e, '0 0 0', '0 0 0'), " ", stopped_by(e, '-8 -8 -8', '8 8 8'), "\n");
+		e.flags = FL_MONSTER;
+		print("monster ", ftos(i), " ", stopped_by(e, '0 0 0', '0 0 0'), " ", stopped_by(e, '-8 -8 -8', '8 8 8'), "\n");
+	}
+	remove(e);
+	// spec FTEBI-21.14: beside a brush model, in one that was moved, and in one that is not solid
+	wall.skin = CONTENT_WATER;
+	print(ftos((float)pointcontentsmask('255.5 288 64', 0)), "\n");
+	// spec FTEBI-21.13: one entity alone, which does not stop the move
+	other = wall; line('200 288 64', '300 288 64', 256, world); other = world;
+	wall.skin = 0;
+	setorigin(wall, '-100 0 0');
+	print(ftos((float)pointcontentsmask('170 288 64', 0)), " ", ftos((float)pointcontentsmask('270 288 64', 0)), "\n");
+	wall.solid = SOLID_NOT;
+	print(ftos((float)pointcontentsmask('170 288 64', 0)), "\n");
+	wall.solid = SOLID_BSP; setorigin(wall, '0 0 0');
+	// spec FTEBI-21.6, FTEBI-21.10: a move that ends just short of a box, and one within the floor
+	box = boxed('200 100 24', SOLID_BBOX);
+	line('100 100 24', '183.99 100 24', 0, world); line('300 100 24', '216.01 100 24', 0, world);
+	line('100 100 24', '183.9 100 24', 0, world);
+	setorigin(box, '200 100 -8');
+	line('100 100 -8', '300 100 -8', 0, world); line('200 100 -8', '300 100 -8', 0, world);
+	line('200 100 -8', '200 100 100', 0, world);
+	remove(box);
+};
+
 void() portals =
 {
 	title("portals");
@@ -270,6 +340,13 @@ void() portals =
 	thick('400 214 64', '-16 -16 -24', '16 16 32', '512 220 64', 0, world);
 	thick('496 200 64', '-16 -16 -24', '16 16 32', '500 300 64', 0, world);
 	thick('500 200 64', '-16 -16 -24', '16 16 32', '500 300 64', 0, world);
+	line('400 200 64', '600 140 64', 0, world); line('400 200 64', '600 200 0', 0, world);
+	line('400 200 64', '600 200 130', 0, world); line('400 200 64', '600 100 64', 0, world);
+	// spec FTEBI-21.12: one that is too far from the wall, and one without a hole
+	setorigin(box, '511.9 200 64'); line('400 200 64', '600 200 64', 0, world);
+	setorigin(box, '511.5 200 64'); line('400 200 64', '600 200 64', 0, world);
+	setorigin(box, '512 200 64'); box.impulse = 0; line('400 200 64', '600 200 64', 0, world);
+	box.impulse = 128;
 	box.angles = '0 0 0';
 	line('400 200 64', '600 200 64', 0, world); thick('400 200 64', '-16 -16 -24', '16 16 32', '600 200 64', 0, world);
 	box.angles = '0 180 0'; box.impulse = 40;
@@ -279,6 +356,27 @@ void() portals =
 
 float touches;
 void() touched = { touches++; print("touch ", ftos(self.health), " ", other == box ? "box" : "?", "\n"); };
+
+entity first_trigger;
+// What the last trigger does to the first, which is then touched after it or not.
+void() stops_being_solid = { touched(); first_trigger.solid = SOLID_NOT; };
+void() stops_touching = { touched(); first_trigger.touch = __NULL__; };
+void() goes_away = { touched(); remove(first_trigger); };
+void() goes_far = { touched(); setorigin(first_trigger, '400 400 100'); };
+
+// Two triggers in one place, the last of which touches with `how`.
+void(void() how) pair =
+{
+	local entity e;
+	first_trigger = spawn(); first_trigger.solid = SOLID_TRIGGER; first_trigger.health = 1;
+	first_trigger.touch = touched;
+	setsize(first_trigger, '-20 -20 -20', '20 20 20'); setorigin(first_trigger, '100 200 40');
+	e = spawn(); e.solid = SOLID_TRIGGER; e.health = 2; e.touch = how;
+	setsize(e, '-20 -20 -20', '20 20 20'); setorigin(e, '100 200 40');
+	print("pair\n"); touchtriggers(box, '130 200 24');
+	if (how != goes_away) remove(first_trigger);
+	remove(e);
+};
 
 void() triggers =
 {
@@ -296,6 +394,13 @@ void() triggers =
 	print("beside\n"); touchtriggers(box, '139 200 24');
 	print("in\n"); touchtriggers(box, '130 200 24');
 	while ((e = find(world, classname, "trigger"))) remove(e);
+	// spec FTEBI-21.7: an earlier trigger changes a later one
+	pair(touched); pair(stops_being_solid); pair(stops_touching); pair(goes_away); pair(goes_far);
+	// spec FTEBI-21.7: a trigger does not touch itself
+	e = spawn(); e.solid = SOLID_TRIGGER; e.health = 7; e.touch = touched;
+	setsize(e, '-20 -20 -20', '20 20 20'); setorigin(e, '100 200 40');
+	print("itself\n"); touchtriggers(e);
+	remove(e);
 	// spec FTEBI-21.7: a trigger that is as its brush model, which is only part of its box
 	e = spawn(); e.solid = SOLID_BSPTRIGGER; e.health = 9; e.touch = touched; e.classname = "trigger";
 	setmodel(e, wall.model); setorigin(e, '-150 -88 0'); e.modelindex = wall.modelindex;
@@ -310,5 +415,5 @@ void() triggers =
 
 void() test =
 {
-	the_map(); contents(); entities(); shapes(); kinds(); portals(); triggers();
+	the_map(); contents(); entities(); shapes(); kinds(); fillings(); portals(); triggers();
 };

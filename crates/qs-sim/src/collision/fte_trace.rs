@@ -33,11 +33,8 @@ const PENTACLE_WIDTH: f32 = 8.1;
 const DUCKED_HEIGHT: f32 = 54.1;
 const DUCKED_HULL: usize = 3;
 /// Half-Life's hulls, from the second on: a player, a large monster and a player that ducks.
-const HALF_LIFE_HULLS: [([f32; 3], [f32; 3]); 3] = [
-    ([-16.0, -16.0, -36.0], [16.0, 16.0, 36.0]),
-    ([-32.0, -32.0, -32.0], [32.0, 32.0, 32.0]),
-    ([-16.0, -16.0, -18.0], [16.0, 16.0, 18.0]),
-];
+/// Half of each one's width, depth and height.
+const HALF_LIFE_HULLS: [[f32; 3]; 3] = [[16.0, 16.0, 36.0], [32.0, 32.0, 32.0], [16.0, 16.0, 18.0]];
 const HALF_PLAYER_HULL: usize = 3;
 const PENTACLE_HULL: usize = 4;
 const GOLEM_HULL: usize = 5;
@@ -139,7 +136,8 @@ impl HullSet {
     fn hull_size(&self, index: usize) -> Option<Bounds> {
         let (mins, maxs) = match (self.format(), self.version()) {
             (BspFormat::Quake, BspVersion::Valve) => {
-                *index.checked_sub(1).and_then(|n| HALF_LIFE_HULLS.get(n))?
+                let half = Vec3::from(*HALF_LIFE_HULLS.get(index.checked_sub(1)?)?);
+                return Some(Bounds::new(-half, half));
             }
             (
                 BspFormat::Quake,
