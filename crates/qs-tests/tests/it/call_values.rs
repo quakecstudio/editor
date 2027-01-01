@@ -106,15 +106,33 @@ fn ofs(progs: &ProgsFile, name: &str) -> i32 {
     i32::try_from(def.ofs).unwrap()
 }
 
-/// Checks each of [`TYPES`] in the program compiled for `target` and run on `engine`.
+/// Runs the function `name` of `file`, whose progs is `progs`, in `machine`.
+fn run(machine: &mut Machine, (progs, file): (&Progs<'_>, &ProgsFile), name: &str) {
+    let function = (file.functions.iter())
+        .position(|f| string(file, f.s_name) == name)
+        .unwrap();
+    machine
+        .execute_program(
+            progs,
+            ServerState::Active,
+            &mut MockBuiltins::default(),
+            &mut NoObserver,
+            i32::try_from(function).unwrap(),
+        )
+        .unwrap();
+}
+
+/// Checks each of [`TYPES`] in the program compiled for `target` and run on `engine`, and the
+/// vector that `step_made` makes.
 fn keeps_each_value(target: &str, engine: Engine) {
     let file = compiled(target);
     let bytes = write(&file).unwrap();
     let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
     let profile = GameProfile::new(Game::Quake, engine).unwrap();
+    let machine = || Machine::with_profile(&progs, 0, EdictCapacity::ID, profile).unwrap();
     for (name, words, kept) in TYPES {
-        for form in ["args", "kept"] {
-            let mut machine = Machine::with_profile(&progs, 0, EdictCapacity::ID, profile).unwrap();
+        for form in ["args", "kept", "step"] {
+            let mut machine = machine();
             for (variable, first) in [("one", ONE), ("two", TWO)] {
                 let at = ofs(&file, &format!("{variable}_{name}"));
                 for word in 0..words {
@@ -122,18 +140,7 @@ fn keeps_each_value(target: &str, engine: Engine) {
                     machine.set_global(at + word, value).unwrap();
                 }
             }
-            let run = (file.functions.iter())
-                .position(|f| string(&file, f.s_name) == format!("{form}_{name}"))
-                .unwrap();
-            machine
-                .execute_program(
-                    &progs,
-                    ServerState::Active,
-                    &mut MockBuiltins::default(),
-                    &mut NoObserver,
-                    i32::try_from(run).unwrap(),
-                )
-                .unwrap();
+            run(&mut machine, (&progs, &file), &format!("{form}_{name}"));
             let read = |variable: &str, words: i32| -> Vec<i32> {
                 let at = ofs(&file, &format!("{variable}_{name}"));
                 (0..words)
@@ -146,12 +153,18 @@ fn keeps_each_value(target: &str, engine: Engine) {
             assert_eq!(read("second", words), set(TWO, words), "{case}");
         }
     }
+    let mut machine = machine();
+    run(&mut machine, (&progs, &file), "step_made");
+    let placed = ofs(&file, "placed");
+    let made = [0, 1, 2].map(|word| machine.global(placed + word).unwrap().as_f32().to_bits());
+    assert_eq!(made, [2.0_f32, 3.0, 7.0].map(f32::to_bits), "{target}");
 }
 
 // spec FTE-18.5: the first of two calls' values is copied out of the return global by its type
 // before the second call, whole but for a struct's, a union's and an accessor type's words past
 // the first
 // spec FTE-18.13: and so is an assignment's value that is still the call's
+// spec FTEF-34.4: and a value made in the step of a `for`, whose statements follow the loop's body
 #[test]
 fn a_call_value_is_kept_while_another_call_is_made() {
     keeps_each_value("fte_5768", Engine::Fteqw);

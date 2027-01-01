@@ -199,9 +199,9 @@ impl Fteqcc<'_, '_> {
 
     /// FTEF-34.3: `for (init; c; step) s`: the init clause, its values discarded, the `IFNOT` the
     /// check chose past the loop of the last condition (none without one), `s`, the step's
-    /// statements, read before `s` and moved after it with what they make, and a `GOTO` back to the
-    /// condition. A `break` leaves the loop and a `continue` goes to the step. A step that jumps,
-    /// or makes a vector the moved statements would no longer follow, is not covered.
+    /// statements, read before `s` and moved after it with the values and blocks they make, and a
+    /// `GOTO` back to the condition. A `break` leaves the loop and a `continue` goes to the step. A
+    /// step that jumps is not covered.
     pub(super) fn for_stmt(&mut self, node: &Node) -> Lowered<()> {
         let gap = Gap::Stmt(Stmt::For);
         let [init, condition, step, body] = node.children.as_slice() else {
@@ -250,12 +250,12 @@ impl Fteqcc<'_, '_> {
                 .iter()
                 .any(|name| matches!(name, Some(Name::Jump(_))))
         });
-        let blocks = self.body.effects.iter().any(|&(at, effect)| {
-            at >= from && matches!(effect, Effect::Block(_) | Effect::BlockFor { .. })
-        });
-        if jumps || blocks {
+        if jumps {
             return Err(gap.into());
         }
+        let blocks: Vec<(u32, Effect)> = (self.body.effects)
+            .extract_if(.., |(at, effect)| *at >= from && effect.is_block())
+            .collect();
         self.loops.push(Loop::default());
         self.statement(self.node(*body)?)?;
         let next = self.next();
@@ -263,6 +263,10 @@ impl Fteqcc<'_, '_> {
         for statement in &mut moved {
             statement.shift_made(from, by);
         }
+        let blocks = blocks
+            .into_iter()
+            .map(|(at, effect)| (at.saturating_add(by), effect.moved(by)));
+        self.body.effects.extend(blocks);
         self.body.statements.extend(moved);
         let back = self.jump(Op::Goto, None);
         self.target(back, top);

@@ -5,8 +5,9 @@
 //
 // `cargo xtask compiler-diff --fast` compiles the program with FTEQCC and with qc-codegen, which
 // write the same statements. The test `call_values` of qs-tests runs it: it sets `one_*` and
-// `two_*`, calls `args_*` and `kept_*`, and reads `first_*` and `second_*`. Both also compile it
-// with the `#pragma target` line naming `id`.
+// `two_*`, calls `args_*`, `kept_*` and `step_*`, and reads `first_*` and `second_*`. It also
+// calls `step_made` and reads `placed`. Both also compile it with the `#pragma target` line
+// naming `id`.
 
 #pragma target fte_5768
 
@@ -23,6 +24,7 @@ accessor wide_t : __double { };
 
 // `args_`: both values are arguments. `kept_`: the first argument is an assignment's value, which
 // is still the call's. `dropped_`: the assignment's value is discarded, and a call follows.
+// `step_`: both calls are in the step of a `for`, whose statements follow the loop's body.
 #define CALLS(NAME, TYPE) \
 	var TYPE one_##NAME, two_##NAME, first_##NAME, second_##NAME, stored_##NAME; \
 	TYPE() make_one_##NAME = { return one_##NAME; }; \
@@ -30,7 +32,23 @@ accessor wide_t : __double { };
 	void(TYPE a, TYPE b) take_##NAME = { first_##NAME = a; second_##NAME = b; }; \
 	void() args_##NAME = { take_##NAME(make_one_##NAME(), make_two_##NAME()); }; \
 	void() kept_##NAME = { take_##NAME(stored_##NAME = make_one_##NAME(), make_two_##NAME()); }; \
-	void() dropped_##NAME = { stored_##NAME = make_one_##NAME(); make_two_##NAME(); };
+	void() dropped_##NAME = { stored_##NAME = make_one_##NAME(); make_two_##NAME(); }; \
+	void() step_##NAME = \
+	{ \
+		local float turn; \
+		for (turn = 0; turn < 1; take_##NAME(make_one_##NAME(), make_two_##NAME())) \
+			turn = turn + 1; \
+	};
+
+// A vector made in a step.
+float passed;
+vector placed;
+void(vector at) keep_made = { placed = at; };
+void() step_made =
+{
+	for (passed = 0; passed < 2; keep_made([passed, passed + 1, 7]))
+		passed = passed + 1;
+};
 
 CALLS(float, float)
 CALLS(vector, vector)
