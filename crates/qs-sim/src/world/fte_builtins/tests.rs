@@ -72,8 +72,8 @@ fn a_builtin_is_found_by_its_name() {
          eprint(marker);",
     );
     let printed = frame(&mut level(Engine::Fteqw, &source, &[], &[]));
-    assert!(printed.starts_with("\nEDICT 2:\n"), "{printed}");
-    assert!(printed.contains("count            5.0\n"), "{printed}");
+    assert!(printed.starts_with("Entity 2:\n"), "{printed}");
+    assert!(printed.contains("\"count\" \"5\"\n"), "{printed}");
 }
 
 // spec FTEBI-1.4: a name that FTE does not have is told to a developer as the program loads
@@ -114,15 +114,15 @@ fn a_number_with_no_builtin_lists_the_ones_that_ask_for_it() {
 #[test]
 fn a_builtin_not_ported_yet_is_named() {
     let source = each_frame(
-        "entity(entity e, .float f, float v) search = #98;\n",
-        "search(world, count, 1);",
+        "float(float model) skel_create = #263;\n",
+        "skel_create(1);",
     );
     let error = level(Engine::Fteqw, &source, &[], &[])
         .frames(1, 0.1)
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("builtin 98, findfloat, is one of FTEQW's"),
+        error.contains("builtin 263, skel_create, is one of FTEQW's"),
         "{error}"
     );
 }
@@ -143,7 +143,7 @@ fn the_rereleases_builtins_are_answered() {
         "void(entity e) eprint = #31;\nvoid() StartFrame",
     );
     let printed = frame(&mut level(Engine::Fteqw, &source, &[], &[]));
-    assert!(printed.contains("count            5.0\n"), "{printed}");
+    assert!(printed.contains("\"count\" \"5\"\n"), "{printed}");
 }
 
 // spec FTEVM-20.1: two results of `ftos` that a program keeps are two strings, where id's engine has
@@ -156,8 +156,8 @@ fn two_texts_a_program_keeps_are_two_strings() {
          eprint(world);",
     );
     let fteqw = console(&level(Engine::Fteqw, &source, &[], &[]));
-    assert!(fteqw.contains("message        1\n"), "{fteqw}");
-    assert!(fteqw.contains("model          2\n"), "{fteqw}");
+    assert!(fteqw.contains("\"message\" \"1\"\n"), "{fteqw}");
+    assert!(fteqw.contains("\"model\" \"2\"\n"), "{fteqw}");
     let ids = console(&level(Engine::Vanilla, &source, &[], &[]));
     assert!(ids.contains("message        2\n"), "{ids}");
 }
@@ -176,7 +176,7 @@ fn only_kept_strings_stay() {
     for _ in 0..20 {
         printed = frame(&mut run);
     }
-    assert!(printed.contains("message        12345\n"), "{printed}");
+    assert!(printed.contains("\"message\" \"12345\"\n"), "{printed}");
 }
 
 // spec BUILTIN-3.4: a console message of a builtin of id's is on the game's console, on id's engine
@@ -217,7 +217,7 @@ fn a_file_of_the_game_changes_the_numbers() {
     let source = worldspawn("void(entity e) shown = #400;", "shown(world);");
     let files = [("fte_bimap.txt", "400 eprint // ours\n5 \"nothing_known\"\n")];
     let printed = console(&level(Engine::Fteqw, &source, &files, &[]));
-    assert!(printed.contains("\nEDICT 0:\n"), "{printed}");
+    assert!(printed.contains("Entity 0:\n"), "{printed}");
     let failed = "Failed to map builtin nothing_known to 5 specified in fte_bimap.txt\n";
     assert!(printed.contains(failed), "{printed}");
 }
@@ -238,7 +238,7 @@ fn a_bad_pointer_is_reported_and_the_program_goes_on() {
         printed.contains("PF_memfree: pointer invalid - out of range ("),
         "{printed}"
     );
-    assert!(printed.contains("count            7.0\n"), "{printed}");
+    assert!(printed.contains("\"count\" \"7\"\n"), "{printed}");
 }
 
 // spec FTEBI-2.5: `dprint` prints for a developer only
@@ -278,7 +278,7 @@ fn too_large_a_block_is_an_error() {
         printed.contains("PF_memalloc: failure (size 16777217)\n"),
         "{printed}"
     );
-    assert!(printed.contains("count            1.0\n"), "{printed}");
+    assert!(printed.contains("\"count\" \"1\"\n"), "{printed}");
 }
 
 // spec WORLD-10.6: a block that the program allocated keeps its address and what is in it when the
@@ -300,7 +300,7 @@ fn allocated_memory_stays_when_the_program_is_loaded_again() {
     };
     let mut run = level(Engine::Fteqw, &source("int reloaded;\n"), &[], &[]);
     let printed = frame(&mut run);
-    assert!(printed.contains("message        1\n"), "{printed}");
+    assert!(printed.contains("\"message\" \"1\"\n"), "{printed}");
     let new = compile_for_fteqw(&source(
         "string more = \"more text\"; float another; int reloaded = 1i;\n",
     ));
@@ -309,6 +309,6 @@ fn allocated_memory_stays_when_the_program_is_loaded_again() {
     let new = Progs::read(&run.progs).unwrap();
     let _migration = run.world.reload(&old, &new, BuiltinTable::Id).unwrap();
     let printed = frame(&mut run);
-    assert!(printed.contains("count            9.0\n"), "{printed}");
-    assert!(printed.contains("message        2\n"), "{printed}");
+    assert!(printed.contains("\"count\" \"9\"\n"), "{printed}");
+    assert!(printed.contains("\"message\" \"2\"\n"), "{printed}");
 }

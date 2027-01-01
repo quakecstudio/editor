@@ -68,7 +68,6 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
   is not 0 the message is printed instead, the call gives 0, and the program goes on.
 - **FTEBI-2.5** `dprint` prints only when the setting `developer` is not 0.
 - **FTEBI-2.6** One print writes at most 4094 bytes. The rest of the text is lost, its line end included.
-  FTE's `coredump` writes the entities to a file. Here it prints them, each line by itself, so none is lost.
 - **FTEBI-2.7** A setting that the game's own server also has starts at FTE's value. The exceptions are
   `skill`, `coop`, `teamplay` and `deathmatch`, which start as the host starts a game. A setting whose text is
   empty counts as 0, but for two of them:
@@ -356,6 +355,198 @@ as C's conversion to a `size_t` gives on id's machine.
 - **FTEBI-12.5** The fourth parameter chooses one pack by its name, and with flag 2 a pack or a folder by its path. With
   flag 8 too, the pack or folder need not be one that the engine reads.
 - **FTEBI-12.6** A search that is still open when the program ends is closed, and the console says so to a developer.
+
+## FTEBI-14 The engine
+
+**Source:** `common/pr_bgcmd.c`, `PF_strftime`, `PF_gettimed`, `PF_gettimef`, `PF_calltimeofday`, `PF_isfunction`,
+`PF_callfunction`, `PF_uri_get`, `PF_netaddress_resolve`, `PF_localcmd`, `PF_error`, `PF_break`, `PF_traceon`,
+`PF_traceoff`; `common/common.c`, `COM_TimeOfDay`; `common/cmd.c`, `Cbuf_AddText`; `common/net_wins.c`,
+`NET_StringToAdr2`, `NET_AdrToString`; `qclib/initlib.c`, `PR_FindFunc`; `server/sv_init.c`, `SV_SpawnServer`.
+
+- **FTEBI-14.1** `strftime` writes the time as C's `strftime` does in the C locale. It is local time when the first
+  parameter is not 0, and UTC when it is 0. A text of 8192 bytes or more is empty. Ours keeps a conversion that C does
+  not have as it is written.
+- **FTEBI-14.2** `gettime` and `gettimed` give the time by a clock that their parameter chooses. Clock 1 is the
+  computer's, in whole milliseconds. Any other is how long the server had run when the frame began, which counts the two
+  frames that a level settles in. Without a parameter it is clock 0.
+- **FTEBI-14.3** `isfunction` tells whether the program has a function of a name. `callfunction` runs the function that
+  its last parameter names with the parameters before it, and does nothing when there is none. When a global of type
+  function has the same name, the function that the global holds is meant. `calltimeofday` runs the function
+  `timeofday`, if there is one, with the second, minute, hour, day, month from 0, year, and a text such as `Wed Jan 31,
+  23:59:59 2024`.
+- **FTEBI-14.4** `uri_get` makes a request and `netaddress_resolve` asks for the address of a name. Ours does neither.
+  `uri_get` prints that the address is blocked and gives 0, as FTE does when `pr_enable_uriget` is 0.
+  `netaddress_resolve` knows only the game's own server, as FTE does when `net_enabled` is 0. That server is
+  `internalserver`, which has port 0, or `QLoopBack` with the port after a `:` or the second parameter.
+- **FTEBI-14.5** `localcmd` adds the joined text to the commands that the console runs next, as long as they stay below
+  65536 bytes together. `host_framerate 0` with a line end is `sv_mintic 0` instead.
+- **FTEBI-14.6** `error` prints its text, then ends the server with `Program error:` and the text. For a developer it
+  prints `break statement` instead and the program goes on. `break` prints the same. Each time FTE also lists the
+  functions that run, which ours does not. `traceon` and `traceoff` change nothing that is seen without a debugger.
+- **FTEBI-14.7** `ignore` and the builtins that FTE's server only knows by name, such as `getsoundtime`,
+  `set_extra_flags` and `js_run_script`, do nothing and give 0.
+
+## FTEBI-15 Entities
+
+**Source:** `common/pr_bgcmd.c`, `PF_FindString`, `PF_FindFlags`, `PF_FindFloat`, `PF_FindList`, `PF_findchain`,
+`PF_findchainflags`, `PF_findchainfloat`, `PF_findradius`, `PF_findradius_list`, `PF_nextent`, `PF_Spawn`,
+`PF_respawnedict`, `PF_WasFreed`, `PF_num_for_edict`, `PF_edict_for_num`, `PF_copyentity`, `PF_entityprotection`,
+`PF_touchtriggers`; `server/pr_cmds.c`, `ED_Spawned`, `ED_CanFree`, `PF_Remove`, `PF_RemoveInstant`; `qclib/pr_edict.c`,
+`ED_Alloc`, `ED_AllocIndex`, `ED_Free`.
+
+- **FTEBI-15.1** A new entity takes the first number that is free, when either of these holds:
+
+  - It was freed in the first 2 seconds.
+  - It was freed more than half a second ago.
+
+  Without one it takes the next number. When only the last number of all is left, it takes any that is free. When there
+  is none, the server ends with `ED_Alloc: no free edicts (max is %i)`.
+- **FTEBI-15.2** A new entity's fields are 0 but for these, where the program declares them. The four `dimension_`
+  fields are the global `dimension_default`, or 255 without it. `drawflags` is 96, but not in Hexen II. `Version` and
+  `uniquespawnid` count the entities that had its number.
+- **FTEBI-15.3** `find`, `findfloat` and `findflags` give the first entity after another whose field matches, or the
+  world. Texts match when they are the same byte for byte, numbers when their bits are, and flags when any bit is in
+  both. `find` with an empty text finds a field that is not set. A field that no entity has is an error.
+- **FTEBI-15.4** `findchain`, `findchainfloat` and `findchainflags` give the last entity that matches. Each one's
+  `chain` is the one that matched before it, or the field that the third parameter names is. The first one's is the
+  world. A field that is not set matches no text.
+- **FTEBI-15.5** `find_list` gives an array of the entities whose field has a value of a type, in the order of their
+  numbers, with the world after them. It writes how many there are into its fourth parameter. For a type that it does
+  not know it gives 0. By text it passes over an entity that is protected (FTEBI-15.8).
+- **FTEBI-15.6** `findradius` chains the entities that are no farther than a radius, measured to the middle of their
+  box. With `sv_gameplayfix_findradiusdistancetobox` it measures to the nearest point of the box. It passes over an
+  entity that is not solid and has not flag 16384, but not with `sv_gameplayfix_blowupfallenzombies`. `findradius_list`
+  gives an array of those that also touch the box of the radius. It measures from the box as if it stood at the map's
+  origin. FTE's array is in the order of its area grid, and ours is by number.
+- **FTEBI-15.7** `respawnedict` clears the entity of a number and makes it new, whether it was free or not. It writes
+  whether it was in use into its second parameter. The numbers below it that were never used become free. A number past
+  the most is an error that ends the server.
+- **FTEBI-15.8** `entityprotection` with 1 makes an entity one that no statement and no builtin may write, and with 0
+  one that they may. Any other number changes nothing. It gives the number back. Without it, only the world is
+  protected, once the map has started.
+- **FTEBI-15.9** `remove` frees an entity. It clears what id's `ED_Free` clears (EDICT-7.1), and `pvsflags` and
+  `SendEntity`. The entity keeps its other fields, but QuakeWorld's server clears its `classname` too, and with
+  `pr_imitatemvdsv` its `health` and `impulse`. `removeinstant` does the same, but the number may be taken again at
+  once. The world and the entities of players are never freed. That holds for the entities of a map too, so the world
+  stays when the program has no `worldspawn`.
+- **FTEBI-15.10** `copyentity` copies every field of an entity to another, or to a new one without a second parameter,
+  and links it. It gives that entity. An entity that is free or protected is an error.
+- **FTEBI-15.11** `touchtriggers` links an entity, `self` without a parameter, and runs the `touch` of the triggers that
+  it is in. With a second parameter it moves the entity there first.
+
+## FTEBI-16 Fields and values as text
+
+**Source:** `common/pr_bgcmd.c`, `PF_numentityfields`, `PF_findentityfield`, `PF_entityfieldref`, `PF_entityfieldname`,
+`PF_entityfieldtype`, `PF_getentityfieldstring`, `PF_putentityfieldstring`, `PF_loadfromfile`, `PF_loadfromdata`,
+`PF_writetofile`, `PF_generateentitydata`, `PF_parseentitydata`, `PF_eprint`, `PF_coredump`; `qclib/pr_edict.c`,
+`PR_UglyValueString`, `PR_ValueString`, `ED_ParseEval`, `ED_ParseEpair`, `ED_ParseEdict`, `PR_SaveEnt`, `PR_RestoreEnt`,
+`PR_SaveEnts`, `PR_SaveCallStack`, `ED_WriteGlobals`; `qclib/qcc_cmdlib.c`, `QCC_COM_Parse`.
+
+- **FTEBI-16.1** Each field has a place in a list, which `numentityfields` counts. `entityfieldname`, `entityfieldtype`
+  and `entityfieldref` give the name, the type and the field itself of a place. For a place past the end they give the
+  null string and 0. `findentityfield` gives the place of a name, or 0. FTE's list has the fields of its engine first,
+  then the program's vectors, then the rest. It has the engine's even when the program does not declare them. Ours has
+  the program's in the order of the program.
+- **FTEBI-16.2** The text of a value is what a saved game has:
+
+  - A float or a double without a fraction is a whole number, and any other has six digits after the point.
+  - A vector is its three parts with a space between them. When each is a whole number they are written so, and else as
+    C's `%g` has them.
+  - A string has `\n`, `\"`, `\\` and the like for the characters that would end it.
+  - A function is `0:` and its name. A field is its name. An entity is its number.
+  - A pointer is in hexadecimal.
+- **FTEBI-16.3** `putentityfieldstring` sets a field from a text, and gives 1 when the text was right. A function may
+  have the number of its program and a `:` before it. A name that nothing has prints `Can't find function %s`, and the
+  field stays. An entity may have `entity ` before its number. A vector takes the parts that there are, and the others
+  are 0.
+- **FTEBI-16.4** A number is read as C reads it, up to the first character that is none of it. A whole number may be in
+  octal or hexadecimal.
+- **FTEBI-16.5** `generateentitydata` gives an entity as `{`, a line `"name" "value"` for each field that is not 0, and
+  `}`. The fields for one part of a vector, whose names end in `_x`, `_y` or `_z`, are not in it. The text has at most
+  65535 bytes. `writetofile` writes it to an open file, and `eprint` prints it after `Entity %i:`.
+- **FTEBI-16.6** `parseentitydata` sets an entity's fields from such a text, from an offset on, and leaves the others as
+  they are. It gives the offset after the `}`. A name that no field has, or that starts with `_`, is passed over.
+  `loadfromdata` and `loadfromfile` make a new entity for each one in a text, and run nothing. They give -1 when there
+  is no text, else 0. A text that ends before the `}` is where FTE's server stops. Ours prints the reason and gives 0.
+- **FTEBI-16.7** `getentityfieldstring` gives the text of a field, and the null string for one that is not set. It tests
+  only the first part of a vector, so `'0 2 3'` counts as not set. For a double, it tests the first half. A `drawflags`
+  of 96, a `dimension_` field of 255 and `uniquespawnid` count as not set too.
+- **FTEBI-16.8** `coredump` writes the file `core.txt` with the functions that run, the globals that a saved game keeps
+  and every entity. The values of locals are the ones that they have now. FTE takes a caller's from the wrong place of
+  its stack.
+
+## FTEBI-19 The program's functions and globals by name
+
+**Source:** `common/pr_bgcmd.c`, `PF_externcall`, `PF_externrefcall`, `PF_externset`, `PF_externvalue`,
+`PF_setwatchpoint`; `qclib/initlib.c`, `PR_FindFunc`, `PR_FindGlobal`; `qclib/pr_edict.c`, `ED_FindFunction`.
+
+The first parameter of these builtins is a program's number. The game's own is 0. Number -1 is the program that runs, -2
+the first program that has the name, and -3 the last. A game has one program here.
+
+- **FTEBI-19.1** The name of a function may start with a program's number and a `:`, which counts instead of the
+  parameter. A number over 64 is also said on the console: `Progsnum 65 out of bounds`.
+- **FTEBI-19.2** `externvalue` gives the global that the joined parameters after the first name, or its address when
+  they start with `&`. When there is no such global it gives the function of that name, or 0. For globals, -3 is no
+  program.
+- **FTEBI-19.3** `externset` sets the global that its parameters from the third on name to its second, and does nothing
+  when there is none.
+- **FTEBI-19.4** `externcall` runs the function that its second parameter names, and `externrefcall` the function that
+  its second parameter is. The function has their other parameters as its first ones. When there is no function of the
+  name, the function `MissingFunc` has the name and then the parameters. When there is none of that name either, the
+  server ends with `Couldn't find function` and the name.
+- **FTEBI-19.5** `setwatchpoint` watches the word at an address (FTEVM-22). It is a float for type 2, a string for type
+  1, and a whole number for any other. An address outside the program's memory is `Watchpoint failure`.
+
+## FTEBI-36 What the engine has
+
+**Source:** `common/pr_bgcmd.c`, `QSG_Extensions`, `check_pext_rpd`, `check_notrerelease`; `server/pr_cmds.c`,
+`PF_checkextension`, `PF_checkbuiltin`, `PF_builtinsupported`, `PF_Ignore`, `PR_EnableEBFSBuiltin`; `common/net_chan.c`,
+`Net_PextMask`.
+
+`cargo xtask engines` writes FTE's extensions to `crates/qc-builtins/src/fte/table.rs` too. It leaves out the ones that
+a build of FTE without some of its parts leaves out: Quake II's and Quake III's games, a database, and pages from the
+web. Our engine has none of those.
+
+- **FTEBI-36.1** `checkextension` says whether FTE has the extension of that name, in letters of any case.
+- **FTEBI-36.2** An extension that needs a client to understand its messages is there when the program names no client.
+  When it names one, that client must read messages, which a bot does not. Two of these extensions also need a setting
+  that is 0 at the start: `FTE_INFOBLOBS` needs `_pext_infoblobs`, and `FTE_VRINPUTS` needs `_pext_vrinputs`. A program
+  for the re-release does not have the extensions whose builtins the re-release changed.
+- **FTEBI-36.3** The first question about an extension makes a setting, `pr_ext_` and the name in small letters, with
+  the value 1. Its value cannot be read by the program. The answer is 0 while the setting is 0. The setting of
+  `DP_QC_GETSURFACE` is empty from the start, so FTE hides that extension.
+- **FTEBI-36.4** An extension's builtins get their extension numbers when the program asks for it. `builtin_find` and
+  `map_builtin` do this for one builtin, and a second parameter that is not 0 is the number to give it. The builtin
+  replaces the one that has the number, unless `pr_overridebuiltins` is 0. Then the answer is 0. The answer is also 0
+  for a builtin that the program's kind does not have. For an extension with such a builtin the engine also prints
+  "Failed to initialise builtin".
+- **FTEBI-36.5** `checkbuiltin` says whether a function is a builtin that the engine has. It is 0 for a function of the
+  program's own, for a number with no builtin, and for the builtins of FTEBI-36.6.
+- **FTEBI-36.6** Some builtins do nothing and give 0, such as `ignore`, `getsoundtime`, `getchannellevel` and
+  `soundlength`.
+
+## FTEBI-51 Settings and translated texts in globals
+
+**Source:** `common/pr_bgcmd.c`, `PR_ProgsAdded`, `PR_FoundAutoCvarGlobal`, `PR_FoundDoTranslateGlobal`, `PR_AutoCvar`,
+`PR_AutoCvarApply`; `common/cvar.c`, `Cvar_Get2`.
+
+The engine looks through the globals of a program when it is loaded.
+
+- **FTEBI-51.1** A global named `autocvar_` and the name of a setting holds that setting. When there is no such setting,
+  one is made with the value that the program gives the global. This is for floats, whole numbers, strings and vectors.
+  A vector is written as three numbers. A float whose name ends with `_x`, `_y` or `_z` is taken for a part of a vector
+  and holds nothing.
+- **FTEBI-51.2** The global then gets the setting's value. A vector gets the first three words of the text, and 0 for
+  each that is not there. A string is null when the text is empty.
+- **FTEBI-51.3** When the setting changes later, the global changes with it, before the program's next
+  statement. A global of a setting's other name follows it too.
+- **FTEBI-51.4** A string named `dotranslate_` and anything gets the text that the player's language has for it. The
+  setting `lang` is the language. The texts come from two files: the program's own, and one for every program, whose
+  name starts with `common`. For the program `progs.dat` and the language `de_AT`, the program's own file is the first
+  of these that there is, and the other is found in the same way:
+  - `progs.dat.de_AT.po`;
+  - `progs.dat.de.po`;
+  - `progs.dat.default.po`.
 
 ## FTEBI-53 How a game starts
 

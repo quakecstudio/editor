@@ -261,6 +261,7 @@ pub fn with_game<T>(
     // the slots and settings its engine words choose (BOT-9.2).
     let host = HostWords::of(words);
     let mut options = LoadOptions {
+        program_file: progs_name,
         edition: vfs.edition(),
         seed: scenario.seed,
         maxplayers: host.maxplayers,

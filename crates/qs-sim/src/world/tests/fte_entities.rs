@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What FTE's builtins do with entities, functions, extensions and settings, where the programs of
+//! `docs/spec/vectors/fte-server/` cannot show it.
+
+use std::rc::Rc;
+
+use qc_builtins::system::{Host, MemorySystem, System};
+use qc_progs::Progs;
+
+use super::host::on_fteqw;
+use super::{Running, compile_for_fteqw, entity, ledge, quake_on, running_from};
+use crate::{LoadOptions, MaxPlayers, WorldError};
+
+/// What the programs call.
+const CALLS: &str = "entity(entity e) nextent = #0;\n\
+    entity(entity from, optional entity to) copyentity = #0;\n\
+    entity(float number, optional __out float was) respawnedict = #0;\n\
+    float(entity e, float how) entityprotection = #0;\n\
+    float(entity e, string s, optional float offset) parseentitydata = #0;\n\
+    void(entity e) eprint = #0;\nvoid() coredump = #0;\n\
+    float(string name, float mode, ...) fopen = #0;\nvoid(float file) fclose = #0;\n\
+    void(float file, entity e) writetofile = #0;\nvoid(string s, ...) print = #0;\n\
+    string(float n) ftos = #0;\nstring(string s, ...) strcat = #0;\n\
+    void(string s, ...) localcmd = #0;\nvoid(string name, string value) cvar_set = #0;\n\
+    void(string name, float type, void *at) setwatchpoint = #0;\n\
+    __variant(float program, string name, ...) externcall = #0;\n\
+    float(string name, optional entity client) checkextension = #0;\n\
+    .float t_float, drawflags, Version, dimension_see; .string t_name; .vector t_vector;\n";
+
+/// What runs `call` once the map has loaded.
+const TICKER: &str = "void() ticker = { self.think = call; self.nextthink = time + 0.15; };\n";
+
+/// The level after a few frames of `source`, whose `call` runs once the map has loaded.
+fn played(source: &str, options: LoadOptions) -> Result<Running, WorldError> {
+    let mut run = on_fteqw(&format!("{CALLS}{source}{TICKER}"), "", options);
+    run.frames(4, 0.1)?;
+    Ok(run)
+}
+
+/// The options of a level with the files `files`.
+fn with_files(files: &Rc<MemorySystem>) -> LoadOptions {
+    let system: Rc<dyn System> = Rc::<MemorySystem>::clone(files);
+    LoadOptions {
+        system: Some(Host::Given(system)),
+        program_file: "mine.dat".to_owned(),
+        ..LoadOptions::default()
+    }
+}
+
+fn console(run: &Running) -> String {
+    String::from_utf8_lossy(&run.world.server.console_out).into_owned()
+}
+
+/// What `calls` print, or the error that they end the server with.
+fn printed(calls: &str) -> String {
+    let source = format!("void() call = {{ {calls} }};\n");
+    match played(&source, LoadOptions::default()) {
+        Ok(run) => console(&run),
+        Err(error) => error.to_string(),
+    }
+}
+
+// spec FTEBI-15.1: without a free number the server ends
+// spec FTEBI-15.7: so does a number past the most
+#[test]
+fn a_program_that_makes_too_many_entities_ends_the_server() {
+    let full = printed("while (1) spawn();");
+    assert!(
+        full.contains("ED_Alloc: no free edicts (max is 32000)"),
+        "{full}"
+    );
+    let past = printed("respawnedict(32000);");
+    assert!(
+        past.contains("ED_AllocIndex: index 32000 exceeds limit of 32000"),
+        "{past}"
+    );
+    let last = printed("respawnedict(31999); print(\"made\");");
+    assert!(last.contains("made"), "{last}");
+}
+
+// spec FTEBI-15.2: what a new entity starts with, and how often its number was used
+#[test]
+fn a_new_entity_has_ftes_values() {
+    let text = printed(
+        "local entity e = respawnedict(100); eprint(e); remove(e); e = respawnedict(100); eprint(e);",
+    );
+    let first = "Entity 100:\n{\n\"drawflags\" \"96\"\n\"Version\" \"1\"\n\
+        \"dimension_see\" \"255\"\n}\n\n";
+    assert!(text.contains(first), "{text}");
+    assert!(text.contains(&first.replace("\"1\"", "\"2\"")), "{text}");
+}
+
+// spec FTEBI-15.2: the program's own value for the dimensions, and an entity of the map has it too
+#[test]
+fn a_program_says_which_dimension_an_entity_is_in() {
+    let source = "float dimension_default = 7;\n\
+        void() call = { print(ftos(self.dimension_see), ftos(spawn().dimension_see)); };\n";
+    let run = played(source, LoadOptions::default()).unwrap();
+    assert!(console(&run).contains("77"), "{}", console(&run));
+}
+
+// spec FTEBI-15.8: what is protected is not written
+// spec FTEVM-10.4: neither by a statement nor by a builtin
+// spec FTEBI-15.9: the world and players are not freed
+// spec FTEBI-15.10: an entity that is free or protected is not copied to
+#[test]
+fn a_protected_entity_is_not_written() {
+    for (calls, message) in [
+        (
+            "local entity e = spawn(); entityprotection(e, 1); e.t_float = 1;",
+            "assignment to read-only entity",
+        ),
+        (
+            "local entity e = spawn(); entityprotection(e, 1); copyentity(self, e);",
+            "PF_copyentity: destination is read-only",
+        ),
+        (
+            "local entity e = spawn(); remove(e); copyentity(self, e);",
+            "PF_copyentity: destination is free",
+        ),
+        (
+            "local entity e = spawn(); remove(e); copyentity(e, self);",
+            "PF_copyentity: source is free",
+        ),
+        (
+            "local entity e = spawn(); remove(e); entityprotection(e, 1);",
+            "PF_entityprotection: entity is free",
+        ),
+        ("remove(nextent(world));", "cannot free player entities"),
+        (
+            "entityprotection(world, 0); world.t_float = 1; eprint(world);",
+            "\"t_float\" \"1\"",
+        ),
+    ] {
+        let text = printed(calls);
+        assert!(text.contains(message), "{calls}: {text}");
+    }
+}
+
+// spec FTEBI-16.5: an entity goes to an open file as text
+// spec FTEBI-16.6: a text that ends too early sets what there is
+// spec FTEBI-16.8: a core has the functions, the globals and the entities
+#[test]
+fn a_program_writes_what_it_holds_to_files() {
+    let files = Rc::new(MemorySystem::new(b"mod", &[]));
+    let source = "void() call = { local entity e = respawnedict(50); e.t_name = \"kept\"; \
+        e.t_vector = '1 2 3'; local float f = 2.5; \
+        self.frags = parseentitydata(e, \"{ \\\"t_float\\\" \\\"4\\\" \"); \
+        local float file = fopen(\"ent.txt\", 2); writetofile(file, e); fclose(file); \
+        coredump(); };\n";
+    let run = played(source, with_files(&files)).unwrap();
+    assert_eq!(run.world.float(2, "frags"), 0.0);
+    let read = |name: &[u8]| String::from_utf8(files.read(name).unwrap()).unwrap();
+    let written = read(b"data/ent.txt");
+    for line in [
+        "\"t_name\" \"kept\"\n",
+        "\"t_float\" \"4\"\n",
+        "\"t_vector\" \"1 2 3\"\n",
+    ] {
+        assert!(written.contains(line), "{written}");
+    }
+    let core = read(b"core.txt");
+    for part in [
+        "\"filename\" \"mine.dat\"\n",
+        "general {\n\"maxprogs\" \"64\"\n",
+        "stacktrace {\n//0 mine.dat\n\t\"0:call\" //",
+        "\t\t\"e\" \"entity 50\"\n",
+        "\t\t\"f\"\t\"2.5\"\n",
+        "globals 0 {\n",
+        "\"time\" \"",
+        "entity 50{\n",
+        "\"t_name\" \"kept\"\n",
+    ] {
+        assert!(core.contains(part), "{part}\n{core}");
+    }
+    assert!(!core.contains("entity 49{"), "a free entity is not in it");
+}
+
+// spec FTEBI-14.5: `localcmd` joins its texts for the console, whose buffer is FTE's
+#[test]
+fn a_program_runs_commands_under_fteqw() {
+    let commands = |calls: &str| {
+        // The console has not run them yet.
+        let source = format!(
+            "void(string s, ...) localcmd = #0;\nstring(string s, ...) strcat = #0;\n\
+             void() call = {{ {calls} }};\n\
+             void() ticker = {{ self.think = call; self.nextthink = time + 0.05; }};\n"
+        );
+        let run = on_fteqw(&source, "", LoadOptions::default());
+        run.world.server.builtins.engine().command_buffer.clone()
+    };
+    assert_eq!(commands("localcmd(\"echo \", \"a\\n\");"), b"echo a\n");
+    let frame_rate = "localcmd(\"host_framerate 0\\n\");";
+    assert_eq!(commands(frame_rate), b"sv_mintic 0\n");
+    let doubled = "local string s = \"0123456789abcdef\"; local float i; \
+        for (i = 0; i < 11; i++) s = strcat(s, s); localcmd(s); localcmd(s);";
+    assert_eq!(commands(doubled).len(), 32768, "65536 bytes do not fit");
+}
+
+// spec FTEVM-22.2: a change that the engine made is said when the next function runs, and a string
+// with the text that it is now
+#[test]
+fn a_watched_word_is_told_of() {
+    let text = console(
+        &played(
+            "void() thinks = {};\nstring name;\n\
+             void() call = { setwatchpoint(\"name\", 1, &name); name = \"new\"; \
+             setwatchpoint(\"next\", 2, &self->nextthink); \
+             self.think = thinks; self.nextthink = 0.05; };\n",
+            LoadOptions::default(),
+        )
+        .unwrap(),
+    );
+    for line in [
+        "Watch point hit in call, \"name\" changed, now set to new.\n",
+        "Watch point hit in call, \"next\" changed from ",
+        "Watch point \"next\" changed by engine from 0.05 to 0.\n",
+    ] {
+        assert!(text.contains(line), "{line}{text}");
+    }
+}
+
+// spec FTEBI-19.4: a function there is none of, and no `MissingFunc`
+#[test]
+fn a_missing_function_ends_the_server() {
+    let error = printed("externcall(0, \"nothing\");");
+    assert!(error.contains("Couldn't find function nothing"), "{error}");
+}
+
+// spec FTEBI-36.2: an extension that a client must know is not there for a bot
+#[test]
+fn a_bot_knows_no_extension() {
+    let source = format!(
+        "{CALLS}void() PutClientInServer = {{}};\n\
+         void(entity client) asked = {{ print(ftos(checkextension(\"DP_ENT_ALPHA\", client))); }};\n\
+         void() call = {{ print(\"asked \", ftos(checkextension(\"DP_ENT_ALPHA\"))); \
+         asked(world); asked(nextent(world)); asked(nextent(nextent(world))); \
+         asked(self); }};\n\
+         void() ticker = {{ self.think = call; self.nextthink = time + 1; }};\n"
+    );
+    let options = LoadOptions {
+        profile: quake_on(qc_progs::Engine::Fteqw),
+        maxplayers: MaxPlayers::new(2),
+        ..LoadOptions::default()
+    };
+    let program = compile_for_fteqw(&source);
+    let ticker = entity("ticker", "0 0 0", "");
+    let mut run = running_from(&ledge(), program, &ticker, Vec::new(), options);
+    run.connect();
+    let progs = Progs::read(&run.progs).unwrap();
+    run.world.console("addbot\n");
+    run.world.execute_console(&progs);
+    assert_eq!(run.world.host_bots().len(), 1);
+    run.frames(12, 0.1).unwrap();
+    assert!(console(&run).contains("asked 11101"), "{}", console(&run));
+}
+
+// spec FTEBI-51.1, FTEBI-51.2: a global of a setting makes it, and takes its value
+// spec FTEBI-51.3: it follows the setting from the next statement on
+#[test]
+fn a_global_holds_a_setting() {
+    let source = "var float autocvar_t_speed = 5; var string autocvar_t_name = \"none\";\n\
+        vector autocvar_t_way = '1 2 3'; float autocvar_t_set = 1; float autocvar_password = 3;\n\
+        float autocvar_pr_maxedicts; float autocvar_max_edicts; float autocvar_t_part_x = 4;\n\
+        void() say = { print(\"+\", ftos(autocvar_t_speed), \" \", autocvar_t_name, \" \", \
+        ftos(autocvar_t_way_y), \" \", ftos(autocvar_t_set)); print(\"\\n\"); };\n\
+        void() call = { say(); cvar_set(\"t_speed\", \"12\"); cvar_set(\"t_name\", \"new\"); \
+        cvar_set(\"t_way\", \"4 5\"); say(); cvar_set(\"t_name\", \"\"); \
+        if (!autocvar_t_name) print(\"null\\n\"); cvar_set(\"max_edicts\", \"2000\"); \
+        if (autocvar_pr_maxedicts == 2000 && autocvar_max_edicts == 2000) print(\"both\\n\"); };\n";
+    let options = LoadOptions {
+        startup: b"set t_set 8\n".to_vec(),
+        ..LoadOptions::default()
+    };
+    let run = played(source, options).unwrap();
+    let text = console(&run);
+    for said in ["+5 none 2 8\n", "+12 new 5 8\n", "null\n", "both\n"] {
+        assert!(text.contains(said), "{said}{text}");
+    }
+    let cvars = &run.world.server.builtins.engine().cvars;
+    assert_eq!(cvars.text("t_way"), Some("4 5"));
+    assert_eq!(cvars.text("t_part_x"), None, "a part of a vector");
+}
+
+// spec FTEBI-51.3: a setting that the console changes is in the global when the next function runs
+#[test]
+fn a_global_follows_the_console() {
+    let source = "float autocvar_t_speed = 5;\n\
+        void() call = { print(\"+\", ftos(autocvar_t_speed), \"\\n\"); self.nextthink = time + 0.1; };\n";
+    let mut run = played(source, LoadOptions::default()).unwrap();
+    assert!(console(&run).ends_with("+5\n"), "{}", console(&run));
+    run.world.console("t_speed 9\n");
+    run.frames(2, 0.1).unwrap();
+    assert!(console(&run).ends_with("+9\n"), "{}", console(&run));
+}
+
+// spec FTEBI-51.4: a text in a global is as the player's language has it, in the first file there
+// is, and the texts for every program count last
+#[test]
+fn a_text_is_translated() {
+    let own = b"msgid \"Hello\"\nmsgstr \"Hallo\"\nmsgid \"Bye\"\nmsgstr \"\"\n";
+    let common = b"msgid \"Yes\"\nmsgstr \"Ja\"\n";
+    let files = Rc::new(MemorySystem::new(
+        b"mod",
+        &[("mine.dat.de.po", own), ("common.default.po", common)],
+    ));
+    let source = "string dotranslate_hello = \"Hello\"; string dotranslate_bye = \"Bye\";\n\
+        string dotranslate_yes = \"Yes\"; string hello = \"Hello\";\n\
+        void() call = { print(dotranslate_hello, \" \", dotranslate_bye, \" \", \
+        dotranslate_yes, \" \", hello); };\n";
+    let options = LoadOptions {
+        settings: vec![("lang".to_owned(), "de-AT".to_owned())],
+        ..with_files(&files)
+    };
+    let run = played(source, options).unwrap();
+    let text = console(&run);
+    assert!(text.contains("Hallo Bye Ja Hello"), "{text}");
+}

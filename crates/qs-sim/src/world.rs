@@ -170,6 +170,8 @@ pub struct World {
     pub(crate) client_commands: Vec<ClientCommand>,
     /// The console's aliases, newest first (PHYS-13.12).
     pub(crate) aliases: Vec<(String, String)>,
+    /// [`LoadOptions::program_file`].
+    pub(crate) program_file: String,
     /// [`LoadOptions::after_defaults`].
     pub(crate) after_defaults: Vec<u8>,
     /// [`LoadOptions::command_line`].

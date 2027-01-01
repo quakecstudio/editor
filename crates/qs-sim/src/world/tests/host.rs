@@ -30,9 +30,14 @@ fn on_ftes_opcodes(source: &str) -> Running {
 
 /// [`on_ftes_opcodes`], the ticker's entity having the keys `keys` too.
 fn with_keys(source: &str, keys: &str) -> Running {
+    on_fteqw(source, keys, LoadOptions::default())
+}
+
+/// [`with_keys`] with the rest of `options`.
+pub(super) fn on_fteqw(source: &str, keys: &str, options: LoadOptions) -> Running {
     let options = LoadOptions {
         profile: quake_on(Engine::Fteqw),
-        ..LoadOptions::default()
+        ..options
     };
     let entities = entity("ticker", "0 0 0", keys);
     let mut run = running_from(

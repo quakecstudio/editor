@@ -30,6 +30,9 @@ const GAME_FOLDER: &str = "vectors";
 /// Quake's own folder, which has the map.
 const BASE_FOLDER: &str = "id1";
 
+/// The file of the program that both servers run.
+const PROGRAM: &str = "progs.dat";
+
 /// The files of the game's folder that the vectors read.
 const GAME_FILES: [(&str, &[u8]); 8] = [
     ("lines.txt", b"one\r\ntwo\n\nfour\0five\rsix\nlast"),
@@ -264,7 +267,7 @@ impl Folders {
             std::fs::create_dir_all(folder.join(name))?;
         }
         std::fs::create_dir_all(folder.join("words/more"))?;
-        let program: (&str, &[u8]) = ("progs.dat", &vector.progs);
+        let program: (&str, &[u8]) = (PROGRAM, &vector.progs);
         for (name, bytes) in GAME_FILES.into_iter().chain([program]) {
             std::fs::write(folder.join(name), bytes)?;
         }
@@ -295,6 +298,7 @@ pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box
     let bsp = Bsp::read(bsp, BspLoader::default())?;
     let progs = Progs::read_with(&vector.progs, ReadOptions::UNCHECKED)?;
     let options = LoadOptions {
+        program_file: PROGRAM.to_owned(),
         profile: GameProfile::new(Game::Quake, Engine::Fteqw)?,
         maxplayers: MaxPlayers::new(MOST_CLIENTS),
         settings,
@@ -332,17 +336,22 @@ pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box
     Ok(lines)
 }
 
-/// `line` without the marks that colour it, `^&` and a character for each of two colours. FTE's
-/// server does not write them to its standard output.
+/// `line` without the marks that colour it: `^&` and a character for each of two colours, `^` and a
+/// digit, and `^b`. FTE's server does not write them to its standard output.
 fn without_colours(line: &str) -> String {
-    let mut parts = line.split("^&");
+    let mut parts = line.split('^');
     let mut text = parts.next().unwrap_or_default().to_owned();
     let is_colour = |letter: char| letter == '-' || letter.is_ascii_hexdigit();
     for part in parts {
-        match part.split_at_checked(2) {
-            Some((colours, after)) if colours.chars().all(is_colour) => text.push_str(after),
-            _ => {
-                text.push_str("^&");
+        let pair = part.strip_prefix('&').and_then(|pair| {
+            let (colours, after) = pair.split_at_checked(2)?;
+            colours.chars().all(is_colour).then_some(after)
+        });
+        let one = || part.strip_prefix(|mark: char| mark == 'b' || mark.is_ascii_digit());
+        match pair.or_else(one) {
+            Some(after) => text.push_str(after),
+            None => {
+                text.push('^');
                 text.push_str(part);
             }
         }
@@ -445,8 +454,8 @@ mod tests {
 
     #[test]
     fn a_line_loses_its_colours_and_no_other_mark() {
-        let marked = "^&C0one ^&-F^&0-two ^&zzthree ^&";
-        assert_eq!(without_colours(marked), "one two ^&zzthree ^&");
+        let marked = "^&C0one ^&-F^&0-two ^&zzthree ^b^3four ^five ^&";
+        assert_eq!(without_colours(marked), "one two ^&zzthree four ^five ^&");
     }
 
     /// Our server prints what FTE's printed for the program `name`.
@@ -472,7 +481,18 @@ mod tests {
         assert_eq!(
             names,
             [
-                "files", "memory", "numbers", "server", "settings", "stores", "text", "words"
+                "engine",
+                "entities",
+                "extensions",
+                "files",
+                "memory",
+                "numbers",
+                "programs",
+                "server",
+                "settings",
+                "stores",
+                "text",
+                "words"
             ]
         );
     }
@@ -525,6 +545,62 @@ mod tests {
     #[test]
     fn words_are_what_ftes_are() {
         prints_what_ftes_printed("words");
+    }
+
+    // spec FTEBI-14.1: `strftime` with nothing to convert, and the lengths of some dates
+    // spec FTEBI-14.2: the clocks of `gettime`, and the one without a parameter
+    // spec FTEBI-14.3: functions by name, one that a global holds, and `timeofday`
+    // spec FTEBI-14.4: no request is made, and the addresses of the game's own server
+    // spec FTEBI-14.6: `error` for a developer, and one that ends the server
+    // spec FTEBI-14.7: the builtins that do nothing
+    #[test]
+    fn the_engine_answers_as_ftes_does() {
+        prints_what_ftes_printed("engine");
+    }
+
+    // spec FTEBI-15.1: the numbers of new entities
+    // spec FTEBI-15.3: `find`, `findfloat` and `findflags`, and a field that is not set
+    // spec FTEBI-15.4: the order of a chain, and the field that links it
+    // spec FTEBI-15.5: `find_list` by each type, and a type that it does not know
+    // spec FTEBI-15.6: both ways that `findradius` measures, and what it passes over
+    // spec FTEBI-15.7: `respawnedict` of an entity in use, and of a free one
+    // spec FTEBI-15.8: what `entityprotection` gives back
+    // spec FTEBI-15.9: what a removed entity keeps
+    // spec FTEBI-15.10: a copy of every field, to a new entity and to an old one
+    // spec FTEBI-15.11: the triggers that an entity is in, and one that is moved there
+    // spec FTEBI-16.1: a field by its place, and a place past the end
+    // spec FTEBI-16.2: the text of a value of each type
+    // spec FTEBI-16.3: a value of each type from a text, and names that nothing has
+    // spec FTEBI-16.4: numbers in octal and hexadecimal, and with letters after them
+    // spec FTEBI-16.5: an entity as text
+    // spec FTEBI-16.6: an entity from text, and texts that have none
+    // spec FTEBI-16.7: the fields that count as not set
+    #[test]
+    fn entities_are_what_ftes_are() {
+        prints_what_ftes_printed("entities");
+    }
+
+    // spec FTEBI-36.1: every extension that FTE has, and a name in any case
+    // spec FTEBI-36.2: the extensions that need a client or a setting
+    // spec FTEBI-36.3: the setting of an extension, and the one that is empty from the start
+    // spec FTEBI-36.4: a builtin that gets a number, or does not
+    // spec FTEBI-36.5: functions that are builtins, and some that are not
+    // spec FTEBI-36.6: a builtin that does nothing
+    #[test]
+    fn the_engine_has_what_ftes_has() {
+        prints_what_ftes_printed("extensions");
+    }
+
+    // spec FTEBI-19.1: the numbers of programs, before a name too
+    // spec FTEBI-19.2: `externvalue` of globals, their addresses and a function
+    // spec FTEBI-19.3: `externset` of each type, and of a part of a vector
+    // spec FTEBI-19.4: the parameters of a called function, and of `MissingFunc`
+    // spec FTEBI-19.5: words that are watched, and addresses that are none
+    // spec FTEVM-22.1: a new word is watched in place of the last
+    // spec FTEVM-22.2: a change is told of with the function that made it
+    #[test]
+    fn functions_and_globals_are_reached_by_name() {
+        prints_what_ftes_printed("programs");
     }
 
     // spec FTEBI-6.1: the handles of `buf_create`, and one given out again

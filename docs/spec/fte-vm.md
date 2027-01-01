@@ -482,11 +482,11 @@ In these cases the C reads or writes memory that is not the program's, or stops 
 
 **Source:** `pr_exec.c`, `PR_SetWatchPoint`, `LocateDebugTerm`, `PR_ExecuteCode`; `execloop.h`.
 
-- **FTEVM-22.1** The engine can watch one word of the program's memory, as a float, a string or a whole number. A new one
-  takes the place of the last.
-- **FTEVM-22.2** The word is looked at before each statement, and when a run starts. When it has changed since the last
-  look, a line on the console says so. The line names the function whose statement is next, or the engine for a change
-  between two runs:
+- **FTEVM-22.1** The engine can watch one word of the program's memory, as a float, a string or a
+  whole number. A new one takes the place of the last.
+- **FTEVM-22.2** The word is looked at before each statement, and when a run starts. When it has
+  changed since the last look, a line on the console says so. The line names the function whose
+  statement is next, or the engine for a change between two runs:
   - `Watch point hit in f, "name" changed from 1 to 2.`
   - `Watch point hit in f, "name" changed, now set to text.` for a string;
   - `Watch point "name" changed by engine from 1 to 2.`

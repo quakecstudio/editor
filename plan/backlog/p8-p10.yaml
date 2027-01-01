@@ -688,8 +688,6 @@ groups:
           - `crates/qc-builtins/src/fte/loaded.rs`
           - `crates/qc-builtins/src/fte/system.rs`
           - `crates/qc-builtins/src/fte/translation.rs`
-          - `crates/qs-sim/src/fteqw/translating.rs`
-          - `crates/qs-sim/src/fteqw/setting_values.rs`
 
           **The spec.** FTEBI-14, FTEBI-15, FTEBI-16, FTEBI-19, FTEBI-36 and FTEBI-51 on the same branch. With `pr_compatabilitytest` on, a builtin gets its extension number when the program asks for an extension that has it (FTEBI-1.6). Check each statement against FTEQW's source at the pinned commit before it lands.
 
@@ -833,6 +831,7 @@ groups:
           **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
 
           - `crates/qs-sim/src/fteqw/server_message`
+          - `crates/qs-sim/src/fteqw/translating.rs`
           - `crates/qs-sim/src/fteqw/writing.rs`
           - `crates/qs-sim/src/fteqw/sounds.rs`
           - `crates/qs-sim/src/fteqw/effects.rs`
@@ -961,6 +960,7 @@ groups:
           - `crates/qs-sim/src/fteqw/sent.rs`
           - `crates/qs-sim/src/fteqw/wire.rs`
           - `crates/qs-sim/src/fteqw/states.rs`
+          - `crates/qs-sim/src/fteqw/setting_values.rs`
           - `crates/qs-vfs/src/fteqw.rs`, the folder that other computers are told of
           - `crates/qs-client/src/client/fteqw/link.rs`
           - `crates/qs-client/src/client/fteqw/effects.rs`
@@ -1123,7 +1123,7 @@ groups:
           - `crates/qc-vm/src/fte/programs.rs`
           - `crates/qs-sim/src/fteqw/programs.rs`
 
-          **The spec.** FTEVM-24 and FTEBI-52 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEVM-24, FTEBI-52 and FTEBI-19.6 on the same branch. The builtins of FTEBI-16.8, FTEBI-19 and FTEBI-51 have one program until then, and this gives them every program. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -1131,7 +1131,7 @@ groups:
         deliverable:
           - 'crates/qc-vm/src/fte/: the code above, in the structure of Phase 8'
           - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEVM-24 and FTEBI-52'
+          - 'docs/spec/: FTEVM-24, FTEBI-52 and FTEBI-19.6'
         acceptance:
           - A game rule of FreeCS that is a program of its own is loaded and called, in a test
           - The virtual machine is as fast on id's programs as before, measured and recorded in the PR

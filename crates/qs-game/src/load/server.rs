@@ -105,6 +105,7 @@ impl Args {
             files.external_entities(self.profile.game().into(), &bsp_name, bsp.entity_lump);
         let (localization, untranslated) = self.localization_of(search_path, &progs)?;
         let options = LoadOptions {
+            program_file: progs_name.clone(),
             external_entities: entities.text,
             localization,
             builtins,

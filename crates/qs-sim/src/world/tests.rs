@@ -3089,6 +3089,7 @@ mod clients;
 mod debug;
 mod engine;
 mod files;
+mod fte_entities;
 mod fte_scripts;
 pub(crate) mod hexen2;
 mod host;

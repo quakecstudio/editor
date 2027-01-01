@@ -1,0 +1,54 @@
+externs
+sum
+5
+sum
+9
+sum
+10
+sum
+11
+\'1.000000 2.000000 3.000000\' b 4
+\'5.000000 6.000000 7.000000\' 8 5
+\'5.000000 6.000000 7.000000\'
+missing nothing
+1 2 3
+4 5
+missing 1:sum
+1 2 3
+4 5
+sum
+sum
+15
+1.5
+1.5
+\'1.000000 2.000000 3.000000\'
+[text]
+0
+0
+0
+1
+4
+1
+1
+9
+\'4.000000 5.000000 6.000000\'
+[new]
+7
+10
+\'4.000000 7.000000 6.000000\'
+1
+0
+Progsnum 65 out of bounds
+0
+1
+0
+sum
+watches
+Watch point hit in watches, \"the float\" changed from 0 to 3.
+Watch point hit in watches, \"the float\" changed from 3 to -4.25.
+Watch point hit in watches, \"the number\" changed from 0 to 70000.
+Unable to evaluate watch term \"*(float*)0x7ffffff0\"
+Watchpoint failure
+Unable to evaluate watch term \"*(int*)0xfffffffc\"
+Watchpoint failure
+Watch point hit in watches, \"the number\" changed from 70000 to 5.

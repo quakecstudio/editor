@@ -31,10 +31,8 @@ impl World {
         if !self.profile().runs_fte_vm() {
             return;
         }
-        let mut names = self.profile().game().progs_files().iter();
-        let name = names.find(|name| (self.server.files)(name).is_some());
         let engine = self.server.builtins.engine_mut();
-        engine.fte.program = name.copied().unwrap_or_default().to_owned();
+        engine.fte.program = self.program_file.clone();
         engine.number_builtins(progs, &mut self.machine);
         if let Some(map) = (self.server.files)(BUILTIN_MAP)
             && let Some(mut numbers) = engine.fte_numbers.take()
