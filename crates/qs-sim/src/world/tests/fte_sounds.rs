@@ -97,6 +97,20 @@ fn a_sounds_message_has_what_is_not_ordinary() {
             "pointsound('8 16 24', \"misc/a.wav\", 1, 1, 50);",
             &[6, 128, 50, 0, 0, 1],
         ),
+        // No volume is one too, and a pitch before this call is none of its own.
+        (
+            "sound_(second, 3, \"misc/a.wav\", 0, 1);",
+            &[6, 1, 0, 19, 0, 1],
+        ),
+        (
+            "pointsound('8 16 24', \"misc/a.wav\", 0, 1);",
+            &[6, 1, 0, 0, 0, 1],
+        ),
+        (
+            "sound_(world, 3, \"misc/a.wav\", 1, 1, 100, 4); \
+             sound_(second, 3, \"misc/a.wav\", 1, 1, 100);",
+            &[6, 0, 19, 0, 1],
+        ),
         ("stopsound(second, 3);", &[6, 3, 1, 0, 19, 0, 0]),
     ] {
         let whole = [message, &at([8, 16, 24])].concat();
@@ -253,6 +267,7 @@ fn an_ambient_sound_far_down_the_list() {
             more: "void() worldspawn = { float n; \
                    for (n = 1; n <= 256; n++) precache_sound(strcat(\"s\", ftos(n))); \
                    ambientsound('8 16 24', \"s2\", 2, 5); ambientsound('8 16 24', \"s256\", 1, 1); \
+                   ambientsound('8 16 24', \"s255\", 1, 1); \
                    };\n",
             protocol,
             ..Setup::default()
@@ -263,6 +278,9 @@ fn an_ambient_sound_far_down_the_list() {
     };
     let loud = [&[29][..], &at([8, 16, 24]), &[2, 255, 255]].concat();
     assert_eq!(who(&sent(ProtocolVersion::NetQuake), &loud), ALL);
+    let last = [&[29][..], &at([8, 16, 24]), &[255, 255, 64]].concat();
+    assert_eq!(who(&sent(ProtocolVersion::NetQuake), &last), ALL);
+    assert_eq!(who(&sent(ProtocolVersion::FitzQuake), &last), ALL);
     let far = [&at([8, 16, 24])[..], &[0, 1, 255, 64]].concat();
     assert_eq!(who(&sent(ProtocolVersion::NetQuake), &far), NONE);
     assert_eq!(who(&sent(ProtocolVersion::FitzQuake), &far), ALL);
@@ -425,6 +443,27 @@ pub(super) fn sent_in_quake_world(more: &str, call: &str, watching: &str) -> [Ve
 
 const SINGERS: &str = "void(entity e, float c, string s, float v, float a) sound = #8;\n\
     void(entity e, float c, string s, float v, float a, float p, float f) flagged = #8;\n";
+
+// spec FTEBI-26.3: a client says whether its sounds may be lost
+#[test]
+fn a_client_asks_for_sounds_that_are_not_lost() {
+    let more = format!(
+        "{SINGERS}void(float to, float value) WriteLong = #55;\n\
+         void(vector where, float set) multicast = #82;\n"
+    );
+    // The datagram is full before the sound.
+    let call = "e.frags = 362; while (e.frags) { WriteLong(4, 7); e.frags = e.frags - 1; } \
+                multicast('0 0 0', 0); sound(e, 3, \"a.wav\", 1, 1);";
+    for (asks, is_heard) in [
+        ("", false),
+        ("setinfo rsnd 0", false),
+        ("setinfo rsnd 1", true),
+    ] {
+        let [_, sent] = sent_in_quake_world(&more, call, asks);
+        // The first player's channel 3.
+        assert_eq!(holds(&sent, &[6, (1 << 3) | 3, 0, 1]), is_heard, "{asks}");
+    }
+}
 
 // spec FTEBI-26.4: QuakeWorld's own message, and FTE's for what that has no room for
 // spec FTEBI-26.5: the bit 8 of a channel is none of its number
