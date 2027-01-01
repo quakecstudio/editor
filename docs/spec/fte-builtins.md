@@ -905,6 +905,72 @@ has clients of the game's own kind only, so it writes a message once.
   and is not sent by the protocol of id's NetQuake. A sound that is not in the list is an error on the console: "no
   precache".
 
+## FTEBI-27 Effects
+
+**Source:** `server/pr_cmds.c`, `SV_point_tempentity`, `SV_beam_tempentity`, `SV_Effect`, `PF_effect`, `PF_particle`,
+`PF_particle2`, `PF_particle3`, `PF_particle4`, `PF_h2particleexplosion`, `PF_h2rain_go`, `PF_h2whiteflash`,
+`PF_sv_trailparticles`, `PF_sv_pointparticles` and the functions of the `te_` builtins.
+
+- **FTEBI-27.1** Each `te_` builtin sends a temporary entity with the number that the program's game gives it. A client
+  of Hexen II's is sent the length of it too, because its numbers are others.
+- **FTEBI-27.2** An effect may be lost. It is sent to the clients that may hear its place, or to the ones that may see
+  it.
+- **FTEBI-27.3** `te_gunshot` with a count and without one are two temporary entities. In a Quake game number 2 has no
+  count and number 21 has one. In a QuakeWorld game it is the other way round.
+- **FTEBI-27.4** Quake has no temporary entity for blood. `te_bloodqw`, `te_lightningblood` and `te_blood` send
+  particles there, 20 for each drop and at most 254. In a QuakeWorld game a number of particles becomes drops, `(count +
+  10) / 20`, and fewer than 10 particles are one drop.
+- **FTEBI-27.5** `particle` sends the message of Quake's particles in every game. FTE's server changes it for a
+  QuakeWorld client that does not know that message, and ours knows it.
+- **FTEBI-27.6** `te_explosionrgb` has a colour from 0 to 1 in each part. FTE reads the colour from the parameter that
+  holds the place, so its explosions have a colour of the place. Ours reads the parameter that holds the colour.
+- **FTEBI-27.7** These effects send nothing: a count below 1 for sparks, cubes, rain and snow, and a flash without a
+  radius or shorter than 1/256 of a second. `te_muzzleflash` sets the `EF_MUZZLEFLASH` bit of the entity's `effects`,
+  and sends a message in a QuakeWorld game.
+- **FTEBI-27.8** `effect` shows a sprite's frames at a place. A model or a first frame past number 255 has a message
+  with two bytes for each.
+- **FTEBI-27.9** These builtins show Hexen II's particles:
+  - `particle2` has particles whose speeds are in a box. `particle3` has places in a box, and `particle4` places in a
+    ball.
+  - `particleexplosion` is a ball that explodes.
+  - `rain_go` is rain that falls from the top of a box, at 256 to 956 units a second.
+  - `dowhiteflash` is the command `wf` for every client.
+
+  A Hexen II game sends Hexen II's own messages for the particles, the explosion and the rain (H2-19), which its client
+  draws. Any other game sends FTE's, and FTE's classic particles show nothing for those (FTENET-11.6).
+- **FTEBI-27.10** `trailparticles` and `pointparticles` show an effect of `particleeffectnum` along a line or at a
+  place. DarkPlaces has the first two parameters of `trailparticles` the other way round, and both ways work. An effect
+  of 0 or less shows nothing.
+
+## FTEBI-28 Effects that a program makes
+
+**Source:** `server/pr_cmds.c`, `PF_RegisterTEnt`, `PF_CustomTEnt`.
+
+- **FTEBI-28.1** `RegisterTempEnt` makes an effect out of a client's particle effect of that name, and gives its number.
+  A name that is known keeps its number. It works only while the level starts, and for 255 effects. Any other time it
+  returns -1. The set of bits before the name says what the effect has: 1 a count, 2 a direction, 4 a stain, 8 a glow,
+  16 a glow that fades, 32 a velocity, 64 that it stays, and 128 an end, as a beam has.
+- **FTEBI-28.2** Each client is told of the effects as it enters.
+- **FTEBI-28.3** `CustomTempEnt` shows an effect. Its parameters are, in this order: the entity of one that stays, the
+  place, the end, the count, and the velocity or the direction. The message has them in the same order, which is how
+  FTE's client reads them. FTE's server does not go past the place, so it sends the place again as the end, the count or
+  the velocity, and it says "bad number of arguments" of every call. Ours reads each parameter.
+- **FTEBI-28.4** An effect that stays is sent to everyone and is not lost. With no parameter after the entity it goes
+  away, which bit 15 of the entity's number says. Any other effect goes to the clients that may see its place, and may
+  be lost.
+
+## FTEBI-29 Pictures on the screen
+
+**Source:** `server/pr_cmds.c`, `ParamNegateFix`, `PF_ShowPic`, `PF_HidePic`, `PF_MovePic`, `PF_ChangePic`; `client/cl_screen.c`, `SCR_ShowPics_Draw`.
+
+- **FTEBI-29.1** `showpic` puts a picture in a slot with a name, at a place in one of the parts of the screen.
+  `movepic`, `changepic` and `hidepic` name the slot. A place that counts from the middle of the screen may be below 0,
+  so 8000 is added to it.
+- **FTEBI-29.2** The picture is for the client that is the last parameter, or for all without it. Another entity there
+  ends the program's run.
+- **FTEBI-29.3** The client finds a picture by its name, in any of the formats that FTE reads, and with `.lmp` after all of
+  these. A picture that is not there shows nothing.
+
 ## FTEBI-30 The lists of names
 
 **Source:** `server/sv_init.c`, `SV_SpawnServer`; `server/pr_cmds.c`, `PF_precache_sound_Internal`, `PF_precache_sound`,

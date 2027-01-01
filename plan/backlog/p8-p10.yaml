@@ -842,7 +842,7 @@ groups:
           - `crates/qs-sim/src/fteqw/sending.rs`
           - `crates/qs-sound/src/fteqw.rs`
 
-          **The spec.** FTEBI-2.2, FTEBI-2.3 and FTEBI-23 to FTEBI-32 on the same branch. FTEBI-2.2 is the room for models and sounds, and FTEBI-23 the names added late, which clients are told of. An entity's `traileffect` and `emiteffect` name effects of that list (`SV_BadField`), and FTEBI-49.5 gets them here. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-2.2, FTEBI-2.3 and FTEBI-23 to FTEBI-32 on the same branch, and what a client shows of them: FTENET-7.1 to 7.4, FTENET-7.7 to 7.9, FTENET-8 and FTENET-11.1 to 11.6. FTEBI-2.2 is the room for models and sounds, and FTEBI-23 the names added late, which clients are told of. An entity's `traileffect` and `emiteffect` name effects of that list (`SV_BadField`), and FTEBI-49.5 gets them here. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -853,6 +853,7 @@ groups:
           - 'crates/qs-client/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-sound/src/: the code above, in the structure of Phase 8'
           - 'docs/spec/: FTEBI-2.2, FTEBI-2.3 and FTEBI-23 to FTEBI-32'
+          - 'docs/spec/fte-network.md: FTENET-7.1 to 7.4, FTENET-7.7 to 7.9, FTENET-8 and FTENET-11.1 to 11.6'
         acceptance:
           - Every builtin of the sections is answered
           - A sound and an effect that a program starts are heard and seen in the preview host, recorded in the PR
@@ -966,7 +967,7 @@ groups:
           - `crates/qs-client/src/client/fteqw/effects.rs`
           - `crates/qs-client/src/client/quakeworld/fteqw.rs`
 
-          **The spec.** FTENET-1 to FTENET-10, and the folder of FS-7.6 that other computers are told of, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** What P9-10 left of FTENET-1 to FTENET-11, and the folder of FS-7.6 that other computers are told of, on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -975,7 +976,7 @@ groups:
         deliverable:
           - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-client/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTENET-1 to FTENET-10'
+          - 'docs/spec/fte-network.md: what P9-10 left of FTENET-1 to FTENET-11'
         acceptance:
           - What the client reads is what the server wrote, in a property test over random entities
           - Quake, QuakeWorld and Hexen II send the bytes they sent before

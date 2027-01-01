@@ -44,6 +44,9 @@ pub(super) const QPORT: u16 = 1000;
 /// The serverdata's level count.
 pub(super) const SERVERCOUNT: i32 = 7;
 
+/// `svc_temp_entity`.
+const TEMP_ENTITY: u8 = 23;
+
 /// The CRC the tests' `progs/player.mdl` has.
 const PLAYER_CRC: u16 = 0x1234;
 /// The CRC the tests' `progs/eyes.mdl` has.
@@ -307,6 +310,26 @@ fn a_long_list_is_asked_for_by_the_names_there_are() {
         read(&mut client, 0.0, part.byte(0).byte(0)),
         Err(ParseError::Illegible(56))
     ));
+}
+
+// spec FTENET-7.2: the numbers that a QuakeWorld game has for its temporary entities
+#[test]
+fn a_gunshot_has_a_count_in_quakeworld() {
+    let place = [8, 0, 16, 0, 24, 0];
+    for (bytes, particles) in [
+        (&[2, 3][..], 60),
+        (&[21], 20),
+        (&[12, 2], 40),
+        (&[20], 1024),
+    ] {
+        let mut client = signed_on().on_fteqw_server();
+        let mut shown = Msg::default().byte(TEMP_ENTITY);
+        for byte in bytes.iter().chain(&place) {
+            shown = shown.byte(*byte);
+        }
+        read(&mut client, 0.0, shown).unwrap();
+        assert_eq!(client.particles().active().len(), particles, "{bytes:?}");
+    }
 }
 
 // spec FTEBI-30.9: a model added late is one that the client finds by its name, as nails are

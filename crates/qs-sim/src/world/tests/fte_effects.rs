@@ -5,11 +5,13 @@
 
 use qc_progs::{Engine, Game, GameProfile};
 
+use super::engine::two_rooms;
 use super::fte_messages::{ALL, FIRST, NONE, SECOND, Setup, TIC, calling, holds, who};
 use super::fte_sounds::{at, played_by, sent_in_quake_world};
 use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::{P, entity};
 use crate::ClientId;
+use crate::protocol::ProtocolVersion;
 
 /// The parts of a message as one.
 fn joined(parts: &[&[u8]]) -> Vec<u8> {
@@ -42,6 +44,7 @@ const EFFECTS: &str = "void(vector where, optional float count) te_gunshot = #0;
     void(vector where, float radius, float color, float kind, float count) particle4 = #0;\n\
     void(vector where, float radius, float color, float count) particleexplosion = #0;\n\
     void() dowhiteflash = #0;\n\
+    void(vector where, float set) multicast = #82;\n\
     void(float effect, entity e, vector start, vector end) trailparticles = #0;\n\
     void(float effect, vector where, optional vector speed, optional float count) \
     pointparticles = #0;\n\
@@ -128,6 +131,7 @@ fn the_temporary_entities_of_quake() {
 }
 
 // spec FTEBI-27.4: Quake's blood is particles
+// spec FTEBI-27.5: `particle` has id's message
 // spec FTEBI-27.9: Hexen II's particles
 #[test]
 fn particles() {
@@ -179,6 +183,31 @@ fn particles() {
     ] {
         assert_eq!(shown(call, &message), ALL, "{call}");
     }
+}
+
+// spec FTEBI-27.2: who is shown an effect, and that it may be lost
+#[test]
+fn an_effect_reaches_those_near_it() {
+    let rooms = |call: &str, bytes: &[u8]| {
+        let calls =
+            format!("setorigin(first, '-2000 0 100'); setorigin(second, '2000 0 100'); {call}");
+        let setup = Setup {
+            map: Some(two_rooms([1, 2])),
+            ..with(EFFECTS, &calls)
+        };
+        who(&setup.sent(), bytes)
+    };
+    // Each room sees itself alone, and hears everything.
+    assert_eq!(rooms("te_explosion('2000 0 100');", &[23, 3]), ALL);
+    let spark = "te_spark('2000 0 100', '0 0 0', 7);";
+    assert_eq!(rooms(spark, &[23, 51]), SECOND);
+    let calls = "float n; for (n = 0; n < 255; n++) WriteLong(4, 7); multicast('0 0 0', 0); \
+                 te_explosion('8 16 24');";
+    let full = Setup {
+        protocol: ProtocolVersion::NetQuake,
+        ..with(EFFECTS, calls)
+    };
+    assert_eq!(who(&full.sent(), &[23, 3]), NONE);
 }
 
 // spec FTEBI-27.7: what shows nothing, and the flash of a gun
@@ -359,6 +388,7 @@ fn pictures_on_the_screen() {
     assert!(said.contains("PF_HidePic: not a client"), "{said}");
 }
 
+// spec FTEBI-27.5: and has Quake's own particles
 // spec FTEBI-27.1, FTEBI-27.3, FTEBI-27.4, FTEBI-27.7: QuakeWorld has numbers and messages of its own
 #[test]
 fn the_temporary_entities_of_quakeworld() {

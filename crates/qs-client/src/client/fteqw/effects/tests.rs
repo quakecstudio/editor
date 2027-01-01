@@ -2,6 +2,7 @@
 
 #![expect(
     clippy::unwrap_used,
+    clippy::indexing_slicing,
     reason = "test code: a failed unwrap is a failed test"
 )]
 
@@ -19,6 +20,7 @@ use crate::{Client, Event, ExplosionSprite, MissionPacks, ParseError, SoundRef};
 
 const TIME: i32 = 7;
 const TEMP_ENTITY: i32 = 23;
+const SET_VIEW: i32 = 5;
 const SIZED: i32 = 91;
 const EFFECT: i32 = 74;
 const TRAIL: i32 = 80;
@@ -522,6 +524,21 @@ fn an_entity_has_one_beam() {
     }
     let shown = bolts(&mut client);
     assert_eq!(shown, CLIENT_MAX_BEAMS.saturating_add(1).saturating_mul(2));
+}
+
+// spec FTENET-11.3: a beam of the client's own player starts where the player is
+#[test]
+fn a_players_own_beam_starts_at_the_player() {
+    let mut client = at_one();
+    beam(&mut client, 5, 100.0);
+    let starts = |client: &mut Client| drawn(client, "progs/bolt.mdl")[0].origin;
+    assert_eq!(starts(&mut client), Vec3::new(0.0, 100.0, 0.0));
+    play(&mut client, 1.0, |message| {
+        message.write_byte(SET_VIEW);
+        message.write_short(5);
+    })
+    .unwrap();
+    assert_eq!(starts(&mut client), Vec3::ZERO);
 }
 
 // spec FTENET-11.4: a light loses its colours
