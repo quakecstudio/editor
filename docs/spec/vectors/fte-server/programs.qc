@@ -33,6 +33,9 @@ void(string name, float a, float b, float c, float d, float e) MissingFunc =
 	line(e);
 };
 
+void() changed = { print("changed\n"); };
+void() other_one = { print("other\n"); };
+
 void() externs =
 {
 	local float n;
@@ -72,6 +75,8 @@ void() externs =
 	line(isfunction("0:sum")); line(isfunction("1:sum")); line(isfunction("65:sum"));
 	line(isfunction(":sum")); line(isfunction("sum:"));
 	callfunction(3, 4, "0:sum");
+	// FTEBI-14.3: the function that the global holds now
+	callfunction("changed"); externset(0, other_one, "changed"); callfunction("changed"); line(isfunction("changed"));
 };
 
 void() watches =

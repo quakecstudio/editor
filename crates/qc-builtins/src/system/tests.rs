@@ -10,7 +10,7 @@ const NOW: i64 = 1_000_000_000;
 const RUNNING: u32 = 2500;
 
 /// A host of one file, which has things that a folder in memory has not.
-struct Given(MemorySystem);
+pub(crate) struct Given(pub(crate) MemorySystem);
 
 impl System for Given {
     fn files(&self) -> Vec<GameFile> {

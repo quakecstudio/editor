@@ -21,6 +21,7 @@ entity(entity start, .float field, float match) findflags = #0;
 entity(entity start, .__variant field, __variant match) findfloat = #0;
 entity(vector org, float rad, optional .entity chainfield) findradius = #0;
 entity*(vector org, float rad, __out int foundcount, int sort=0) findradius_list = #0;
+string(string s, ...) strcat = #0;
 string(float) ftos = #0;
 string(entity e) generateentitydata = #0;
 string(float fieldnum, entity ent) getentityfieldstring = #0;
@@ -28,6 +29,7 @@ string(int) itos = #0;
 float(string s) loadfromdata = #0;
 float(string s) loadfromfile = #0;
 entity(entity) nextent = #0;
+float() numentityfields = #0;
 float(entity ent) num_for_edict = #0;
 float(entity e, string s, optional float offset) parseentitydata = #0;
 void(string text,...) print = #0;
@@ -47,7 +49,10 @@ float(entity ent) wasfreed = #0;
 
 .vector t_vector; .string t_name; .float t_float; .entity t_entity; .void() t_function;
 .int t_int; .__double t_double; .entity t_link; .__uint64 t_wide; .float t_bits; .__uint t_uint;
-.void() t_other; .__int64 t_long; .string t_second;
+.void() t_other; .__int64 t_long; .string t_second; .float *t_pointer; ..float t_field; .float _x;
+.float light_lev, drawflags, uniquespawnid, dimension_solid, pvsflags; .float(entity who, float sendflags) SendEntity;
+
+class thing_t { float t_count; };
 
 entity first;
 
@@ -77,7 +82,17 @@ void(entity e) saved =
 	local float i, n;
 	n = tokenizebyseparator(generateentitydata(e), "\n");
 	for (i = 0; i < n; i++)
-		if (substring(argv(i), 0, 3) == "\"t_" || substring(argv(i), 0, 2) == "\"o")
+		if (substring(argv(i), 0, 3) == "\"t_" || substring(argv(i), 0, 3) == "\"_x" || substring(argv(i), 0, 2) == "\"o")
+			print(argv(i), "\n");
+};
+
+// The lines of an entity's text that are a class's fields.
+void(entity e) classes =
+{
+	local float i, n;
+	n = tokenizebyseparator(generateentitydata(e), "\n");
+	for (i = 0; i < n; i++)
+		if (strlen(argv(i)) > 1 && substring(argv(i), -3, 3) == "\"4\"")
 			print(argv(i), "\n");
 };
 
@@ -261,9 +276,101 @@ void() texts =
 	line(loadfromfile("none.ent"));
 };
 
+void(string s, entity e) parsed = { line(parseentitydata(e, s)); saved(e); };
+
+void() more_values =
+{
+	local entity a, b, c;
+	local entity *list;
+	local int n;
+	local string long, pear;
+	local float zero;
+	print("more values\n");
+	a = spawn(); b = spawn(); c = spawn(); first = a;
+	zero = 0; zero = zero * -1;
+	// FTEBI-15.3, FTEBI-15.5: texts that the program makes, and numbers that are the same
+	pear = strcat("pe", "ar"); a.t_name = strcat("app", "le"); b.t_name = strcat("pea", "r"); c.t_name = "";
+	at(find(a, t_name, pear)); at(find(b, t_name, "")); print("\n"); list = find_list(t_name, pear, 1, n); listed(list, n);
+	a.t_double = 0.5; b.t_double = 1.5; c.t_double = 0.5;
+	a.t_vector = '1 2 3'; b.t_vector = '4 5 6'; c.t_vector = '1 2 3'; c.t_vector_z = 3;
+	a.t_float = 77; b.t_float = zero; c.t_float = 77;
+	n = 0i; list = find_list(t_double, 0.5d, 12, n); listed(list, n);
+	list = find_list(t_float, 77, 2, n); listed(list, n);
+	a.t_second = "mark"; a.t_bits = zero; b.t_bits = 4; c.t_bits = 4;
+	// FTEBI-16.1: how many fields there are
+	line(entityfieldname(numentityfields() - 1) != ""); line(entityfieldname(numentityfields()) != "");
+	// FTEBI-16.2: the longest text, a zero with a sign, and the types that no map has
+	long = strcat("0123456789", "0123456789"); while (strlen(long) < 5000) long = strcat(long, long);
+	a.t_name = long; line(strlen(getentityfieldstring(findentityfield("t_name"), a)));
+	a.t_float = zero; one("t_float", a); a.t_vector = '0 0 0'; a.t_vector_x = zero; one("t_vector", a);
+	a.t_pointer = (float*)0x1234i; one("t_pointer", a); a.t_field = t_float; one("t_field", a); put("t_field", "t_bits", a);
+	put("t_field", "nothing", a); put("t_pointer", "12", a);
+	// FTEBI-16.7: what a new entity has is not told
+	one("drawflags", b); one("dimension_solid", b); b.drawflags = 3; b.dimension_solid = 7; one("drawflags", b); one("dimension_solid", b);
+	b.uniquespawnid = 12; one("uniquespawnid", b);
+	remove(a); remove(b); remove(c);
+};
+
+void() more_texts =
+{
+	local entity e;
+	local thing_t t;
+	print("more texts\n");
+	e = spawn();
+	// FTEBI-16.6: a brace in an entity, comments, words without spaces, and lines that end a text
+	parsed("{ \"t_float\" \"1\" { \"t_float\" \"2\" } \"t_name\" \"x\" }", e);
+	parsed("{ /* t_name */ t_float 11 }", e); parsed("{t_float 3}", e); parsed("{t_float\"4\"}", e);
+	parsed("{ \"t_name\" \"one\ntwo\" }", e); parsed("{ \"t_name\" \"one\\\"\n\"t_float\" \"6\" }", e);
+	parsed("{ \"angle\" \"90\" }", e); print(vtos(e.angles), "\n"); parsed("{ \"light\" \"150\" }", e); line(e.light_lev);
+	cvar_set("developer", "1"); parsed("{ \"sky\" \"a\" \"fog\" \"b\" \"nothing\" \"c\" }", e); cvar_set("developer", "0");
+	// FTEBI-16.5: a short name, and a field of a class
+	e._x = 5; if (find(world, t_second, "nothing")) print("found\n"); saved(e);
+	remove(e);
+	t = spawn(thing_t); t.t_count = 4; classes(t); t.classname = "other"; classes(t); remove(t);
+};
+
+void() more_places =
+{
+	local entity a, b, c;
+	local entity *list;
+	local int n;
+	local float i;
+	print("more places\n");
+	a = spawn(); b = spawn(); c = spawn(); first = a;
+	// FTEBI-15.9: removed twice, and the fields of what is sent
+	a.pvsflags = 3; a.nextthink = 9; remove(a); line(a.pvsflags); a.nextthink = 5; remove(a); line(a.nextthink);
+	a = respawnedict(num_for_edict(a));
+	// FTEBI-15.6: what the list measures, from each side
+	a.solid = b.solid = c.solid = 1;
+	setsize(a, '-8 -8 -8', '8 8 8'); setorigin(a, '3000 0 0');
+	setsize(b, '-4 -4 -4', '24 4 4'); setorigin(b, '3000 300 0');
+	setsize(c, '-1 -1 -1', '1 1 1'); setorigin(c, '3.5 1 -2');
+	for (i = 0; i < 24; i++)
+	{
+		list = findradius_list([2990 + i, 0, 0], 3 * i, n); print(itos(n), " ");
+		list = findradius_list([2990 + i, 300, 0], 300 * i, n); print(itos(n), " ");
+		list = findradius_list([i - 12, 1, -2], 4, n); print(itos(n), " ");
+		list = findradius_list([3.5, i - 12, -2], 3, n); print(itos(n), i % 6 == 5 ? "\n" : " ");
+	}
+	// FTEBI-15.11: without a place the entity stays
+	setorigin(a, '3000 0 0'); setorigin(b, '2000 0 0'); touchtriggers(a); print(vtos(a.origin), "\n");
+	remove(a); remove(b); remove(c);
+};
+
+void() last =
+{
+	local float was;
+	print("last\n");
+	// FTEBI-15.7: a number that was never used
+	was = 9; line(num_for_edict(respawnedict(3000, was))); line(was); line(num_for_edict(edict_num(3000)));
+	line(num_for_edict(edict_num(3001))); was = 9; line(num_for_edict(respawnedict(3001, was))); line(was);
+	was = 9; respawnedict(2990, was); line(was); remove(edict_num(2990)); remove(edict_num(3000)); remove(edict_num(3001));
+};
+
 void() test =
 {
 	cvar_set("developer", "0");
 	found(); lists(); near(); lives(); touching(); reflected(); texts();
+	more_values(); more_texts(); more_places(); last();
 	cvar_set("developer", "1");
 };

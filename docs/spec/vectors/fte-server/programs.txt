@@ -43,6 +43,9 @@ Progsnum 65 out of bounds
 1
 0
 sum
+changed
+other
+1
 watches
 Watch point hit in watches, \"the float\" changed from 0 to 3.
 Watch point hit in watches, \"the float\" changed from 3 to -4.25.

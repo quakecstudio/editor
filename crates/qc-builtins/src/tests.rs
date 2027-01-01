@@ -1340,6 +1340,8 @@ mod bodies {
         EngineState, MessageDest, Overflow, PlayedProtocol, PlayedServer, Precache, Unimplemented,
     };
     use crate::fte::parse::Words;
+    use crate::system::tests::Given;
+    use crate::system::{Host, MemorySystem};
     use crate::tokenize::TokenIndex;
     use crate::userinfo::{ClientInfo, ClientSlot};
     use crate::{BaseBuiltins, MockBuiltins, math};
@@ -1738,6 +1740,28 @@ mod bodies {
             f.run_ok(ServerState::Active);
             assert!(super::same_bits(f.return_f(), angle));
         }
+    }
+
+    // spec FTEBI-14.1: the time of the player's place, or UTC
+    // spec FTEBI-14.2: clock 1 is the host's, in thousandths of a second
+    #[test]
+    fn a_program_reads_the_hosts_clocks() {
+        let host = || Host::Given(std::rc::Rc::new(Given(MemorySystem::new(b"mod", &[]))));
+        // 2001-09-09 01:46:40 UTC, in a place that is an hour ahead.
+        for (is_local, time) in [(0.0, "01:46"), (1.0, "02:46")] {
+            let mut f = named("strftime", 2, b"\0%H:%M\0".to_vec());
+            f.builtins.engine_mut().host = host();
+            f.set_parm_f(0, is_local);
+            f.set_parm_i(1, 1);
+            f.run_ok(ServerState::Active);
+            let text = f.engine().strings.text(f.return_i());
+            assert_eq!(text, Some(time.as_bytes()));
+        }
+        let mut f = named("gettime", 1, vec![0]);
+        f.builtins.engine_mut().host = host();
+        f.set_parm_f(0, 1.0);
+        f.run_ok(ServerState::Active);
+        assert!(super::same_bits(f.return_f(), 2.5));
     }
 
     // spec FTEBI-36.2: with no map, each client reads messages

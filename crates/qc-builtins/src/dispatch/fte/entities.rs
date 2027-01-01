@@ -87,7 +87,6 @@ impl Call<'_, '_, '_> {
             Function::FindList => self.find_list(),
             Function::Findradius => self.findradius(),
             Function::FindradiusList => self.findradius_list(),
-            Function::Nextent => self.nextent(),
             Function::WasFreed => self.wasfreed(),
             Function::NumForEdict => self.num_for_edict(),
             Function::EdictForNum => self.edict_for_num(),
@@ -215,7 +214,6 @@ impl Call<'_, '_, '_> {
     fn matches(&mut self, entity: EdictNumber, field: FieldSlot, wanted: &Wanted) -> bool {
         let slot = self.slot(entity, field);
         match wanted {
-            Wanted::Text(text) if slot == Slot::ZERO => text.is_empty(),
             Wanted::Text(text) => self.is_text(slot.as_i32(), text),
             Wanted::Flags(flags) => float_to_int(slot.as_f32()) & flags != 0,
             #[expect(
@@ -409,12 +407,6 @@ impl Call<'_, '_, '_> {
             }
         }
         self.return_list(&found, 2)
-    }
-
-    fn nextent(&mut self) -> Outcome {
-        let start = self.edict(0)?;
-        let next = self.entity_after(start);
-        self.return_entity(next.unwrap_or(EdictNumber::WORLD))
     }
 
     fn wasfreed(&mut self) -> Outcome {

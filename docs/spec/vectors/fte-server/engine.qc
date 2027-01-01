@@ -9,6 +9,7 @@ void(string err,...) error = #0;
 string(float) ftos = #0;
 float(entity e, float channel) getsoundtime = #0;
 float(optional float timetype) gettime = #0;
+__double(optional int timetype) gettimed = #0;
 void() ignore = #0;
 float(string s) isfunction = #0;
 string(string javascript) js_run_script = #0;
@@ -19,6 +20,9 @@ float(string sample) soundlength = #0;
 string(float uselocaltime, string format, ...) strftime = #0;
 float(string) strlen = #0;
 string(string s, float start, float length) substring = #0;
+void(string format, float value) printfloat = #0;
+void(string format, vector value) printvec = #0;
+string(string s, ...) strcat = #0;
 void() traceoff = #0;
 void() traceon = #0;
 float(string uril, float id, optional string postmimetype, optional string postdata) uri_get = #0;
@@ -29,6 +33,7 @@ void(string s) quoted = { if (s) print("[", s, "]\n"); else print("null\n"); };
 void() times =
 {
 	local float before;
+	local __double now, cached;
 	print("times\n");
 	// FTEBI-14.1
 	quoted(strftime(0, "100%% ", "done")); quoted(strftime(1, ""));
@@ -36,6 +41,9 @@ void() times =
 	// FTEBI-14.2
 	before = gettime(1);
 	line(gettime(0) > 0); line(gettime(1) >= before); line(gettime(9) == gettime(0)); line(gettime() == gettime(0));
+	now = gettimed(1i); cached = gettimed(0i); line(now == cached);
+	now = gettimed(1i); now = gettimed(); line(now == cached);
+	now = gettimed(1i); while (gettimed(1i) == now) {} now = gettimed(1i) - now; line(now > 0 && now < 0.5);
 };
 
 void(float sec, float min, float hour, float day, float month, float year, string text) timeofday =
@@ -76,6 +84,7 @@ void() requests =
 
 void() test =
 {
+	local string longest;
 	cvar_set("developer", "0");
 	times(); functions(); requests();
 	// FTEBI-14.7
@@ -83,6 +92,15 @@ void() test =
 	quoted(js_run_script("1+1"));
 	// FTEBI-14.6
 	traceon(); traceoff(); breakpoint();
-	cvar_set("developer", "1"); error("for a ", "developer\n"); cvar_set("developer", "0");
+	cvar_set("developer", "1"); error("for a ", "developer\n");
+	// FTEBI-14.8
+	printfloat("a %s b %s%d\n", 1.5); printvec("%s\n", '1 2.25 3'); printfloat("none\n", 1);
+	longest = "0123456789012345678901234567890123456789"; longest = strcat(longest, longest, longest, longest, longest);
+	longest = strcat(longest, longest, longest, longest, longest); longest = strcat(longest, longest);
+	printfloat(strcat(longest, "0123456789012345678901234567890123456789%s34\n"), 125); print("\n");
+	printfloat(strcat(longest, "01234567890123456789012345678901234567890%s34\n"), 125); print("\n");
+	printfloat(strcat(longest, "01234567890123456789012345678901234567890123%s34\n"), 125); print("\n");
+	printfloat(strcat(longest, "0123456789012345678901234567890123456789012345678901234567890\n"), 125); print("\n");
+	 cvar_set("developer", "0");
 	error("the ", "end");
 };

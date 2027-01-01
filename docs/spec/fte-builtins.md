@@ -386,6 +386,9 @@ as C's conversion to a `size_t` gives on id's machine.
   functions that run, which ours does not. `traceon` and `traceoff` change nothing that is seen without a debugger.
 - **FTEBI-14.7** `ignore` and the builtins that FTE's server only knows by name, such as `getsoundtime`,
   `set_extra_flags` and `js_run_script`, do nothing and give 0.
+- **FTEBI-14.8** `printfloat` and `printvec`, which are Hexen II's, print a text for a developer with a value in the
+  place of each `%s`. A vector is written as `'1 2 3'`. The text has at most 2047 bytes. A `%s` stays as it is when the
+  text with the value in it and two bytes more would not fit in 2048.
 
 ## FTEBI-15 Entities
 

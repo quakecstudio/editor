@@ -115,8 +115,6 @@ impl FteType {
     /// `ED_ParseEval`'s numbers.
     fn loose_number(self, text: &[u8]) -> Value {
         match self {
-            Self::Float => Value::new(&[Slot::from_f32(double_to_float(atof(text)))]),
-            Self::Double => Value::wide(atof(text).to_le_bytes()),
             Self::Entity => Value::of_int(atoi(text.strip_prefix(b"entity ").unwrap_or(text))),
             Self::Vector => {
                 let text = text.get(..VECTOR_TEXT.saturating_sub(1)).unwrap_or(text);
@@ -126,52 +124,34 @@ impl FteType {
                     Slot::from_f32(double_to_float(atof(part)))
                 }))
             }
-            _ => self.strict_number(text).value.unwrap_or_default(),
+            _ => self.strict_number(text).unwrap_or_default(),
         }
     }
 
     /// `ED_ParseEpair`'s numbers.
-    fn strict_number(self, text: &[u8]) -> Read {
-        let signed = |make: fn(i64) -> Value| {
-            let (number, taken) = strtoll(text);
-            Read::before(make(number), rest_of(text, taken))
-        };
-        let unsigned = |make: fn(u64) -> Value| {
-            let (number, taken) = strtoull(text);
-            Read::before(make(number), rest_of(text, taken))
-        };
-        match self {
-            Self::Float => {
-                let (number, taken) = strtod(text);
-                let value = Value::new(&[Slot::from_f32(double_to_float(number))]);
-                Read::before(value, rest_of(text, taken))
-            }
-            Self::Double => {
-                let (number, taken) = strtod(text);
-                Read::before(Value::wide(number.to_le_bytes()), rest_of(text, taken))
-            }
-            Self::Integer => signed(|number| Value::of_int(low(number))),
-            Self::Int64 => signed(|number| Value::wide(number.to_le_bytes())),
-            Self::Entity | Self::Uint => {
-                unsigned(|number| Value::of_int(low(number.cast_signed())))
-            }
-            Self::Uint64 => unsigned(|number| Value::wide(number.to_le_bytes())),
+    fn strict_number(self, text: &[u8]) -> Option<Value> {
+        Some(match self {
+            Self::Float => Value::new(&[Slot::from_f32(double_to_float(atof(text)))]),
+            Self::Double => Value::wide(atof(text).to_le_bytes()),
+            Self::Integer => Value::of_int(low(strtoll(text).0)),
+            Self::Int64 => Value::wide(strtoll(text).0.to_le_bytes()),
+            Self::Entity | Self::Uint => Value::of_int(low(strtoull(text).0.cast_signed())),
+            Self::Uint64 => Value::wide(strtoull(text).0.to_le_bytes()),
             Self::Vector => {
                 let mut rest = text;
-                let value = Value([(); MOST_SLOTS].map(|()| {
+                Value([(); MOST_SLOTS].map(|()| {
                     let (number, taken) = strtod(rest);
-                    rest = rest_of(rest, taken);
+                    rest = rest.get(taken..).unwrap_or_default();
                     Slot::from_f32(double_to_float(number))
-                }));
-                Read::before(value, rest)
+                }))
             }
             Self::Void
             | Self::String
             | Self::Field
             | Self::Function
             | Self::Pointer
-            | Self::Other(_) => Read::REFUSED,
-        }
+            | Self::Other(_) => return None,
+        })
     }
 }
 
@@ -286,49 +266,6 @@ pub(crate) enum Reading {
     Loose,
     /// `ED_ParseEpair`: a text with more than the number is refused, though the number is stored.
     Strict,
-}
-
-/// A text read as a value: what to store, and whether the text was right.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Read {
-    /// `None` when nothing is stored.
-    pub(crate) value: Option<Value>,
-    pub(crate) is_right: bool,
-}
-
-impl Read {
-    const REFUSED: Self = Self {
-        value: None,
-        is_right: false,
-    };
-
-    const fn right(value: Value) -> Self {
-        Self {
-            value: Some(value),
-            is_right: true,
-        }
-    }
-
-    /// `value`, whose text ends with `rest`.
-    fn before(value: Value, rest: &[u8]) -> Self {
-        Self {
-            value: Some(value),
-            is_right: after_blanks(rest).is_empty(),
-        }
-    }
-}
-
-/// `text` from its first byte that is no space or tab.
-fn after_blanks(text: &[u8]) -> &[u8] {
-    let start = text.iter().position(|byte| !matches!(byte, b' ' | b'\t'));
-    start
-        .and_then(|start| text.get(start..))
-        .unwrap_or_default()
-}
-
-/// `text` after the `taken` bytes that a number took.
-fn rest_of(text: &[u8], taken: usize) -> &[u8] {
-    text.get(taken..).unwrap_or_default()
 }
 
 /// The number of its program in the value of a function, and its own number there.
@@ -658,27 +595,31 @@ impl Values<'_, '_> {
     }
 
     /// `text` read as a value of `etype` (FTEBI-16.3, FTEBI-16.4).
-    pub(crate) fn read(&mut self, etype: FteType, text: &[u8], reading: Reading) -> Read {
+    pub(crate) fn read(&mut self, etype: FteType, text: &[u8], reading: Reading) -> Option<Value> {
         match etype {
             FteType::String => {
                 let string = self.engine.strings.set_temp(text.to_vec());
-                Read::right(Value::of_int(string))
+                Some(Value::of_int(string))
             }
-            FteType::Field => match self.field_named(text) {
-                Some(def) => Read::right(Value::of_int(def.ofs.cast_signed())),
-                None => self.not_found("field", text),
-            },
+            FteType::Field => {
+                let Some(def) = self.field_named(text) else {
+                    self.not_found("field", text);
+                    return None;
+                };
+                Some(Value::of_int(def.ofs.cast_signed()))
+            }
             FteType::Function => {
                 // `N:` names no function.
                 if matches!(text, [_, b':']) {
-                    return Read::right(Value::default());
+                    return Some(Value::default());
                 }
-                match self.function_named(0, text) {
-                    Some(function) => Read::right(Value::of_int(function)),
-                    None => self.not_found("function", text),
-                }
+                let Some(function) = self.function_named(0, text) else {
+                    self.not_found("function", text);
+                    return None;
+                };
+                Some(Value::of_int(function))
             }
-            FteType::Void | FteType::Pointer | FteType::Other(_) => Read::REFUSED,
+            FteType::Void | FteType::Pointer | FteType::Other(_) => None,
             FteType::Float
             | FteType::Vector
             | FteType::Entity
@@ -687,16 +628,15 @@ impl Values<'_, '_> {
             | FteType::Int64
             | FteType::Uint64
             | FteType::Double => match reading {
-                Reading::Loose => Read::right(etype.loose_number(text)),
+                Reading::Loose => Some(etype.loose_number(text)),
                 Reading::Strict => etype.strict_number(text),
             },
         }
     }
 
-    fn not_found(&mut self, what: &str, name: &[u8]) -> Read {
+    fn not_found(&mut self, what: &str, name: &[u8]) {
         let message = [b"Can't find ", what.as_bytes(), b" ", name, b"\n"].concat();
         self.engine.print(message);
-        Read::REFUSED
     }
 
     /// `PR_SaveEnt`: entity `number` as `{`, a line for each field that is not 0, and `}`
@@ -818,7 +758,7 @@ impl Values<'_, '_> {
             return;
         };
         let read = self.read(FteType::of(field), &text, Reading::Strict);
-        if let Some(value) = read.value {
+        if let Some(value) = read {
             self.set_field(number, field, value);
         }
     }

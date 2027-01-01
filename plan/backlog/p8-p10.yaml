@@ -1349,6 +1349,34 @@ groups:
           - By hand and in the scenario, a player moves, shoots, changes weapon, uses a door and goes on to a second level, with no builtin missing and no error in the log
         verify:
           - cargo xtask ci
+      - key: P9-25
+        title: Keep a 64-bit result of a call while another call runs
+        labels:
+          - L4-bridges
+          - area:compiler
+          - type:bug
+        size: S
+        reqs:
+          - COMP-8
+          - COMP-10
+        summary: |
+          Our compiler loses half of a 64-bit number in an expression such as `f() == g()`, when both functions return a `__double` or an `__int64`. With two functions that both return 2.5, it gives 0. It was found while the work of P9-06 compared two calls of `gettimed`.
+
+          **The cause.** The result of the first call is copied before the second call overwrites it. FTEQCC chooses the statement for the copy by the type, in `QCC_ClobberDef` of `engine/qclib/qcc_pr_comp.c`: `OP_STORE_V` for a vector, `OP_STORE_I64` for a 64-bit number, and `OP_STORE_F` for the rest. Ours keeps only how many words the result has (`live` and `unfreed` in `crates/qc-codegen/src/lower/fteqcc.rs`), and copies one word when it has two.
+
+          A struct of two words is copied with `OP_STORE_F` by FTEQCC. So the size alone cannot choose the statement: what is kept has to name the type or the statement.
+        environment: |
+          main at 6c4a71712; crates/qc-codegen/src/lower/fteqcc/emitted.rs `clobber`, a program for FTEQW with 64-bit opcodes
+        depends: []
+        deliverable:
+          - 'crates/qc-codegen/src/lower/fteqcc/: the copy of a result is chosen by its type, at each place that keeps one'
+          - 'docs/spec/dialect-fteqcc-rerelease.md: FTE-18.5 says which statement copies each type'
+        acceptance:
+          - A test compiles and runs two calls in one expression for each type that a function may return, a struct of two and of three words too
+          - The statements are the same as FTEQCC's for each of them, in the compiler differential
+        verify:
+          - cargo xtask compiler-diff --fast
+          - cargo xtask ci
       - key: P9-24
         title: Phase 9 gate review
         labels:
@@ -1386,6 +1414,7 @@ groups:
           - P9-21
           - P9-22
           - P9-23
+          - P9-25
         deliverable:
           - docs/gates/p9.md
         acceptance:
@@ -1406,7 +1435,7 @@ groups:
           - ENG-2
           - COMP-8
         summary: |
-          These are digests and encodings, JSON, threads, and a watched word of memory. One that FreeCS or FreeHL calls moves to Phase 9.
+          These are digests and encodings, JSON and threads. One that FreeCS or FreeHL calls moves to Phase 9.
 
           **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
 
@@ -1416,16 +1445,15 @@ groups:
           - `crates/qc-builtins/src/dispatch/fte/encoding.rs`
           - `crates/qc-builtins/src/dispatch/fte/json.rs`
           - `crates/qc-vm/src/fte/thread.rs`
-          - `crates/qc-vm/src/fte/watch.rs`
 
-          **The spec.** FTEBI-13, FTEBI-17, FTEBI-18, FTEVM-21 and FTEVM-22 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-13, FTEBI-17, FTEBI-18 and FTEVM-21 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends: []
         deliverable:
           - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
           - 'crates/qc-vm/src/fte/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEBI-13, FTEBI-17, FTEBI-18, FTEVM-21 and FTEVM-22'
+          - 'docs/spec/: FTEBI-13, FTEBI-17, FTEBI-18 and FTEVM-21'
         acceptance:
           - Every builtin of the sections is answered
           - Each statement of the spec has a test that cites it

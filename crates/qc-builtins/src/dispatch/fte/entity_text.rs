@@ -143,10 +143,10 @@ impl Call<'_, '_, '_> {
         };
         let mut values = self.values();
         let read = values.read(FteType::of(def), &text, Reading::Loose);
-        if let Some(value) = read.value {
+        if let Some(value) = read {
             values.set_field(entity, def, value);
         }
-        self.return_float(f32::from(u8::from(read.is_right)))
+        self.return_float(f32::from(u8::from(read.is_some())))
     }
 
     /// `PR_RestoreEnt`: sets `entity`, or a new one, from the text of an entity (FTEBI-16.6).

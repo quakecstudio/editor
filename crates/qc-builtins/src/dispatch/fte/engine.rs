@@ -47,15 +47,6 @@ impl Call<'_, '_, '_> {
             Function::H2dprintf => self.h2dprintf(),
             Function::H2dprintv => self.h2dprintv(),
             Function::Break => self.break_statement(),
-            // FTEBI-14.6: FTE prints nothing of the trace without a debugger.
-            Function::Traceon => {
-                self.context.machine().set_tracing(true);
-                Ok(())
-            }
-            Function::Traceoff => {
-                self.context.machine().set_tracing(false);
-                Ok(())
-            }
             Function::JsRunScript => self.return_int(0),
             _ => return None,
         })

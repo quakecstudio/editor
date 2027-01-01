@@ -28,6 +28,8 @@ const CALLS: &str = "entity(entity e) nextent = #0;\n\
     float(float clock) gettime = #0;\nvoid(...) callfunction = #0;\n\
     __variant(float program, string name, ...) externcall = #0;\n\
     float(string name, optional entity client) checkextension = #0;\n\
+    entity(entity start, .float field, ...) findfloat = #0;\n\
+    entity(entity start, .float field, float match) findflags = #0;\n\
     .float t_float, drawflags, Version, dimension_see; .string t_name; .vector t_vector;\n";
 
 /// What runs `call` once the map has loaded.
@@ -390,4 +392,107 @@ fn an_entity_of_the_map_without_a_function_is_freed() {
     let edicts = run.world.machine.edicts();
     let is_free = |number| edicts.is_free(EdictNumber::new(number)).unwrap();
     assert_eq!([0, 2, 3].map(is_free), [false, false, true]);
+}
+
+// spec FTEBI-15.3: `findfloat` without a value, and a field that no entity has, are errors
+#[test]
+fn a_search_that_is_wrong_ends_the_server() {
+    let text = printed("findfloat(world, t_float);");
+    assert!(text.contains("PF_FindFloat (#98): callargc != 3"), "{text}");
+    let source = "void() call = { local .float past; *(int *)&past = PAST; \
+        if (!findflags(world, past, 4096)) print(\"none\"); };\n";
+    let with = |past: usize| {
+        let source = source.replace("PAST", &format!("{past}i"));
+        played(&source, LoadOptions::default())
+    };
+    let run = with(0).unwrap();
+    let fields = run.world.machine.edicts().layout().entityfields();
+    let last = with(fields - 1).unwrap();
+    assert!(console(&last).contains("none"), "{}", console(&last));
+    let error = with(fields).err().unwrap().to_string();
+    assert!(error.contains("PF_FindFlags: bad field"), "{error}");
+}
+
+// spec FTEBI-14.5: a developer of level 2 sees each command
+#[test]
+fn a_developer_sees_the_commands_of_a_program() {
+    for (developer, is_said) in [("1", false), ("2", true)] {
+        let calls = format!("cvar_set(\"developer\", \"{developer}\"); localcmd(\"echo a\\n\");");
+        let text = printed(&calls);
+        assert_eq!(
+            text.contains("localcmd: echo a\n"),
+            is_said,
+            "{developer}: {text}"
+        );
+    }
+}
+
+// spec FTEBI-16.8: the values of a function's locals, and the globals that a saved game keeps
+#[test]
+fn a_core_shows_each_kind_of_value() {
+    let files = Rc::new(MemorySystem::new(b"mod", &[]));
+    let source = "void() thinks = {}; var void() t_held = thinks; var void() t_wrong = thinks;\n\
+        var float t_kept = 2; var vector t_way = '1 2 3'; var float *t_at; nosave float t_lost = 4;\n\
+        void() call = { local void() none, one = thinks, bad; local float *at; \
+        local .float ref = t_float; local vector way = '1 2.5 3'; local int count = 3i; \
+        *(int *)&bad = 0x02000005i; *(int *)&t_wrong = 0x01000002i; t_at = &t_kept; \
+        coredump(); };\n";
+    played(source, with_files(&files)).unwrap();
+    let core = String::from_utf8(files.read(b"core.txt").unwrap()).unwrap();
+    let (_, core) = core.split_once("stacktrace {").unwrap();
+    let (stack, rest) = core.split_once("globals 0 {").unwrap();
+    for line in [
+        "\t\t\"none\"\t\"NULL function\"\n",
+        "\t\t\"one\"\t\"0:thinks()\"\n",
+        "\t\t\"bad\"\t\"Bad function 2:5\"\n",
+        "\t\t\"at\"\t\"0\"\n",
+        "\t\t\"ref\"\t\".t_float (#",
+        "\t\t\"way\"\t\"'1 2.5 3'\"\n",
+        "\t\t\"count\"\t\"3\"\n",
+    ] {
+        assert!(stack.contains(line), "{line}{stack}");
+    }
+    for line in [
+        "\"t_held\" \"0:thinks\"\n",
+        "\"t_wrong\" \"BAD FUNCTION INDEX: 0x1000002\"\n",
+        "\"t_kept\" \"2\"\n",
+        "\"t_way\" \"1 2 3\"\n",
+    ] {
+        assert!(rest.contains(line), "{line}{rest}");
+    }
+    for name in [
+        "\"thinks\"",
+        "\"call\"",
+        "\"t_way_x\"",
+        "\"t_at\"",
+        "\"t_lost\"",
+    ] {
+        assert!(!rest.contains(name), "{name}{rest}");
+    }
+}
+
+// spec FTEBI-16.8: a core has each local of a function and nothing after the last
+#[test]
+fn a_core_ends_a_function_with_its_last_local() {
+    let files = Rc::new(MemorySystem::new(b"mod", &[]));
+    let source = "void(float t_first, entity t_last) inner = { coredump(); };\n\
+        void() call = { inner(3, world); };\n";
+    played(source, with_files(&files)).unwrap();
+    let core = String::from_utf8(files.read(b"core.txt").unwrap()).unwrap();
+    let inner = "\t{\n\t\t\"t_first\"\t\"3\"\n\t\t\"t_last\" \"entity 0\"\n\t}\n";
+    assert!(core.contains(inner), "{core}");
+}
+
+// spec FTEBI-16.8: a core has every entity, however many there are
+#[test]
+fn a_core_has_every_entity() {
+    let files = Rc::new(MemorySystem::new(b"mod", &[]));
+    let source = "void() call = { local float i; \
+        for (i = 100; i <= 20000; i++) respawnedict(i); coredump(); };\n";
+    played(source, with_files(&files)).unwrap();
+    let core = files.read(b"core.txt").unwrap();
+    assert!(core.len() > 1024 * 1024 + 8, "{}", core.len());
+    let core = String::from_utf8(core).unwrap();
+    assert!(core.contains("\nentity 20000{\n"));
+    assert!(core.ends_with("\n}\n"));
 }

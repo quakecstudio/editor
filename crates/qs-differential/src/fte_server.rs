@@ -553,6 +553,7 @@ mod tests {
     // spec FTEBI-14.4: no request is made, and the addresses of the game's own server
     // spec FTEBI-14.6: `error` for a developer, and one that ends the server
     // spec FTEBI-14.7: the builtins that do nothing
+    // spec FTEBI-14.8: a value in a text, and the longest text that has room for it
     #[test]
     fn the_engine_answers_as_ftes_does() {
         prints_what_ftes_printed("engine");

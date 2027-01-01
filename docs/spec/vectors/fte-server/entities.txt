@@ -164,3 +164,76 @@ PR_RestoreEnt: with no opening braceparseentitydata: missing opening data
 0
 1
 -1
+more values
+2 3 
+-4 -2 2 3 end
+0 3 2 end
+0 3 2 end
+116
+0
+4094
+t_float 2 [0]
+t_vector 3 [0 0 0]
+t_pointer 7 [0x1234]
+t_field 5 [t_float]
+1 t_field 5 [t_bits]
+Can\'t find field nothing
+0 t_field 5 [t_bits]
+0 t_pointer 7 [0x1234]
+drawflags 2 []
+dimension_solid 2 []
+drawflags 2 [3]
+dimension_solid 2 [7]
+uniquespawnid 2 []
+more texts
+48
+\"t_name\" \"x\"
+\"t_float\" \"1\"
+27
+\"t_name\" \"x\"
+\"t_float\" \"11\"
+11
+\"t_name\" \"x\"
+\"t_float\" \"3\"
+12
+\"t_name\" \"x\"
+\"t_float\" \"4\"
+22
+\"t_name\" \"one\\ntwo\"
+\"t_float\" \"4\"
+33
+\"t_name\" \"one\\\"\"
+\"t_float\" \"6\"
+16
+\"t_name\" \"one\\\"\"
+\"t_float\" \"6\"
+\'0.000000 90.000000 0.000000\'
+17
+\"t_name\" \"one\\\"\"
+\"t_float\" \"6\"
+150
+\'nothing\' is not a field
+37
+\"t_name\" \"one\\\"\"
+\"t_float\" \"6\"
+\"t_name\" \"one\\\"\"
+\"t_float\" \"6\"
+\"_x\" \"5\"
+\"thing_t::__mt_count\" \"4\"
+\"::float[0]\" \"4\"
+more places
+0
+-1
+0 0 1 0 0 2 1 1 0 2 1 1 0 2 1 1 0 2 1 1 1 2 1 1
+1 2 1 1 1 2 1 1 1 2 1 1 1 2 1 1 1 4 1 2 1 7 2 2
+1 7 2 2 1 7 2 2 1 7 2 2 1 7 2 2 1 7 2 2 1 7 2 1
+1 7 2 1 1 7 2 1 1 7 2 1 1 7 1 1 1 7 1 1 1 7 1 1
+\'3000.000000 0.000000 0.000000\'
+last
+3000
+0
+3000
+0
+3001
+0
+0
