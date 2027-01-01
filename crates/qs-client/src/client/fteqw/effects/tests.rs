@@ -249,6 +249,52 @@ fn an_explosion_has_a_light_and_a_sprite() {
     }
 }
 
+// spec FTENET-7.3: an explosion's light gets smaller, and loses its colours
+// spec FTENET-11.4: by what it loses in a second
+#[test]
+fn the_light_of_an_explosion_gets_smaller() {
+    for (kind, more, radius, color) in [
+        (3, &[][..], 280.0, EffectSettings::default().explosion_fade),
+        (12, &[1, 2], 320.0, Vec3::ZERO),
+        (53, &[255, 0, 255], 320.0, Vec3::ZERO),
+        (70, &[], 320.0, Vec3::new(0.196, 0.23, 0.12)),
+        (72, &[], 100.0, Vec3::ZERO),
+        (73, &[9, 127, 127, 127, 127], 57.6, Vec3::ZERO),
+        (78, &[], 450.0, Vec3::ZERO),
+    ]
+    .map(|(kind, more, radius, fade)| (kind, more, radius, fade * 0.1))
+    {
+        let mut client = at_one();
+        show(&mut client, kind, more);
+        let before = Vec3::from(client.scene().lights[0].color);
+        play(&mut client, 1.1, |_| {}).unwrap();
+        let light = client.scene().lights[0];
+        assert!(
+            (light.radius - radius).abs() < 0.01,
+            "{kind} {}",
+            light.radius
+        );
+        let lost = before - Vec3::from(light.color) - color;
+        assert!(lost.dot(lost) < 1e-6, "{kind} {lost:?}");
+    }
+}
+
+// spec FTENET-7.1: an explosion of a tarbaby has no light, and one of Nehahra's has any colour
+#[test]
+fn the_lights_of_other_explosions() {
+    let mut client = at_one();
+    show(&mut client, 4, &[]);
+    assert_eq!(client.scene().lights, []);
+    let mut client = at_one();
+    play(&mut client, 1.0, |message| {
+        message.write_bytes(&[23, 16]);
+        write_place(message, PLACE);
+        write_place(message, Vec3::new(10.0, 0.0, 5.0));
+    })
+    .unwrap();
+    assert_eq!(client.scene().lights[0].color, [4.0, 0.0, 2.0]);
+}
+
 // spec FTENET-7.3, FTENET-7.7: the settings by their names, FTE's own where there is none
 #[test]
 fn the_settings_of_effects() {

@@ -287,6 +287,7 @@ fn eof_in_entity_is_an_error() {
     let mut host = RecordingHost::default();
     let err = load_from_file(&mut host, b"{\n\"classname\"", quake(Deathmatch::Off)).unwrap_err();
     assert!(matches!(err, LoadError::Spawn(SpawnError::EofInEntity)));
+    assert_eq!(err.to_string(), SpawnError::EofInEntity.to_string());
 }
 
 // spec EDICT-8.8: a `}` where a value should be is a closing-brace-without-data error.

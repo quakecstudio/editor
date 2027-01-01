@@ -160,4 +160,24 @@ mod tests {
         }
         assert_eq!(TempEntity::of(80, Game::Quake), None);
     }
+
+    // spec FTENET-7.2: FTE's own numbers are the same in every form
+    #[test]
+    fn the_numbers_of_ftes_own() {
+        for (kind, number) in [
+            (TempEntity::NehahraExplosion, 16),
+            (TempEntity::BloodSpray, 50),
+            (TempEntity::Smoke, 77),
+            (TempEntity::BigExplosion, 78),
+            (TempEntity::NexBeam, 76),
+            (TempEntity::PlasmaHit, 79),
+        ] {
+            for form in [Game::Quake, Game::QuakeWorld, Game::Hexen2] {
+                assert_eq!(kind.number(form), Some(number), "{kind:?}");
+            }
+        }
+        assert_eq!(TempEntity::ModelBeam.number(Game::Quake), Some(17));
+        assert_eq!(TempEntity::Bullet.number(Game::Quake), Some(14));
+        assert_eq!(TempEntity::SuperBullet.number(Game::QuakeWorld), Some(15));
+    }
 }
