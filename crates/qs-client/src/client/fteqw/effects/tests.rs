@@ -10,6 +10,7 @@ use qs_sim::Message;
 use qs_units::{Bounds, Vec3};
 
 use super::EffectSettings;
+use crate::Random;
 use crate::client::fteqw::tests::{QUAKE, in_a_level, late_name};
 use crate::client::{CLIENT_BEAM_MODELS, CLIENT_MAX_BEAMS};
 use crate::fitz_tests::{NoRandom, TestModels, msg, serverinfo};
@@ -613,6 +614,68 @@ fn a_muzzle_flash_is_a_light() {
     let light = lights.first().unwrap();
     assert_eq!(light.origin, PLACE + Vec3::new(0.0, 0.0, 15.0));
     assert_eq!((light.radius, light.minlight), (200.0, 32.0));
+
+    play(&mut client, 1.05, |_| {}).unwrap();
+    let lights = client.scene().lights;
+    let light = lights.first().unwrap();
+    assert!((light.radius - 150.0).abs() < 0.1, "{}", light.radius);
+    for (color, wanted) in light.color.into_iter().zip([1.425, 1.2625, 0.98125]) {
+        assert!((color - wanted).abs() < 1e-3, "{color} {wanted}");
+    }
+}
+
+/// `rand ()` that is always 33.
+struct Draws33;
+
+impl Random for Draws33 {
+    fn rand(&mut self) -> i32 {
+        33
+    }
+}
+
+// spec FTENET-11.1: a muzzle flash is up to 31 units larger, whatever its count
+#[test]
+fn a_muzzle_flash_differs_in_size() {
+    let mut client = at_one();
+    burst(&mut client, "te_muzzleflash", PLACE, 0);
+    assert_eq!(client.scene().lights.len(), 1);
+
+    let mut client = at_one();
+    let places = (PLACE, Vec3::ZERO);
+    client.show_burst(Classic::MuzzleFlash, places, 1.0, &mut Draws33);
+    play(&mut client, 1.0, |_| {}).unwrap();
+    let lights = client.scene().lights;
+    assert_eq!(
+        lights.first().unwrap().radius.to_bits(),
+        f32::to_bits(201.0)
+    );
+}
+
+// spec FTENET-7.7: how far an effect is counts from the eyes
+#[test]
+fn particles_fade_by_their_distance_from_the_eyes() {
+    let mut client = at_one();
+    client.set_effect_settings(EffectSettings {
+        density_fade_start: 100.0,
+        density_fade: 100.0,
+        ..EffectSettings::default()
+    });
+    play(&mut client, 1.0, |message| {
+        message.write_bytes(&late_name(0x4005, "te_qwblood"));
+    })
+    .unwrap();
+    client.drawn.view.origin = Vec3::new(300.0, 0.0, 0.0);
+    let mut message = msg(QUAKE);
+    message.write_byte(POINT);
+    message.write_short(5);
+    write_place(&mut message, Vec3::new(300.0, 0.0, 0.0));
+    write_place(&mut message, Vec3::ZERO);
+    message.write_short(1);
+    let sent = [message.take()];
+    client
+        .frame(0.0, &sent, &mut EffectModels, &mut NoRandom)
+        .unwrap();
+    assert_eq!(client.particles().active().len(), 20);
 }
 
 /// Shows `frames` frames of model `name` from `first` on, 10 in a second.
@@ -674,6 +737,18 @@ fn a_model_fades_out() {
     }
     play(&mut client, 1.25, |_| {}).unwrap();
     assert!(drawn(&mut client, "progs/t.mdl").is_empty());
+}
+
+// spec FTENET-11.5: models are drawn up to the client's limit of entities
+#[test]
+fn no_more_models_than_the_limit_are_drawn() {
+    let mut client = at_one();
+    for _ in 0..3 {
+        run_model(&mut client, SPRITE, false, (0, 2));
+    }
+    client.limits.visedicts = 2;
+    play(&mut client, 1.05, |_| {}).unwrap();
+    assert_eq!(drawn(&mut client, SPRITE).len(), 2);
 }
 
 // spec FTENET-7.9: Hexen II's particles are read, and the classic particles show none
