@@ -8,7 +8,8 @@ use qc_progs::{Engine, Progs};
 use qs_bsp::{BSP_HEADNODE_SLOTS, BspVersion, ClipNode};
 
 use super::host::on_fteqw;
-use super::{Running, compile_for_fteqw, entity, quake_on, running_from};
+use super::{Running, compile_for_fteqw, entity, quake_on, running_from, running_on};
+use crate::collision::surfaces::tests::{Floor, Painted};
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, node, plane};
 use crate::{ClientId, LoadOptions, UserCmd};
 
@@ -215,6 +216,34 @@ fn the_server_tells_of_the_level() {
         let asked = console(&run);
         assert_eq!([asked, version, cheats, map, place], expected);
     }
+}
+
+// spec FTEBI-20.9: a program reads the name of a face's texture, and of a texture of the file
+#[test]
+fn a_program_reads_the_names_of_textures() {
+    let painted = |name| {
+        Some(Painted {
+            name,
+            ..Painted::default()
+        })
+    };
+    let textures = [painted(b"stone"), painted(b"metal")];
+    let floor = Floor {
+        textures: &textures,
+        ..Floor::default()
+    };
+    let program = compile_for_fteqw(
+        "string(entity e, float face) getsurfacetexture = #0;\nvoid(string s, ...) print = #0;\n\
+         void() ticker = { local float i; \
+         for (i = 1; i > -4; i--) print(\"[\", getsurfacetexture(world, i), \"]\"); };\n",
+    );
+    let options = LoadOptions {
+        profile: quake_on(Engine::Fteqw),
+        ..LoadOptions::default()
+    };
+    let ticker = entity("ticker", "0 0 0", "");
+    let run = running_on(floor.bsp(), program, &ticker, Vec::new(), options);
+    assert_eq!(console(&run), "[][stone][stone][metal][]");
 }
 
 // spec FTEBI-20.7: an alias is a name that the console has

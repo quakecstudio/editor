@@ -616,7 +616,8 @@ the first program that has the name, and -3 the last. A game has one program her
 `PF_pointcontents`, `PF_pointcontentsmask`.
 
 - **FTEBI-22.1** `traceline` and `tracebox` move a point or a box (FTEBI-21.2 to 21.13). Nothing in the map changes. A
-  `traceline` with three parameters is for `self`.
+  `traceline` with three parameters is for `self`. One with six has a box in the last two. `tracearea` is `tracebox` with
+  the end before the box.
 - **FTEBI-22.2** What a move did is in the `trace_` globals that the program has.
 
   - `trace_fraction` is 1 for a move that began in a solid, when `sv_gameplayfix_honest_tracelines` is 0.
@@ -626,6 +627,7 @@ the first program that has the name, and -3 the last. A game has one program her
   - The ones that say which face was met are 0 for a Quake map.
 - **FTEBI-22.3** `pointcontents` gives the number that Quake has for what the map has at a point. `pointcontentsmask`
   gives the bits of FTEBI-21.1. With a second parameter of 0 it counts the brush models that stand in the map too.
+  Without one, FTE reads what an earlier call left in its place, and so does ours.
 
 ## FTEBI-36 What the engine has
 

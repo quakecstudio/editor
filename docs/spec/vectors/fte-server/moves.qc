@@ -16,6 +16,10 @@ float(vector pos) pointcontents = #0;
 __uint(vector pos, optional float worldonly) pointcontentsmask = #0;
 void(vector v1, vector v2, float flags, entity ent) traceline = #0;
 void(vector start, vector mins, vector maxs, vector end, float nomonsters, entity ent) tracebox = #0;
+void(vector start, vector end, vector mins, vector maxs, float nomonsters, entity ent) tracearea = #0;
+// `traceline` by its number, with other counts of parameters.
+void(vector from, vector to, float kind) own_line = #16;
+void(vector from, vector to, float kind, entity ignored, vector low, vector high) box_line = #16;
 void(optional entity ent, optional vector neworigin) touchtriggers = #0;
 
 const float SOLID_NOT = 0, SOLID_TRIGGER = 1, SOLID_BBOX = 2, SOLID_SLIDEBOX = 3, SOLID_CORPSE = 5;
@@ -153,6 +157,14 @@ void() entities =
 	line('200 160 24', '200 0 24', 0, other_box);
 	other_box.dimension_hit = 3;
 	line('200 160 24', '200 0 24', 0, other_box);
+	// spec FTEBI-22.1: a line for `self`, one with a box, and a box that `tracearea` moves
+	box.dimension_solid = 255; self = box;
+	own_line('200 100 24', '400 100 24', 0); told();
+	self = world;
+	own_line('200 100 24', '400 100 24', 0); told();
+	box_line('100 100 24', '400 100 24', 0, world, '-16 -16 -24', '16 16 32'); told();
+	box_line('100 100 24', '400 100 24', 0, box, '-8 -8 -8', '8 8 8'); told();
+	tracearea('100 100 24', '400 100 24', '-16 -16 -24', '16 16 32', 0, box); told();
 	remove(other_box);
 	remove(box);
 	line('100 100 24', '400 100 24', 0, world);

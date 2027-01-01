@@ -16,10 +16,10 @@ use crate::fixtures::{MapSpec, bsp};
 
 /// A texture of the file.
 #[derive(Clone, Copy)]
-struct Painted {
-    name: &'static [u8],
-    size: [u32; 2],
-    shift: u32,
+pub(crate) struct Painted {
+    pub(crate) name: &'static [u8],
+    pub(crate) size: [u32; 2],
+    pub(crate) shift: u32,
 }
 
 impl Default for Painted {
@@ -33,11 +33,11 @@ impl Default for Painted {
 }
 
 /// A square of 64 on the floor, whose texture is number `miptex` of `textures`.
-struct Floor<'a> {
-    textures: &'a [Option<Painted>],
-    miptex: i32,
-    flags: i32,
-    version: BspVersion,
+pub(crate) struct Floor<'a> {
+    pub(crate) textures: &'a [Option<Painted>],
+    pub(crate) miptex: i32,
+    pub(crate) flags: i32,
+    pub(crate) version: BspVersion,
 }
 
 impl Default for Floor<'_> {
@@ -53,6 +53,12 @@ impl Default for Floor<'_> {
 
 impl Floor<'_> {
     fn surfaces(&self) -> Surfaces {
+        let bsp = self.bsp();
+        Surfaces::new(&Arc::new(Shape::new(&bsp)), &bsp.models[0])
+    }
+
+    /// The map itself.
+    pub(crate) fn bsp(&self) -> Bsp<'static> {
         let mut bsp = bsp(&MapSpec::default());
         bsp.version = self.version;
         bsp.vertexes = vec![
@@ -99,8 +105,8 @@ impl Floor<'_> {
                 })
             })
             .collect();
-        bsp.models.first_mut().unwrap().numfaces = 1;
-        Surfaces::new(&Arc::new(Shape::new(&bsp)), &bsp.models[0])
+        bsp.models[0].numfaces = 1;
+        bsp
     }
 
     fn name(&self) -> String {

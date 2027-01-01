@@ -305,6 +305,16 @@ mod tests {
         }
     }
 
+    // Not a statement: the axes of a matrix may be longer than 1, and a place goes there and back.
+    #[test]
+    fn a_place_goes_to_the_axes_and_back() {
+        let axes = Axes([[0.0, 2.0, 0.0], [-2.0, 0.0, 0.0], [0.0, 0.0, 2.0]]);
+        let place = [3.0, 5.0, -7.0];
+        let parts = |v: [f32; 3]| v.map(f32::to_bits);
+        assert_eq!(parts(axes.seen(place)), parts([10.0, -6.0, -14.0]));
+        assert_eq!(parts(axes.unseen(axes.seen(place))), parts(place));
+    }
+
     // Not a statement: FTE divides by the square of the vector's length twice, so for a vector whose
     // length is not 1 the result is not quite at right angles to it.
     #[test]

@@ -3,7 +3,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, set_trace_globals, PF_svtraceline, PF_traceboxh2, PF_traceboxdp, PF_pointcontents, PF_pointcontentsmask
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, set_trace_globals, PF_svtraceline, PF_traceboxh2, PF_traceboxdp, PF_pointcontentsmask
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_getsurfacenumpoints, PF_getsurfacepoint, PF_getsurfacenormal, PF_getsurfacetexture, PF_getsurfacenearpoint, PF_getsurfaceclippedpoint, PF_getsurfacenumtriangles, PF_getsurfacetriangle, PF_getsurfacepointattribute, PF_checkpvs, PF_checkcommand, PF_physics_supported, PF_physics_enable, PF_physics_addforce, PF_physics_addtorque
 
 //! FTE's builtins that look at the map (FTEBI-20) or move a box through it (FTEBI-22.1 to 22.3).
@@ -36,7 +36,6 @@ impl ServerCall<'_, '_, '_> {
             Function::Svtraceline => self.fte_traceline(),
             Function::Traceboxh2 => self.fte_tracebox([PARM0, PARM2, PARM3, PARM1]),
             Function::Traceboxdp => self.fte_tracebox([PARM0, PARM1, PARM2, PARM3]),
-            Function::Pointcontents => self.fte_pointcontents(),
             Function::Pointcontentsmask => self.pointcontentsmask(),
             Function::Getsurfacenumpoints => self.surface_count(Surface::corner_count),
             Function::Getsurfacenumtriangles => self.surface_count(Surface::triangles),
@@ -113,16 +112,10 @@ impl ServerCall<'_, '_, '_> {
         self.trace_for((start, mins, maxs, end), flags, mover)
     }
 
-    fn fte_pointcontents(&mut self) -> Result<(), RunError> {
-        let point = self.parm_place(PARM0);
-        let contents = self.in_world(self.server.collision.map_contents(point))?;
-        self.set_return(int_to_float(contents.quake()))
-    }
-
     /// `PF_pointcontentsmask`: the bits of the map alone, or of its brush models too.
     fn pointcontentsmask(&mut self) -> Result<(), RunError> {
         let point = self.parm_place(PARM0);
-        let is_of_map = self.argc() < 1 || self.vm.parm_float(PARM1) != 0.0;
+        let is_of_map = self.vm.parm_float(PARM1) != 0.0;
         let contents = self.in_world(if is_of_map {
             self.server.collision.map_contents(point)
         } else {

@@ -329,6 +329,17 @@ pub(crate) fn running_from(
     progs_bytes: Vec<u8>,
     entities: &str,
     files: Vec<(String, Vec<u8>)>,
+    options: LoadOptions,
+) -> Running {
+    running_on(bsp(spec), progs_bytes, entities, files, options)
+}
+
+/// [`running_from`] on a map that no [`MapSpec`] describes.
+pub(crate) fn running_on(
+    mut map: Bsp<'static>,
+    progs_bytes: Vec<u8>,
+    entities: &str,
+    files: Vec<(String, Vec<u8>)>,
     mut options: LoadOptions,
 ) -> Running {
     // Each game's progs is read as its own engine reads it, by its header CRC (H2-1.1), and run
@@ -339,7 +350,6 @@ pub(crate) fn running_from(
         options.profile = GameProfile::own(game);
     }
     let lump = format!("{{\n\"classname\" \"worldspawn\"\n}}\n{entities}");
-    let mut map = bsp(spec);
     map.entity_lump = Box::leak(lump.into_bytes().into_boxed_slice());
     let read = Rc::new(move |name: &str| {
         files

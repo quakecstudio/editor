@@ -106,6 +106,10 @@ impl Host for TestHost {
         self.fte.get(&n).copied().unwrap_or_default()
     }
 
+    fn other(&self) -> usize {
+        0
+    }
+
     fn links_nonsolid(&self) -> bool {
         self.links_nonsolid
     }

@@ -259,18 +259,12 @@ pub trait Host {
     /// [`CollisionError::Touch`] when the touch fails.
     fn touch(&mut self, trigger: usize, other: usize) -> Result<(), CollisionError>;
     /// What FTE's world reads of entity `n` beside its body.
-    fn fte_body(&self, _n: usize) -> FteBody {
-        FteBody::default()
-    }
+    fn fte_body(&self, n: usize) -> FteBody;
     /// The entity that `other` names, the one that a move with FTE's `MOVE_OTHERONLY` is for.
-    fn other(&self) -> usize {
-        0
-    }
+    fn other(&self) -> usize;
     /// FTE's `sv_gameplayfix_nolinknonsolid`: whether what is not solid is linked too
     /// (FTEBI-21.6).
-    fn links_nonsolid(&self) -> bool {
-        true
-    }
+    fn links_nonsolid(&self) -> bool;
 }
 
 /// The world's collision state: the hulls of every brush model, the area nodes and the leaves

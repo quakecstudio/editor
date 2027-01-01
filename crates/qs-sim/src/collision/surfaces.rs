@@ -418,4 +418,4 @@ fn picture_of(texinfo: &Texinfo, count: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
