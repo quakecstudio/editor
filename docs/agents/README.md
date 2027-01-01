@@ -4,7 +4,7 @@ QuakeC Studio is built by Claude Code agents working through the plan's issues, 
 
 ## What is autonomous and what is not
 
-An agent session takes an issue from open to merged on its own: it reads it, builds it on a branch, opens a PR, waits for CI and squash-merges it. It works every issue, fix and review itself, one at a time, with no subagents (Justin, 2026-10-29: they cost tokens out of proportion to what they deliver). It also prepares everything a person has to act on. Readiness reviews and phase gates need a reviewer who did not write the code, so the session asks Justin how each one is done instead of reviewing its own work.
+An agent session takes an issue from open to merged on its own: it reads it, builds it on a branch, opens a PR, waits for CI and squash-merges it. It works every issue and fix itself, one at a time, with no subagents (Justin, 2026-10-29: they cost tokens out of proportion to what they deliver). The one exception is the `code-review` skill on a PR, which starts agents of its own (Justin, 2026-12-31). It also prepares everything a person has to act on. Readiness reviews and phase gates need a reviewer who did not write the code, so the session asks Justin how each one is done instead of reviewing its own work.
 
 Issues labelled `needs:human` wait for Justin. They are:
 
@@ -125,7 +125,7 @@ in the hand-back or the PR so the next refresh corrects it; do not edit the base
 
 What a run spends tokens on, and the rules that keep it down (`.claude/skills/run-phase`, `work-issue`, `readiness-review` and the agent definitions carry them):
 
-- No subagents, forks, teammates or helper agents (2026-10-29): each one carries its own context on every tool call and repeats what the coordinator already knows. The session works one issue at a time itself.
+- No subagents, forks, teammates or helper agents (2026-10-29), except those that the `code-review` skill starts on a PR (2026-12-31): each one carries its own context on every tool call and repeats what the coordinator already knows. The session works one issue at a time itself.
 - The session waits on the completion of its own background watches (`gh pr checks --watch`, `gh run watch`, a background local job), never on polling or sleeps.
 - Defects are found before a PR, where they cost minutes: cargo-mutants on the diff (`--in-diff`) for L0 to L3 crates, the differential families for parser and model work, targeted local checks while other agents share the machine. A defect found by a readiness review instead costs a measurement and a review round, about an hour each.
 - A readiness review measures its own branch once, with its tests on it.

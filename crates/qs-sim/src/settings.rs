@@ -560,12 +560,20 @@ pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'st
 /// A list of settings, each with its default.
 type Settings = &'static [(&'static str, &'static str)];
 
-/// The settings that FTE's host has whatever the game, which its console and its choice of a
-/// program read (FTEBI-53.2, FTEBI-53.6).
-const FTE_SETTINGS: [(&str, &str); 3] = [
+/// The settings that FTE's host has whatever the game, which its console, its choice of a program
+/// (FTEBI-53.2, FTEBI-53.6) and its builtins (FTEBI-3, FTEBI-4, FTEBI-10) read.
+const FTE_SETTINGS: [(&str, &str); 11] = [
     ("cl_warncmd", "1"),
+    ("com_parseutf8", "1"),
     ("dpcompat_console", "0"),
+    ("dpcompat_strcat_limit", ""),
+    ("ezcompat_markup", "1"),
+    ("pr_brokenfloatconvert", "0"),
+    ("pr_tempstringsize", "4096"),
+    ("r_meshpitch", "-1"),
+    ("r_meshroll", "1"),
     ("sv_progs", ""),
+    ("utf8_enable", "0"),
 ];
 
 /// Every setting the host of `profile` registers, with the default each is declared with: its own

@@ -10,9 +10,12 @@
 use qc_types::PROGS_VECTOR_SLOTS;
 use std::fmt::Write as _;
 
-use super::directive::{Directive, Flags, Kind, Reader};
-use super::{Args, Out};
-use crate::{BuiltinError, STRINGTEMP_LENGTH};
+use super::directive::{Directive, Flags, Kind, MAX_PRECISION, Reader};
+use super::{Aligned, Args, Out, Side};
+use crate::BuiltinError;
+
+/// The longest buffer written to, FTE's: a wider field only adds what does not fit.
+const LONGEST_BUFFER: usize = 65536;
 
 /// A wide argument's high word's shift.
 const WORD_BITS: u32 = 32;
@@ -204,28 +207,60 @@ impl Directive {
                     Kind::Float => to_i64(f64::from(float_arg(&*args, first, self.arg))),
                     Kind::Integer => i64::from(int_arg(&*args, first, self.arg)),
                 };
-                let byte = value.to_le_bytes().first().copied().unwrap_or(0);
-                self.flags
-                    .pad(self.width, Vec::new(), vec![byte], ZeroPad::Never)
+                let [a, b, c, d, ..] = value.to_le_bytes();
+                let text = if self.flags.alternate {
+                    vec![a]
+                } else {
+                    args.character(u32::from_le_bytes([a, b, c, d]))
+                };
+                self.character(args, &text)
             }
             b's' => {
                 let text = self.string_arg(args, first)?;
-                let kept = cut(&text, self.precision);
-                self.flags.pad(self.width, Vec::new(), kept, ZeroPad::Never)
+                self.text(args, &text)
             }
             b'S' => {
                 let text = self.string_arg(args, first)?;
-                self.flags.pad(
-                    self.width,
-                    Vec::new(),
-                    cut(&quoted(&text), self.precision),
-                    ZeroPad::Never,
-                )
+                let text = args.quoted(&text);
+                self.text(args, &text)
             }
             _ => return Ok(false),
         };
         out.write(&text);
         Ok(true)
+    }
+
+    /// `%s` and `%S`.
+    fn text(&self, args: &mut dyn Args, text: &[u8]) -> Vec<u8> {
+        self.aligned(args, text).unwrap_or_else(|| {
+            let kept = cut(text, self.precision);
+            self.flags.pad(self.width, Vec::new(), kept, ZeroPad::Never)
+        })
+    }
+
+    /// `%c`, which has no precision where a width counts bytes.
+    fn character(&self, args: &mut dyn Args, text: &[u8]) -> Vec<u8> {
+        self.aligned(args, text).unwrap_or_else(|| {
+            let text = text.to_vec();
+            self.flags.pad(self.width, Vec::new(), text, ZeroPad::Never)
+        })
+    }
+
+    /// `text` where a width counts characters, which `#` says it does not.
+    fn aligned(&self, args: &mut dyn Args, text: &[u8]) -> Option<Vec<u8>> {
+        if self.flags.alternate {
+            return None;
+        }
+        let how = Aligned {
+            side: if self.flags.left {
+                Side::Left
+            } else {
+                Side::Right
+            },
+            width: usize::try_from(self.width).unwrap_or(0),
+            precision: self.precision,
+        };
+        args.aligned(text, how)
     }
 
     /// `GETARG_STRING`: the directive's argument's text, empty when it was not passed.
@@ -314,7 +349,7 @@ impl Flags {
     /// the conversion and the `0` flag allow, else with spaces before.
     fn pad(self, width: i64, head: Vec<u8>, body: Vec<u8>, zeros: ZeroPad) -> Vec<u8> {
         let len = head.len().saturating_add(body.len());
-        let width = usize::try_from(width).unwrap_or(0).min(STRINGTEMP_LENGTH);
+        let width = usize::try_from(width).unwrap_or(0).min(LONGEST_BUFFER);
         let fill = width.saturating_sub(len);
         let mut out = Vec::with_capacity(len.saturating_add(fill));
         if self.left {
@@ -334,6 +369,8 @@ impl Flags {
     }
     /// `%f`: the value rounded to `precision` places, a point kept with `#`.
     fn fixed(self, value: f64, precision: usize) -> String {
+        // `%g` asks for more places than it has digits when the value is below 0.1.
+        let precision = precision.min(MAX_PRECISION);
         let mut text = format!("{value:.precision$}");
         if precision == 0 && self.alternate {
             text.push('.');
@@ -384,7 +421,7 @@ impl Flags {
 
 /// `%S`'s argument quoted for tokenizing: in double quotes, a leading `\` too and `\n`, `\r`
 /// and `\"` escaped when it has one of those, or would not fit `quotedbuf`.
-fn quoted(text: &[u8]) -> Vec<u8> {
+pub(super) fn quoted(text: &[u8]) -> Vec<u8> {
     const QUOTED_LEN: usize = 65536;
     let mut buf = vec![b'\\', b'"'];
     let mut warn = false;

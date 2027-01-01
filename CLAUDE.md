@@ -77,9 +77,10 @@ tests cite. Public protocols we implement are cached verbatim in [`specs/`](spec
 ## Working autonomously
 
 Use the project skills; [`docs/agents/README.md`](docs/agents/README.md) explains them and
-how to run a whole phase under `/goal`. **No subagents** (Justin, 2026-10-29): the session
-works every issue, fix and review itself, one at a time, never through the Agent tool, a fork
-or a teammate.
+how to run a whole phase under `/goal`. **No subagents but for the code review**
+(Justin, 2026-10-29 and 2026-12-31): the session works every issue and fix itself, one at a time,
+never through the Agent tool, a fork or a teammate. The one exception is the `code-review` skill
+on a PR, which starts agents of its own.
 
 - `/work-issue <n>` for one issue, `/run-phase <phase>` to work a phase issue by issue. A
   readiness review or gate needs a reviewer who did not write the code: ask Justin how.

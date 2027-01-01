@@ -48,6 +48,10 @@ pub const FTE_RUNAWAY: u32 = 100_000_000;
 /// The builtin numbers FTE's server has, 0 included: `builtin_t pr_builtin[1024];` (FTEBI-1.1).
 pub const FTE_NUM_BUILTINS: u32 = 1024;
 
+/// The most bytes that one print of FTE's writes: `char msg[MAXPRINTMSG]` has 4096, `Con_Printf`
+/// gives `vsnprintf` one less, and the last of those is the ending 0 (FTEBI-2.6).
+const FTE_LONGEST_PRINT: usize = 4096 - 2;
+
 /// A game with the engine that plays it (ENGT-3.16): the one value that says what a program is
 /// run as.
 ///
@@ -207,6 +211,22 @@ impl GameProfile {
             | Engine::Kex
             | Engine::QuakeWorld
             | Engine::Hexen2 => false,
+        }
+    }
+
+    /// The most bytes that one print writes (FTEBI-2.6); `None` for an engine that writes them all.
+    #[must_use]
+    pub const fn longest_print(self) -> Option<usize> {
+        match self.engine {
+            Engine::Fteqw => Some(FTE_LONGEST_PRINT),
+            Engine::Vanilla
+            | Engine::QuakeSpasm
+            | Engine::Ironwail
+            | Engine::VkQuake
+            | Engine::DarkPlaces
+            | Engine::Kex
+            | Engine::QuakeWorld
+            | Engine::Hexen2 => None,
         }
     }
 

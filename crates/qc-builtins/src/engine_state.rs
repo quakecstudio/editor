@@ -316,9 +316,21 @@ impl EngineState {
         self.fte_numbers = Some(numbers);
     }
 
-    /// `Con_Printf`: `text` is on the console (BUILTIN-3.4).
+    /// `Con_Printf`: `text` is on the console (BUILTIN-3.4), as much of it as the engine writes at
+    /// once (FTEBI-2.6).
     pub fn print(&mut self, text: impl AsRef<[u8]>) {
-        self.console.extend_from_slice(text.as_ref());
+        let text = text.as_ref();
+        let most = self.profile.longest_print().unwrap_or(text.len());
+        self.console
+            .extend_from_slice(text.get(..most).unwrap_or(text));
+    }
+
+    /// Prints a text that the engine writes a piece at a time, as `ED_Print` does an edict's fields:
+    /// each line is a print of its own.
+    pub fn print_lines(&mut self, text: &[u8]) {
+        for line in text.split_inclusive(|byte| *byte == b'\n') {
+            self.print(line);
+        }
     }
 
     /// `Con_DPrintf`: [`Self::print`] when the setting `developer` is not 0.

@@ -619,7 +619,10 @@ fn no_number_is_answered_by_a_gap_of_hexen_iis_table() {
     .fte_numbers
     .unwrap();
     for number in 1..=1023 {
-        let Answer::Game(own) = numbers.answer(number) else {
+        let Answer::Function {
+            game: Some(own), ..
+        } = numbers.answer(number)
+        else {
             continue;
         };
         let bytes = program(own, H2_PROGS_V111_CRC);

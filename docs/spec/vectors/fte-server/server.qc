@@ -14,8 +14,8 @@ entity(entity start, .string field, string match) find = #18;
 void(string s) dprint = #25;
 string(float f) ftos = #26;
 float(float v) rint = #36;
-float(float v) floor = #37;
-float(float v) ceil = #38;
+float(float v) call_floor = #37;
+float(float v) call_ceil = #38;
 float(vector v) pointcontents = #41;
 float(string s) cvar = #45;
 entity(entity e) nextent = #47;
@@ -33,7 +33,7 @@ void() worldspawn = {};
 void() test =
 {
 	local entity e, wall;
-	number("rint", rint(2.5)); number("rint", rint(-2.5)); number("floor", floor(-2.1)); number("ceil", ceil(-2.7));
+	number("rint", rint(2.5)); number("rint", rint(-2.5)); number("floor", call_floor(-2.1)); number("ceil", call_ceil(-2.7));
 	number("vlen", vlen('3 4 0')); place("normalize", normalize('0 0 5'));
 	number("yaw", vectoyaw('0 -1 0')); place("angles", vectoangles('0 0 1'));
 	number("open", pointcontents('64 64 64')); number("solid", pointcontents('-8 64 64'));

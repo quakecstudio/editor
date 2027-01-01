@@ -4,7 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_Fixme
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_memalloc, PF_memrealloc
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_memalloc, PF_memrealloc, PF_min, PF_max
 
 //! The errors of FTE's builtins, each with FTE's message.
 
@@ -40,6 +40,8 @@ pub enum FteError {
         /// The bytes asked for.
         size: i32,
     },
+    /// `min` or `max` of fewer than two numbers (FTEBI-4.8).
+    TooFewNumbers,
 }
 
 /// The numbers that MVDSV gives builtins, `binum >= 83 && binum < 105`.
@@ -70,6 +72,8 @@ impl fmt::Display for FteError {
                 function.name()
             ),
             Self::NoMemory { builtin, size } => writeln!(f, "{builtin}: failure (size {size})"),
+            // `PF_max` names `PF_min` too.
+            Self::TooFewNumbers => f.write_str("PF_min: must supply at least 2 floats\n"),
         }
     }
 }

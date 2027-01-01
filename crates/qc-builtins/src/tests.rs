@@ -1336,6 +1336,7 @@ mod bodies {
     use crate::engine_state::{
         EngineState, MessageDest, Overflow, PlayedProtocol, PlayedServer, Precache, Unimplemented,
     };
+    use crate::fte::parse::Words;
     use crate::tokenize::TokenIndex;
     use crate::userinfo::{ClientInfo, ClientSlot};
     use crate::{BaseBuiltins, MockBuiltins, math};
@@ -1663,6 +1664,129 @@ mod bodies {
             .machine
             .edicts_mut()
             .clear_edict(EdictNumber::new(number));
+    }
+
+    // ----- FTEBI: a program that FTEQW runs -----
+
+    // spec FTEBI-4.7: `random` never gives 0 or 1, and its numbers say from where to where it goes
+    #[test]
+    fn ftes_random_gives_neither_end() {
+        // Enough draws for each of the 32768 numbers of `rand` that the result is made from.
+        const DRAWS: usize = 500_000;
+        let drawn = |numbers: &[f32], draws: usize| {
+            let argc = u16::try_from(numbers.len()).unwrap();
+            let mut f = Fixture::under(super::fteqw(), 7, argc, vec![0], 0);
+            for (n, number) in (0..).zip(numbers) {
+                f.set_parm_f(n, *number);
+            }
+            let mut ends = [f32::INFINITY, f32::NEG_INFINITY];
+            for _ in 0..draws {
+                f.run_ok(ServerState::Active);
+                let value = f.return_f();
+                ends = [ends[0].min(value), ends[1].max(value)];
+            }
+            ends
+        };
+        let [least, most] = drawn(&[], DRAWS);
+        assert!(least > 0.0 && least < 0.0001, "{least}");
+        assert!(most < 1.0 && most > 0.9999, "{most}");
+        let [least, most] = drawn(&[10.0], 1000);
+        assert!(least > 0.0 && least < 1.0 && most > 9.0 && most < 10.0);
+        let [least, most] = drawn(&[10.0, 20.0], 1000);
+        assert!(least > 10.0 && least < 11.0 && most > 19.0 && most < 20.0);
+    }
+
+    // spec BUILTIN-16.5: `coredump` prints every edict, though one print is cut (FTEBI-2.6)
+    #[test]
+    fn ftes_coredump_prints_every_edict() {
+        const EDICTS: usize = 400;
+        let mut f = Fixture::under(super::fteqw(), 28, 0, vec![0], 0);
+        for _ in 0..EDICTS {
+            _ = f.machine.edicts_mut().alloc(1.0).unwrap();
+        }
+        f.run_ok(ServerState::Active);
+        let printed = f.printed();
+        assert!(printed.len() > 4094);
+        assert_eq!(printed.matches("EDICT ").count(), EDICTS + 1);
+    }
+
+    // spec FTEBI-4.7: one number is the most that `random` goes to
+    #[test]
+    fn ftes_random_goes_up_to_a_number() {
+        let mut part = Fixture::under(super::fteqw(), 7, 0, vec![0], 0);
+        let mut whole = Fixture::under(super::fteqw(), 7, 1, vec![0], 0);
+        whole.set_parm_f(0, 8.0);
+        for _ in 0..10 {
+            part.run_ok(ServerState::Active);
+            whole.run_ok(ServerState::Active);
+            assert!(super::same_bits(part.return_f() * 8.0, whole.return_f()));
+        }
+    }
+
+    /// FTE's builtin that a program names `name`.
+    fn named(name: &str, argc: u16, strings: Vec<u8>) -> Fixture {
+        const NUMBER: u32 = 900;
+        let mut f = Fixture::under(super::fteqw(), NUMBER, argc, strings, 0);
+        let numbers = f.builtins.engine_mut().fte_numbers.as_mut().unwrap();
+        assert!(numbers.remap(i32::try_from(NUMBER).unwrap(), name.as_bytes()));
+        f
+    }
+
+    // spec FTEBI-5.2: an angle too large for 360 to change is given as it is, where FTE's never ends
+    #[test]
+    fn ftes_anglesub_ends_for_a_huge_angle() {
+        for angle in [1e20, -1e20] {
+            let mut f = named("anglesub", 2, vec![0]);
+            f.set_parm_f(0, angle);
+            f.run_ok(ServerState::Active);
+            assert!(super::same_bits(f.return_f(), angle));
+        }
+    }
+
+    // spec FTEBI-10.3: an empty separator is never found, and the others are
+    #[test]
+    fn ftes_empty_separator_cuts_nothing() {
+        let mut f = named("tokenizebyseparator", 3, b"\0a,b\0,\0".to_vec());
+        for (n, at) in [(0, 1), (1, 0), (2, 5)] {
+            f.set_parm_i(n, at);
+        }
+        f.run_ok(ServerState::Active);
+        assert!(super::same_bits(f.return_f(), 2.0));
+    }
+
+    // spec FTEBI-10.4: `argc` is the number of words the last text was cut into
+    #[test]
+    fn ftes_argc_counts_the_words() {
+        let mut f = named("mvdargc", 0, vec![0]);
+        f.builtins.engine_mut().keep_words(b"a b c", Words::Console);
+        f.run_ok(ServerState::Active);
+        assert!(super::same_bits(f.return_f(), 3.0));
+    }
+
+    // Not a statement: a buffer has zeros, and one of no bytes is the null string.
+    #[test]
+    fn ftes_createbuffer_gives_a_string() {
+        for (size, is_given) in [(5, true), (0, false), (-1, false)] {
+            let mut f = named("createbuffer", 1, vec![0]);
+            f.set_parm_i(0, size);
+            f.run_ok(ServerState::Active);
+            assert_eq!(f.return_i() != 0, is_given, "{size}");
+        }
+    }
+
+    // spec FTEBI-4.8: `min` and `max` of one number end the program
+    #[test]
+    fn ftes_min_and_max_take_two_numbers() {
+        for number in [94, 95] {
+            let mut f = Fixture::under(super::fteqw(), number, 1, vec![0], 0);
+            let error = f.run(ServerState::Active).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("PF_min: must supply at least 2 floats"),
+                "{error}"
+            );
+        }
     }
 
     // ----- BUILTIN-8: entities -----

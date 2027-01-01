@@ -37,7 +37,7 @@ impl BaseBuiltins {
     /// `coredump()` (BUILTIN-16.5): prints every edict.
     pub(super) fn b_coredump(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let text = self.edict_printer(context).edicts();
-        self.engine.print(text);
+        self.engine.print_lines(&text);
         Ok(())
     }
 
@@ -81,7 +81,7 @@ impl BaseBuiltins {
         self.engine.print("\n");
         if let Ok(number) = checked_self(context) {
             let edict = self.edict_printer(context).edict(number);
-            self.engine.print(edict);
+            self.engine.print_lines(&edict);
         }
         Ok(String::from_utf8_lossy(&text).into_owned())
     }
