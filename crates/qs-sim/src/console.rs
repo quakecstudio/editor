@@ -668,7 +668,12 @@ impl World {
             if buffer.is_empty() {
                 return;
             }
-            let (line, rest) = next_line(&buffer);
+            let is_ftes = self.profile().starts_as_fte();
+            let (line, rest) = if is_ftes {
+                fteqw::next_line(&buffer)
+            } else {
+                next_line(&buffer)
+            };
             let line = line.to_vec();
             self.server.builtins.engine_mut().command_buffer = rest.to_vec();
             match self.execute_line(progs, &line) {
@@ -735,7 +740,11 @@ impl World {
                   whole"
     )]
     pub(crate) fn execute_line(&mut self, progs: &Progs<'_>, line: &[u8]) -> Flow {
-        let words = tokenize(line, ParseRules::of(self.game()));
+        let words = if self.profile().starts_as_fte() {
+            self.fteqw_words(line)
+        } else {
+            tokenize(line, ParseRules::of(self.game()))
+        };
         let Some(first) = words.argv.first().cloned() else {
             return Flow::Next;
         };

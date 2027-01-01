@@ -13,7 +13,7 @@ use super::vkquake::text;
 use super::{Running, compile, compile_for_fteqw, entity, ledge, quake_on, running_from};
 use crate::fixtures::folder::Folder;
 use crate::settings::Setting;
-use crate::{GameFolder, HostState, LoadOptions};
+use crate::{GameFolder, HostState, LoadOptions, SaveGame};
 
 const BUILTINS: &str = "\
 float(string name, float mode) fopen = #110;
@@ -165,10 +165,37 @@ fn a_file_left_open_is_closed_at_the_end() {
         let write = "fputs(fopen(\"left.txt\", 2), \"kept\");";
         let mut first = level(&folder, engine, write, None);
         let mut host = first.world.host_state();
-        first.world.end_program(&mut host);
+        let _open = first.world.end_program(&mut host);
         let read = "said = strzone(fgets(fopen(\"left.txt\", 0)));";
         let second = level(&folder, engine, read, Some(host));
         assert_eq!(text(&second, "said"), "kept", "{engine:?}");
+    }
+}
+
+// spec FTEBI-11.7: a level that stays when no other loads has the files and the tables that its
+// program had
+#[test]
+fn a_program_resumes_with_what_it_had_open() {
+    for engine in ENGINES {
+        let folder = quake("resumed");
+        let write = "answer = fopen(\"left.txt\", 2); fputs(answer, \"kept\");";
+        let mut run = level(&folder, engine, write, None);
+        let before = run.world.server.builtins.engine().clone();
+        let mut host = run.world.host_state();
+        let open = run.world.end_program(&mut host);
+        let ended = run.world.server.builtins.engine();
+        assert_ne!(
+            (&ended.files, &ended.fte),
+            (&before.files, &before.fte),
+            "{engine:?}"
+        );
+        run.world.resume_program(open);
+        let resumed = run.world.server.builtins.engine();
+        assert_eq!(
+            (&resumed.files, &resumed.fte),
+            (&before.files, &before.fte),
+            "{engine:?}"
+        );
     }
 }
 
@@ -206,9 +233,43 @@ fn one_table_outlives_the_level() {
     };
     let mut first = on("hash_add(0, \"key\", \"value\");", None);
     let mut host = first.world.host_state();
-    first.world.end_program(&mut host);
+    let _open = first.world.end_program(&mut host);
     let second = on("said = strzone(hash_get(0, \"key\"));", Some(host));
     assert_eq!(text(&second, "said"), "value");
+}
+
+// spec FTEBI-6.7, FTEBI-7.7: after a load the program has the buffers and the tables of its spawn
+// functions, as they made them, and none that it made or changed later
+#[test]
+fn a_saved_game_has_no_buffers_and_tables() {
+    let source = format!(
+        "{BUILTINS}float() buf_create = #0;\n\
+         float(float buffer, string text, float order) bufstr_add = #0;\n\
+         float(float lists) hash_createtab = #0;\n\
+         void() make = {{ bufstr_add(buf_create(), \"text\", 1); hash_createtab(8); }};\n\
+         void() PutClientInServer = {{ self.health = 100; }};\n\
+         void() worldspawn = {{ make(); }};\nvoid() StartFrame = {{ make(); }};\n"
+    );
+    let program = compile_for_fteqw(&source);
+    let start = || {
+        let options = LoadOptions {
+            profile: quake_on(Engine::Fteqw),
+            ..LoadOptions::default()
+        };
+        running_from(&ledge(), program.clone(), "", Vec::new(), options)
+    };
+    let stores = |run: &Running| run.world.server.builtins.engine().fte.clone();
+    let progs = Progs::read_with(&program, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    let mut run = start();
+    run.world.connect(&progs).unwrap();
+    run.frames(2, 0.1).unwrap();
+    let save = SaveGame::read(&run.world.save_game(&progs).unwrap()).unwrap();
+
+    let mut loaded = start();
+    let fresh = stores(&loaded);
+    assert_ne!(stores(&run), fresh);
+    loaded.world.restore(&progs, &save).unwrap();
+    assert_eq!(stores(&loaded), fresh);
 }
 
 // spec NAV-3.6: a copy to try moves in reads the game's files, and what it writes is lost

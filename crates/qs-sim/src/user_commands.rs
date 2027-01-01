@@ -57,7 +57,7 @@ const SVC_UPDATENAME: i32 = 13;
 const SVC_UPDATECOLORS: i32 = 17;
 const SVC_SETPAUSE: i32 = 24;
 /// `MAX_ARGS`, the words `Cmd_TokenizeString` keeps.
-const MAX_ARGS: usize = 80;
+pub(crate) const MAX_ARGS: usize = 80;
 /// Hexen II's classes as `Host_Class_f` names them, `ClassNames` in `menu.c` (H2-13.6).
 const H2_CLASS_NAMES: [&str; 5] = ["Paladin", "Crusader", "Necromancer", "Assassin", "Demoness"];
 /// `MAX_PLAYER_CLASS`, the highest class `Host_Class_f` takes (H2-13.6).

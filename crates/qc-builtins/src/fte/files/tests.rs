@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a failed test"
+)]
+
 use super::{
     Bytes, FIRST_HANDLE, Files, LONGEST_BUFFER_LINE, LONGEST_FILE, LONGEST_LINE, Line, MOST_OPEN,
     Mode, NoFile, OpenFile, clean_path, lines,
@@ -48,6 +53,23 @@ fn a_long_line_loses_a_byte() {
         };
         assert_eq!(read, line, "{size}");
     }
+}
+
+// spec FTEBI-11.4: a line of `fgets` has 4095 bytes at most
+// spec FTEBI-11.12: and one of `buf_loadfile` 8191
+#[test]
+fn the_longest_lines() {
+    let text = vec![b'a'; 10_000];
+    assert_eq!(file(Mode::Read, &text).line(), Line::Text(vec![b'a'; 4095]));
+    assert_eq!(lines(&text).first().map(Vec::len), Some(8191));
+}
+
+// spec FTEBI-11.7: a file is told of when closing it would write it
+#[test]
+fn some_modes_write() {
+    let modes = [0, 1, 2, 3, 4, 5, 6].map(|number| Mode::from_parm(number).unwrap());
+    let written = modes.map(|mode| file(mode, b"").is_written());
+    assert_eq!(written, [false, true, true, false, false, false, true]);
 }
 
 // spec FTEBI-11.9: a file does not grow past the most it may have

@@ -578,7 +578,7 @@ type Settings = &'static [(&'static str, &'static str)];
 /// The settings that FTE's host has whatever the game, each with FTE's first value (FTEBI-2.1,
 /// FTEBI-2.7). Its console, its choice of a program (FTEBI-53.2, FTEBI-53.6) and its builtins
 /// read some of them, and a program can ask for any.
-const FTE_SETTINGS: [(&str, &str); 115] = [
+const FTE_SETTINGS: [(&str, &str); 116] = [
     ("_pext_infoblobs", "0"),
     ("_pext_vrinputs", "0"),
     ("addon0", ""),
@@ -640,6 +640,7 @@ const FTE_SETTINGS: [(&str, &str); 115] = [
     // FTE hides it, because maps ask for it that have no use for it.
     ("pr_ext_dp_qc_getsurface", ""),
     ("pr_imitatemvdsv", "0"),
+    ("pr_maxedicts", "131072"),
     ("pr_no_parsecommand", "0"),
     ("pr_overridebuiltins", "1"),
     ("pr_sourcedir", "src"),
@@ -809,7 +810,16 @@ impl World {
     /// line feed.
     #[must_use]
     pub fn archived_settings(&self) -> String {
-        let cvars = &self.server.builtins.engine().cvars;
+        let engine = self.server.builtins.engine();
+        let cvars = &engine.cvars;
+        let quoted = |text: &str| {
+            if self.profile().starts_as_fte() {
+                // FTEBI-53.13: no text ends its line, or is more than one word.
+                String::from_utf8_lossy(&engine.quoted(text.as_bytes())).into_owned()
+            } else {
+                format!("\"{text}\"")
+            }
+        };
         let own: &[&str] = match self.game() {
             Game::Quake => &[],
             Game::Hexen2 => &HEXEN2_ARCHIVED,
@@ -818,18 +828,14 @@ impl World {
         let listed = || ARCHIVED.iter().chain(own);
         let archived = listed().filter_map(|name| {
             let text = cvars.text(name)?;
-            Some(format!("{name} \"{text}\"\n"))
+            Some(format!("{name} {}\n", quoted(text)))
         });
         let saved = cvars.saved().iter();
         // FTEBI-53.11: `seta` makes the setting again when the host next starts.
         let saved = saved.filter(|name| !listed().any(|listed| listed == name));
         let saved = saved.filter_map(|name| {
             let text = cvars.text(name)?;
-            Some(if text.contains('"') {
-                format!("seta {name} {text}\n")
-            } else {
-                format!("seta {name} \"{text}\"\n")
-            })
+            Some(format!("seta {name} {}\n", quoted(text)))
         });
         archived.chain(saved).collect()
     }

@@ -59,6 +59,9 @@ void() test =
 	s = strcat("abc", "def");
 	memcpy((int*)s, (int*)"XYZ", 2); quoted(s);
 	memcpy((int*)s, (int*)"tail", 4, 0, 6); quoted(s);
+	// FTEBI-9.2: and it keeps the bytes that it has as it grows
+	s = strcat("abc", "defg");
+	memcpy((int*)s, (int*)s, 6, 0, 4); quoted(s);
 	memcmp((int*)s, (int*)"XY", 400);
 	cvar_set("developer", "0");
 	memgetval(__NULL__, -5);

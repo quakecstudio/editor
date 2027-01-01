@@ -293,6 +293,19 @@ impl EngineState {
         }
     }
 
+    /// The console's word at `at` of `text`, and where the next one may start (FTEBI-10.2). `None`
+    /// at the end of the text.
+    #[must_use]
+    pub fn console_word(&self, text: &[u8], at: usize) -> Option<(Vec<u8>, usize)> {
+        Words::Console.next(text, at, self.escapes())
+    }
+
+    /// `text` in quotes, as the console reads it again (FTEBI-10.5).
+    #[must_use]
+    pub fn quoted(&self, text: &[u8]) -> Vec<u8> {
+        quoted(text, LONGEST_WORD, self.escapes())
+    }
+
     /// The words of `text`, kept for `argv`; returns how many.
     pub(crate) fn keep_words(&mut self, text: &[u8], words: Words) -> usize {
         let escapes = self.escapes();

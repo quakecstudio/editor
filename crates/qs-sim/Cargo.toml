@@ -27,6 +27,9 @@ serde = { workspace = true, features = ["derive"] }
 # Whether the install is the full game (FS-4.5); the sweep example reads an install with it.
 qs-vfs = { workspace = true }
 
+# What the host could not do for a program, such as putting a file back (WORLD-9.8).
+tracing = { workspace = true }
+
 [dev-dependencies]
 serde_json = { workspace = true, features = ["std"] }
 qc-codegen = { workspace = true }

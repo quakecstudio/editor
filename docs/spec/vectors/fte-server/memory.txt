@@ -42,5 +42,6 @@ PF_memptradd: offset is not 32-bit aligned.
 PF_memptradd: special pointers cannot be offset.
 [XYcdef]
 [XYcdeftail]
+[abcdabcdef]
 PF_memcmp: invalid dest
 @ended PF_memgetval: invalid dest

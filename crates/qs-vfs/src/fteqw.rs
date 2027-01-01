@@ -611,10 +611,7 @@ impl<H: HostFs> Vfs<H> {
     {
         let mut vfs = Self::empty(self.host.clone(), self.base_name(), Rules::Fteqw);
         vfs.fteqw.clone_from(&self.fteqw);
-        let folder = Directory {
-            kind: DirectoryKind::Pack,
-            ..Directory::game(self.base_name(), &clean_name(package)?)
-        };
+        let folder = Directory::game(self.base_name(), &clean_name(package)?);
         if folder.host_path(&self.host).is_some() {
             vfs.elements.push(Element::Directory(folder));
         } else {

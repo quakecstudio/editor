@@ -34,6 +34,7 @@ use qc_progs::{FTE_NUM_BUILTINS, Game, GameProfile};
 pub use error::FteError;
 pub use extensions::{Logic, Mvdsv, Offered, Rules, Taken};
 use extensions::{MVDSV, RERELEASE};
+pub use settings::SECOND_NAMES;
 pub use state::FteState;
 pub use table::Function;
 

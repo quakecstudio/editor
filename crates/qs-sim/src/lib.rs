@@ -72,8 +72,8 @@ pub use world::{
     Cheats, ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS,
     FIRE_SECONDS, FileRefused, Files, FireBy, FireError, FireOptions, FireTrace, GameBody,
     GamestateScope, Hexen2Body, Hexen2Save, HostCommand, HostState, Hub, KeyFocus, LineHit,
-    LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, ObjectiveMasks, QcValue, RawState,
-    Reason, RestartFrom, RestoreMode, Room, SAVEGAME_VERSION, SaveError, SaveGame, SaveStamp,
-    SavedLevel, ServerFiles, Signon, Skill, SpawnParms, State, SwapError, Team, TraceEnd,
-    TraceEvent, Tracking, World, WorldError, read_state,
+    LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, ObjectiveMasks, OpenProgram,
+    QcValue, RawState, Reason, RestartFrom, RestoreMode, Room, SAVEGAME_VERSION, SaveError,
+    SaveGame, SaveStamp, SavedLevel, ServerFiles, Signon, Skill, SpawnParms, State, SwapError,
+    Team, TraceEnd, TraceEvent, Tracking, World, WorldError, read_state,
 };

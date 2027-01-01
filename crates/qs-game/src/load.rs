@@ -14,7 +14,7 @@ use qs_client::{Client, DemoRecorder};
 use qs_render::{Play, SurfaceSettings};
 use qs_sim::debug::Debugger;
 use qs_sim::input::Input;
-use qs_sim::{Arrival, FteStart, HostState, SaveGame, SpawnParms};
+use qs_sim::{Arrival, FteStart, HostState, OpenProgram, SaveGame, SpawnParms};
 use qs_vfs::{FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
 
 use crate::Error;
@@ -174,6 +174,18 @@ pub(crate) enum Outcome {
     Stay,
 }
 
+impl Outcome {
+    /// When `game`'s level stays, the level goes on with what its program had open before the host
+    /// tried to load another.
+    fn or_resume(self, game: &mut PlayedGame, open: OpenProgram) -> Self {
+        match self {
+            Self::Stay => game.world_mut().resume_program(open),
+            Self::Load(_) | Self::Quit => {}
+        }
+        self
+    }
+}
+
 impl Args {
     /// Loads the level `request` asks for, ready to play its first frame. In order: read the
     /// files, start the server, connect the player's client, open the sound, read the pictures,
@@ -296,7 +308,7 @@ impl Args {
         if self.reads_first_level_again(host.quake_world_gamedir())
             || self.starts_another_program(&map, &host)
         {
-            loaded.game.end_program(&mut host);
+            let _open = loaded.game.end_program(&mut host);
             let printed = loaded.game.take_printed();
             demos = Demos::new();
             loaded = self.load_map(LevelRequest {
@@ -354,16 +366,16 @@ impl Args {
                 });
                 // CLIENT-10.3: a new game ends a recording, and `record`'s map starts its own.
                 demos.before_level(next.connection, game, client);
-                game.end_program(&mut next.host);
-                let mut outcome = self.next_level(game, next, watched, demos.recorder());
+                let open = game.end_program(&mut next.host);
+                let mut outcome = self
+                    .next_level(game, next, watched, demos.recorder())
+                    .or_resume(game, open);
                 if let Outcome::Load(loaded) = &mut outcome {
                     loaded.keep_client(game, client);
                 }
                 Self::tell_demos(outcome, game, (demos, client))
             }
             HostAction::Spawned(next) => {
-                // The held spawning ran the program, which the level loaded again runs anew.
-                game.world_mut().close_program();
                 let mut outcome = self.next_level(game, next, None, demos.recorder());
                 if let Outcome::Load(loaded) = &mut outcome {
                     loaded.keep_client(game, client);

@@ -4,6 +4,7 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
+    clippy::panic,
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
@@ -13,7 +14,7 @@ use qs_bsp::PathId;
 use super::games::GAMES;
 use super::{BaseFolders, clean_path, com_clean_up_path};
 use crate::fixtures::{MemFs, pak, zip};
-use crate::{Element, GameEdition, MissionPack, Registration, Vfs};
+use crate::{Element, GameEdition, Location, MissionPack, Registration, Vfs};
 
 fn names(vfs: &Vfs<MemFs>) -> Vec<&str> {
     vfs.elements().iter().map(Element::name).collect()
@@ -511,6 +512,22 @@ fn depth_counts_folders() {
     assert_eq!(both("w.txt"), (Some(3), Some(2)));
     assert_eq!(both("a.txt"), (Some(4), Some(2)));
     assert_eq!(both("nothing"), (None, None));
+}
+
+// spec FTEBI-12.4: a file in a zip has the time that it was written, and one in a pak has none
+#[test]
+fn a_zip_tells_when_a_file_was_written() {
+    let host = quake().file("q/mod/z.pk3", &zip(&[("zipped.txt", b"")], false));
+    let vfs = play(host, &["-game", "mod"]);
+    let written = |name: &str| {
+        let file = vfs.find(name.as_bytes()).unwrap();
+        match (&vfs.elements()[file.element()], file.location()) {
+            (Element::Archive(archive), Location::Entry(number)) => archive.written(*number),
+            _ => panic!("{name} is in no pack"),
+        }
+    };
+    assert!(written("zipped.txt").is_some());
+    assert_eq!(written("a.txt"), None);
 }
 
 // spec BSP-18.4: a folder's packs have its path id.

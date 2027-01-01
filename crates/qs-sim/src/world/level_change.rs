@@ -14,9 +14,10 @@
 use std::collections::BTreeMap;
 
 use qc_builtins::engine_state::{Cvars, Rng};
+use qc_builtins::files::Files;
 use qc_builtins::fte::FteState;
 use qc_builtins::info::InfoTable;
-use qc_builtins::system::Host;
+use qc_builtins::system::{Host, System};
 use qc_progs::{Game, GameProfile, Progs};
 use qc_types::Slot;
 
@@ -125,6 +126,13 @@ impl HostState {
     pub fn quake_world_gamedir(&self) -> Option<&str> {
         self.quakeworld.gamedir.added()
     }
+}
+
+/// What a program had open when [`World::end_program`] ended it: its files, and FTE's stores.
+#[derive(Clone, Debug)]
+pub struct OpenProgram {
+    files: Files,
+    fte: FteState,
 }
 
 /// What `SV_SaveSpawnparms` keeps across a level change: `serverflags`, "for cross level
@@ -238,12 +246,32 @@ impl World {
     }
 
     /// The level's program ends: what it has open is closed (BUILTIN-18.53, FTEBI-11.7). `host`,
-    /// taken from this level before, has the files and the table that it leaves.
-    pub fn end_program(&mut self, host: &mut HostState) {
+    /// taken from this level before, has the files and the table that it leaves. The result is for
+    /// [`World::resume_program`], when no other level loads.
+    pub fn end_program(&mut self, host: &mut HostState) -> OpenProgram {
+        let engine = self.server.builtins.engine();
+        let open = OpenProgram {
+            files: engine.files.clone(),
+            fte: engine.fte.clone(),
+        };
         self.close_program();
         let engine = self.server.builtins.engine();
         host.system = engine.host.clone();
         host.fte = engine.fte.lasting();
+        open
+    }
+
+    /// The level goes on after all: its program has again what it had open.
+    pub fn resume_program(&mut self, open: OpenProgram) {
+        let engine = self.server.builtins.engine_mut();
+        engine.files = open.files;
+        engine.fte = open.fte;
+    }
+
+    /// The host's side of the builtins that read and write files.
+    #[must_use]
+    pub fn system(&self) -> &dyn System {
+        self.server.builtins.engine().host.system()
     }
 
     /// Closes what the level's program has open, as its end does.

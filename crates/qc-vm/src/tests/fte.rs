@@ -421,6 +421,13 @@ fn an_engine_function_reaches_the_bytes_of_a_pointer() {
         Some(&b"\0ab\0c\0"[..])
     );
 
+    // Bytes that no slot starts with.
+    ftes.write_memory(block + 17, b"abcdefg").unwrap();
+    assert_eq!(
+        ftes.read_memory(block + 16, 9).as_deref(),
+        Some(&b"\0abcdefg\0"[..])
+    );
+
     let last = block + left - 4;
     assert_eq!(ftes.write_memory(last, &[1; 4]), None);
     assert_eq!(ftes.read_memory(last, 4), None);

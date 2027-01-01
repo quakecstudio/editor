@@ -44,7 +44,8 @@ fn a_file_is_the_nearest() {
     assert_eq!(game.read(b"c.txt"), None);
     let found = game.find(b"b.txt").unwrap();
     assert_eq!((found.holder, found.size), (Holder::Folder, 7));
-    assert!(found.modified.unwrap() > 0);
+    // Written now, after 2001.
+    assert!(found.modified.unwrap() > 1_000_000_000);
     assert_eq!(game.find(b"c.txt"), None);
 }
 
@@ -66,6 +67,10 @@ fn hidden_files_are_listed_and_read() {
     assert_eq!(file.package, b"other");
     let read = text(game.read_listed(file));
     assert_eq!(read.as_deref(), Some("not searched"));
+    // Its files say where they are in the program's own words.
+    let other = game.other_package(b"other/");
+    let file = other.iter().find(|file| file.name == b"c.txt").unwrap();
+    assert_eq!(file.package, b"other/");
     assert!(game.other_package(b"none").is_empty());
     assert!(game.other_package(b"\xff").is_empty());
 }
@@ -89,6 +94,50 @@ fn files_are_written_in_the_mods_folder() {
         .unwrap_err();
     // A folder is in the way.
     game.write(b"data/new", b"one").unwrap_err();
+}
+
+// spec FTEBI-11.6: a file is renamed into a folder that is not there yet, and the file's being
+// missing makes no folder.
+#[test]
+fn a_file_is_renamed_into_a_new_folder() {
+    let (folder, game) = quake("folder-rename");
+    game.rename(b"data/none.txt", b"data/new/none.txt")
+        .unwrap_err();
+    assert!(!folder.path().join("mod/data").exists());
+    game.write(b"data/one.txt", b"one").unwrap();
+    game.rename(b"data/one.txt", b"data/new/two.txt").unwrap();
+    let read = text(game.read(b"data/new/two.txt"));
+    assert_eq!(read.as_deref(), Some("one"));
+}
+
+// spec WORLD-9.8: the files of a frame that runs again are first as they were at its start.
+#[test]
+fn changes_are_undone() {
+    let (folder, game) = quake("folder-undo");
+    let file = |name: &str| std::fs::read_to_string(folder.path().join("mod").join(name)).ok();
+    let files = || ["a.txt", "b.txt", "c.txt", "d.txt"].map(file);
+    for (name, bytes) in [(b"b.txt", b"b"), (b"c.txt", b"c")] {
+        game.write(name, bytes).unwrap();
+    }
+    let before = files();
+    // Nothing is undone that the host was not to remember.
+    game.undo_changes();
+    assert_eq!(files(), before);
+
+    game.remember_changes();
+    for _ in 0..2 {
+        game.write(b"a.txt", b"first").unwrap();
+        game.write(b"a.txt", b"second").unwrap();
+        game.remove(b"b.txt").unwrap();
+        game.rename(b"c.txt", b"d.txt").unwrap();
+        assert_ne!(files(), before);
+        game.undo_changes();
+        assert_eq!(files(), before);
+    }
+    game.write(b"a.txt", b"third").unwrap();
+    game.keep_changes();
+    game.undo_changes();
+    assert_eq!(file("a.txt").as_deref(), Some("third"));
 }
 
 // spec FTEBI-53.8: no name leads out of the mod's folder.
