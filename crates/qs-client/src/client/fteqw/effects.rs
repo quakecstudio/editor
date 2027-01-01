@@ -423,3 +423,6 @@ impl Client {
         });
     }
 }
+
+#[cfg(test)]
+pub(super) mod tests;

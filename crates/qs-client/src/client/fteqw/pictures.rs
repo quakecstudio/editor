@@ -167,3 +167,6 @@ impl Client {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;
