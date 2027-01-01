@@ -268,7 +268,7 @@ fn the_light_of_an_explosion_gets_smaller() {
         show(&mut client, kind, more);
         let before = Vec3::from(client.scene().lights[0].color);
         play(&mut client, 1.1, |_| {}).unwrap();
-        let light = client.scene().lights[0].clone();
+        let light = client.scene().lights[0];
         assert!(
             (light.radius - radius).abs() < 0.01,
             "{kind} {}",

@@ -130,6 +130,54 @@ fn the_temporary_entities_of_quake() {
     }
 }
 
+// spec FTEBI-27.1: the effects that are only a place, each by its number
+// spec FTENET-7.2: the numbers
+#[test]
+fn the_effects_at_a_place() {
+    let place = at([8, 16, 24]);
+    for (name, number) in [
+        ("te_spike", 0),
+        ("te_superspike", 1),
+        ("te_tarexplosion", 4),
+        ("te_wizspike", 7),
+        ("te_knightspike", 8),
+        ("te_lavasplash", 10),
+        ("te_teleport", 11),
+        ("te_gunshotquad", 57),
+        ("te_spikequad", 58),
+        ("te_superspikequad", 59),
+        ("te_explosionquad", 70),
+        ("te_smallflash", 72),
+        ("te_plasmaburn", 75),
+    ] {
+        let more = format!("void(vector where) {name} = #0;\n");
+        let sent = with(&more, &format!("{name}('8 16 24');")).sent();
+        let message = joined(&[&[23, number], &place]);
+        assert_eq!(who(&sent, &message), ALL, "{name}");
+    }
+    for (name, number) in [("te_lightning2", 6), ("te_lightning3", 9)] {
+        let more = format!("void(entity owner, vector start, vector end) {name} = #0;\n");
+        let sent = with(&more, &format!("{name}(second, '8 16 24', '32 40 48');")).sent();
+        let message = joined(&[&[23, number, 2, 0], &place, &at([32, 40, 48])]);
+        assert_eq!(who(&sent, &message), ALL, "{name}");
+    }
+}
+
+// spec FTEBI-27.9: Hexen II's rain in another game falls from the top, at a speed of its own
+#[test]
+fn the_rain_of_hexen2_in_quake() {
+    let more = "void(vector a, vector b, vector s, vector d, float c, float n) rain_go = #0;\n";
+    let call = "rain_go('8 16 24', '32 40 48', '0 0 0', '1 2 3', 9, 300);";
+    let [sent, _] = with(more, call).sent();
+    let start = joined(&[&[23, 55], &at([8, 16, 48]), &at([32, 40, 48])]);
+    let found = sent.windows(start.len()).position(|part| part == start);
+    let rest = &sent[found.unwrap() + start.len()..];
+    let parts = [0, 2, 4].map(|n| f32::from(i16::from_le_bytes([rest[n], rest[n + 1]])) / 8.0);
+    assert_eq!(parts[..2], [1.0, 2.0]);
+    assert!((-956.0..=-256.0).contains(&parts[2]), "{parts:?}");
+    assert_eq!(rest[6..9], [44, 1, 9]);
+}
+
 // spec FTEBI-27.4: Quake's blood is particles
 // spec FTEBI-27.5: `particle` has id's message
 // spec FTEBI-27.9: Hexen II's particles
@@ -201,6 +249,16 @@ fn an_effect_reaches_those_near_it() {
     assert_eq!(rooms("te_explosion('2000 0 100');", &[23, 3]), ALL);
     let spark = "te_spark('2000 0 100', '0 0 0', 7);";
     assert_eq!(rooms(spark, &[23, 51]), SECOND);
+    // An effect in a box is where its middle is.
+    for (call, kind) in [
+        (
+            "te_particlecube('1900 0 50', '2100 0 150', '0 0 0', 7, 9, 1, 2);",
+            54,
+        ),
+        ("te_bloodshower('1900 0 50', '2100 0 150', 7, 9);", 52),
+    ] {
+        assert_eq!(rooms(call, &[23, kind]), SECOND, "{call}");
+    }
     let calls = "float n; for (n = 0; n < 255; n++) WriteLong(4, 7); multicast('0 0 0', 0); \
                  te_explosion('8 16 24');";
     let full = Setup {
@@ -223,6 +281,28 @@ fn an_effect_of_nothing_is_not_sent() {
         for kind in [51, 73, 54, 55] {
             assert_eq!(shown(call, &[23, kind]), NONE, "{call}");
         }
+    }
+    // One is enough, and so is the shortest time.
+    let place = at([0, 0, 0]);
+    for (call, message) in [
+        (
+            "te_spark('0 0 0', '0 0 0', 1);",
+            joined(&[&[23, 51], &place, &[0, 0, 0, 1]]),
+        ),
+        (
+            "te_customflash('0 0 0', 1, 0.00390625, '1 1 1');",
+            joined(&[&[23, 73], &place, &[0, 0, 255, 255, 255]]),
+        ),
+        (
+            "te_particlecube('0 0 0', '0 0 0', '0 0 0', 1, 9, 0, 0);",
+            joined(&[&[23, 54], &place.repeat(3), &[1, 0, 9, 0, 0, 0]]),
+        ),
+        (
+            "te_particlesnow('0 0 0', '0 0 0', '0 0 0', 1, 9);",
+            joined(&[&[23, 56], &place.repeat(3), &[1, 0, 9]]),
+        ),
+    ] {
+        assert_eq!(shown(call, &message), ALL, "{call}");
     }
     let calls = "second.effects = 8; te_muzzleflash(second); print(ftos(second.effects));";
     assert_eq!(with(EFFECTS, calls).printed(), "10");
@@ -477,6 +557,14 @@ fn the_temporary_entities_of_quakeworld() {
         void(vector o, float r, float s, vector c) te_customflash = #417;\n\
         void(vector o, vector d, float c, float n) particle = #48;\n";
     for (call, message) in [
+        (
+            "te_blood('8 16 24', '0 0 1', 10);",
+            joined(&[&[23, 12, 1], &place]),
+        ),
+        (
+            "te_blood('8 16 24', '0 0 1', 30);",
+            joined(&[&[23, 12, 2], &place]),
+        ),
         ("te_explosion('8 16 24');", joined(&[&[23, 3], &place])),
         (
             "te_lightningblood('8 16 24');",
