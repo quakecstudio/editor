@@ -26,8 +26,8 @@ use crate::collision::contents::Contents;
 use crate::collision::{
     CONTENTS_EMPTY, CONTENTS_WATER, FL_MONSTER, Impact, MoveKind, Solid, Trace,
 };
-use crate::messages::{LERP_FINISH_STEPS, TENTH_STEPS, ThinkInterval, ThinkMark};
-use crate::protocol::q_rint;
+use crate::messages::{LERP_FINISH_STEPS, SoundStart, TENTH_STEPS, ThinkInterval, ThinkMark};
+use crate::protocol::{DEFAULT_SOUND_PACKET_VOLUME, q_rint};
 use crate::server::{FL_ONGROUND, ServerCall};
 use crate::settings::Setting;
 
@@ -178,15 +178,6 @@ impl MoveType {
             Self::Other(value) => value,
         }
     }
-}
-
-/// A sound the server started, `SV_StartSound`: the entity and the sample's name.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sound {
-    /// The entity it comes from.
-    pub entity: usize,
-    /// The sample, such as `misc/h2ohit1.wav`.
-    pub sample: String,
 }
 
 /// What a move of an entity met.
@@ -838,7 +829,7 @@ impl ServerCall<'_, '_, '_> {
                 MoverSounds::Hexen2 => "misc/hith2o.wav".to_owned(),
                 MoverSounds::Settings => self.setting_text("sv_sound_watersplash"),
             };
-            self.sound(ent, splash);
+            self.sound(ent, splash)?;
         }
         if is_wet {
             self.set_float(ent, "watertype", cont_f);
@@ -851,10 +842,18 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Starts a sound. A setting may name none.
-    fn sound(&mut self, entity: usize, sample: String) {
-        if !sample.is_empty() {
-            self.server.sounds.push(Sound { entity, sample });
+    fn sound(&mut self, entity: usize, sample: String) -> Result<(), RunError> {
+        if sample.is_empty() {
+            return Ok(());
         }
+        let start = SoundStart {
+            entity,
+            channel: 0,
+            sample: sample.into_bytes(),
+            volume: DEFAULT_SOUND_PACKET_VOLUME,
+            attenuation: 1.0,
+        };
+        self.start_sound(&start)
     }
 
     /// `SV_Physics_Step` (PHYS-5, FTEBI-21.27).
@@ -881,7 +880,7 @@ impl ServerCall<'_, '_, '_> {
             self.link_and_touch(ent)?;
             if self.flags(ent) & FL_ONGROUND != 0 && hitsound {
                 let landing = self.landing_sound(ent);
-                self.sound(ent, landing);
+                self.sound(ent, landing)?;
             }
         }
         self.run_think(ent, frametime)?;

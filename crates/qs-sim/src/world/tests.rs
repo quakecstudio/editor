@@ -217,6 +217,13 @@ pub(crate) fn compile_hexen2_as(defs: SystemDefs, crc: i32, source: &str) -> Vec
 /// Where the header's CRC is, after the version (PROGS-3.1).
 const PROGS_CRC_OFFSET: usize = 4;
 
+/// How many sounds that no program precached the server has started, whose names end in `sample`: the
+/// console names each (NET-5.4, FTEBI-23.1).
+pub(crate) fn unlisted(run: &Running, sample: &str) -> usize {
+    let out = String::from_utf8_lossy(&run.world.server.console_out);
+    out.matches(&format!("{sample} not precach")).count()
+}
+
 /// A floor at z = 0 for x below 100, and a pit floor at z = -30 past it; for the player's
 /// hull, 24 and -6, with the edge at x = 116.
 pub(crate) fn ledge() -> MapSpec {
@@ -1520,13 +1527,7 @@ fn stepping_monsters_fall_to_the_floor() {
     assert_eq!(w.float(2, "flags"), 512.0);
     assert!((w.vector(2, "origin")[2] - 24.031_25).abs() < 1e-3);
     assert_eq!(w.float(2, "health"), 1.0);
-    let sounds = run.world.take_sounds();
-    assert!(
-        sounds
-            .iter()
-            .any(|s| s.sample == "demon/dland2.wav" && s.entity == 2),
-        "{sounds:?}"
-    );
+    assert_eq!(unlisted(&run, "demon/dland2.wav"), 1);
 }
 
 // spec PHYS-7.3: hitting a floor at an angle slides along it
@@ -2709,13 +2710,7 @@ fn one_splash_going_in() {
     );
     let mut run = run_on(&pool(), &source, &entity("monster", "0 0 60", ""));
     run.frames(10, 0.1).unwrap();
-    let splashes = run
-        .world
-        .take_sounds()
-        .iter()
-        .filter(|s| s.sample == "misc/h2ohit1.wav")
-        .count();
-    assert_eq!(splashes, 1);
+    assert_eq!(unlisted(&run, "misc/h2ohit1.wav"), 1);
 }
 
 // spec PHYS-5.1: flying or swimming monsters do not fall; landing makes the sound only from a
@@ -2753,7 +2748,7 @@ fn falls_and_their_sound() {
     assert_eq!(w.vector(2, "origin")[2], 200.0);
     assert_eq!(w.vector(3, "origin")[2], 200.0);
     assert_eq!(w.float(4, "flags"), 512.0);
-    assert!(run.world.take_sounds().is_empty());
+    assert_eq!(unlisted(&run, ""), 0);
 }
 
 // spec PHYS-2.1: a think due exactly at the frame's end runs in it
@@ -3125,7 +3120,9 @@ mod fte_map;
 mod fte_messages;
 mod fte_physics;
 mod fte_scripts;
+mod fte_sounds;
 mod fte_spawning;
+mod fte_writing;
 pub(crate) mod hexen2;
 mod host;
 mod hub;

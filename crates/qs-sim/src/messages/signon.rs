@@ -406,7 +406,7 @@ impl ServerCall<'_, '_, '_> {
             message.write_angle(angles[1]);
             message.write_angle(0.0);
         }
-        let msglen = self.server.messages.sizes().msglen;
+        let msglen = self.server.messages.sizes.msglen;
         let mut data = self.server.messages.message(msglen, Overflow::Allowed);
         self.write_clientdata(client.edict(), &mut data, Inventory::InMessage)?;
         let Some(slot) = self.server.clients.get_mut(client) else {

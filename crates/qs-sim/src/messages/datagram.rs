@@ -61,7 +61,7 @@ impl ServerCall<'_, '_, '_> {
     /// Hexen II's server prepares as its own (H2-13.10).
     pub(super) fn client_datagram(&mut self, id: ClientId) -> Result<Vec<u8>, RunError> {
         let client = id.edict();
-        let datagram = self.server.messages.sizes().datagram;
+        let datagram = self.server.messages.sizes.datagram;
         let mut msg = self.server.messages.message(datagram, Overflow::Fatal);
         msg.write_byte(SVC_TIME);
         msg.write_float(double_to_float(self.clock()));

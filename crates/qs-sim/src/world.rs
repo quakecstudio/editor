@@ -347,14 +347,10 @@ impl World {
             // Host_ServerFrame (NET-1.2): frametime, the datagram cleared, then the clients'
             // moves, then the physics, then the messages.
             call.set_global("frametime", Slot::from_f32(double_to_float(frametime)));
-            call.server.messages.datagram.clear();
-            for client in call.server.clients.iter_mut() {
-                client.datagram.clear();
-                client.datagram.reset_overflow();
+            // FTEBI-24.13: FTE has emptied the datagrams after it sent them.
+            if !call.server.builtins.engine().profile.starts_as_fte() {
+                call.server.clear_datagrams();
             }
-            // `qc-builtins` counts the datagram's bytes beside the sim's (NET-5.1): it
-            // empties with it.
-            call.server.builtins.engine_mut().buffers.unreliable = 0;
         }
         // PHYS-10.7: `SV_CheckForNewClients`, each client asking to connect in slot order.
         for id in self.maxplayers().ids() {
@@ -402,6 +398,9 @@ impl World {
         call.send_client_messages().map_err(WorldError::Frame)?;
         // The reliable datagram went out with the messages (NET-1.4).
         call.server.builtins.engine_mut().buffers.reliable = 0;
+        if call.server.builtins.engine().profile.starts_as_fte() {
+            call.server.clear_datagrams();
+        }
         Ok(())
     }
 

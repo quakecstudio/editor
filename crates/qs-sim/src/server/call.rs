@@ -166,6 +166,16 @@ impl Vm<'_, '_, '_> {
         self.parm(n).as_f32()
     }
 
+    /// Parameter `n` as a value of two slots, the low half first.
+    pub(crate) fn parm_wide(&self, n: u16) -> u64 {
+        let first = ofs_parm(n).map_or(0, i32::from);
+        let [low, high] = [first, first.saturating_add(1)].map(|slot| {
+            let half = self.machine_view().global(slot).map_or(0, Slot::as_i32);
+            u64::from(half.cast_unsigned())
+        });
+        low | high << u32::BITS
+    }
+
     /// Parameter `n` as a vector, `G_VECTOR`.
     pub(crate) fn parm_vector(&self, n: u16) -> [f32; 3] {
         let first = ofs_parm(n).map_or(0, i32::from);
@@ -342,6 +352,12 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
     /// The int, function or entity value of field `name` of the progs, 0 when it has none.
     pub(crate) fn progs_raw(&self, n: usize, name: &str) -> i32 {
         self.progs_field(n, name).map_or(0, Slot::as_i32)
+    }
+
+    /// The dimensions that field `name` of edict `n` says, a bit each.
+    pub(crate) fn dimension(&self, n: usize, name: &str) -> i32 {
+        let field = self.progs_field(n, name);
+        field.map_or(FteBody::DIMENSIONS, |slot| float_to_int(slot.as_f32()))
     }
 
     /// Vector field `name` of the progs, 0 when it has none.
@@ -689,12 +705,10 @@ impl Host for ServerCall<'_, '_, '_> {
     fn fte_body(&self, n: usize) -> FteBody {
         let field = |name| self.progs_field(n, name);
         let float = |name| field(name).map_or(0.0, Slot::as_f32);
-        let dimension =
-            |name| field(name).map_or(FteBody::DIMENSIONS, |slot| float_to_int(slot.as_f32()));
         FteBody {
             skin: self.float(n, "skin"),
-            dimension_solid: dimension("dimension_solid"),
-            dimension_hit: dimension("dimension_hit"),
+            dimension_solid: self.dimension(n, "dimension_solid"),
+            dimension_hit: self.dimension(n, "dimension_hit"),
             hitcontentsmaski: field("hitcontentsmaski").map_or(0, Slot::as_i32),
             dphitcontentsmask: float("dphitcontentsmask"),
             hull: float("hull"),

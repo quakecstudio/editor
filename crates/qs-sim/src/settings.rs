@@ -578,7 +578,7 @@ type Settings = &'static [(&'static str, &'static str)];
 /// The settings that FTE's host has whatever the game, each with FTE's first value (FTEBI-2.1,
 /// FTEBI-2.7). Its console, its choice of a program (FTEBI-53.2, FTEBI-53.6) and its builtins
 /// read some of them, and a program can ask for any.
-const FTE_SETTINGS: [(&str, &str); 117] = [
+const FTE_SETTINGS: [(&str, &str); 119] = [
     ("_pext_infoblobs", "0"),
     ("_pext_vrinputs", "0"),
     ("addon0", ""),
@@ -642,6 +642,7 @@ const FTE_SETTINGS: [(&str, &str); 117] = [
     ("pr_imitatemvdsv", "0"),
     ("pr_maxedicts", "131072"),
     ("pr_no_parsecommand", "0"),
+    ("pr_nonetaccess", "0"),
     ("pr_overridebuiltins", "1"),
     ("pr_sourcedir", "src"),
     ("pr_tempstringsize", "4096"),
@@ -686,6 +687,7 @@ const FTE_SETTINGS: [(&str, &str); 117] = [
     ("sv_progs", ""),
     ("sv_pushplayers", "0"),
     ("sv_readonlyworld", "1"),
+    ("sv_reliable_sound", "0"),
     ("sv_sound_land", "demon/dland2.wav"),
     ("sv_sound_watersplash", "misc/h2ohit1.wav"),
     ("sv_specprint", "3"),

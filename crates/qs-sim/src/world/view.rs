@@ -10,7 +10,6 @@ use qs_units::Vec3;
 
 use super::World;
 use crate::clients::ClientId;
-use crate::physics::Sound;
 
 /// What an entity in use shows: its model and where and how it stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,11 +108,6 @@ impl World {
             .iter()
             .filter(|style| style.is_some())
             .count()
-    }
-
-    /// The sounds the server has started since the last call, oldest first.
-    pub fn take_sounds(&mut self) -> Vec<Sound> {
-        core::mem::take(&mut self.server.sounds)
     }
 
     /// Every entity in use that has a model, the world first.

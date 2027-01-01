@@ -44,6 +44,7 @@ pub use table::Function;
 pub use value::EntityWords;
 pub use vectors::{Axes, MeshSigns, change_yaw};
 
+pub use crate::printf::convert::general;
 use crate::table as builtin;
 
 /// QuakeWorld's builtin that takes a number that two builtins ask for (FTEBI-1.2).

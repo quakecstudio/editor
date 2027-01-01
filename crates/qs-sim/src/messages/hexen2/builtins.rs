@@ -19,6 +19,7 @@ use super::{ABSLIGHT_STEPS, BYTE, SCALE_STEPS};
 use crate::ClientId;
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, PARM5};
 use crate::clients::Lifecycle;
+use crate::messages::builtins::SoundStart;
 use crate::protocol::hexen2::{
     SND_OVERFLOW, SVC_END_EFFECT, SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3,
     SVC_PARTICLE4, SVC_PLAQUE, SVC_RAINEFFECT, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT,
@@ -62,17 +63,19 @@ pub(crate) enum Particles {
 impl ServerCall<'_, '_, '_> {
     /// `sound(e, chan, samp, vol, atten)`'s bytes, `SV_StartSound` (H2-13.16): `SND_OVERFLOW`
     /// and the number less 256 for a sound past 255; `misc/null.wav` stops the channel.
-    pub(crate) fn hexen2_sound(&mut self) {
-        let ent = self.edict_of(self.vm.parm_raw(PARM0));
-        let channel = float_to_int(self.vm.parm_float(PARM1));
-        let sample = self.string_text(self.vm.parm_raw(PARM2));
+    pub(crate) fn hexen2_sound(&mut self, sound: &SoundStart) {
+        let SoundStart {
+            entity: ent,
+            channel,
+            ref sample,
+            volume,
+            attenuation,
+        } = *sound;
         if sample.eq_ignore_ascii_case(H2_NULL_SOUND) {
             self.hexen2_channel_sound(ent, channel, ChannelSound::Stop);
             return;
         }
-        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE);
-        let attenuation = self.vm.parm_float(PARM4);
-        let name = String::from_utf8_lossy(&sample).into_owned();
+        let name = String::from_utf8_lossy(sample).into_owned();
         let Some(mut sound_num) = self
             .server
             .builtins

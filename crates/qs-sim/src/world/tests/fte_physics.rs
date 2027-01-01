@@ -7,7 +7,7 @@ use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 
 use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::host::on_fteqw;
-use super::{Running, compile_for_fteqw, entity};
+use super::{Running, compile_for_fteqw, entity, unlisted};
 use crate::rerelease::BuiltinTable;
 use crate::world::quakeworld::tests::{checked_models, quake_world_progs_with, settled_with};
 use crate::{LoadOptions, MaxPlayers, World};
@@ -51,12 +51,6 @@ const TICKER: usize = 2;
 
 fn console(run: &Running) -> String {
     String::from_utf8_lossy(&run.world.server.console_out).into_owned()
-}
-
-/// The sounds that `run` started.
-fn samples(run: &mut Running) -> Vec<String> {
-    let sounds = run.world.take_sounds();
-    sounds.into_iter().map(|sound| sound.sample).collect()
 }
 
 /// The entity whose `frags` are 7.
@@ -157,9 +151,7 @@ fn hexen2s_pushable_things_stand_and_fall() {
         run.frames(20, 0.1).unwrap();
         let on_ground = run.world.float(marked(&run.world), "flags") >= 512.0;
         assert!(on_ground);
-        let landed = samples(&mut run);
-        let landed = landed.iter().filter(|name| *name == "thud.wav").count();
-        assert_eq!(landed, landing);
+        assert_eq!(unlisted(&run, "thud.wav"), landing);
     }
 }
 
@@ -274,11 +266,7 @@ fn settings_name_the_sounds_of_movers() {
     ] {
         let mut run = level(source, with_settings(&[(name, sample)]));
         run.frames(5, 0.1).unwrap();
-        let found = samples(&mut run);
-        let found = found
-            .iter()
-            .filter(|found| *found == sample || found.is_empty());
-        assert_eq!(found.count(), expected, "{name} {sample:?}");
+        assert_eq!(unlisted(&run, sample), expected, "{name} {sample:?}");
     }
 }
 

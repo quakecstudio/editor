@@ -24,11 +24,12 @@ use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float}
 use qs_units::Vec3;
 
 use super::{BIT_MASK, BYTE_SHIFT, Baseline, MAX_LIGHTSTYLES, ORIGIN_TOLERANCE, Vis};
-use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4};
+use crate::builtins::{PARM0, PARM1, PARM2, PARM3};
 use crate::clients::connection::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
 use crate::clients::connection::{NetAdr, Shown};
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Link, NO_PING, Role};
 use crate::collision::Solid;
+use crate::messages::builtins::SoundStart;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::player::motion::PLAYER_FEET;
 use crate::pmove::MoveCmd;
@@ -763,7 +764,7 @@ impl ServerCall<'_, '_, '_> {
                 let text = self.joined_text(0);
                 self.con_printf(&text)
             }
-            SOUND => self.start_sound_quakeworld(),
+            SOUND => self.start_sound_quakeworld(&self.called_sound()),
             // `qc-builtins` counted it in the signon buffer: the sound was precached.
             AMBIENTSOUND if self.server.builtins.engine().buffers.signon != signon_before => {
                 self.ambientsound_quakeworld();
@@ -996,13 +997,15 @@ impl ServerCall<'_, '_, '_> {
     /// buffer multicast from the entity's origin, a brush entity's centre, to the clients that
     /// may hear it, or to every client and reliably for a channel with 8 set or with `sv_phs`
     /// 0.
-    fn start_sound_quakeworld(&mut self) -> Result<(), RunError> {
-        let ent = self.edict_of(self.vm.parm_raw(PARM0));
-        let channel = float_to_int(self.vm.parm_float(PARM1));
-        let sample = self.string_text(self.vm.parm_raw(PARM2));
-        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE);
-        let attenuation = self.vm.parm_float(PARM4);
-        let name = String::from_utf8_lossy(&sample).into_owned();
+    pub(super) fn start_sound_quakeworld(&mut self, sound: &SoundStart) -> Result<(), RunError> {
+        let SoundStart {
+            entity: ent,
+            channel,
+            ref sample,
+            volume,
+            attenuation,
+        } = *sound;
+        let name = String::from_utf8_lossy(sample).into_owned();
         let sound_num = self
             .server
             .builtins
@@ -1012,7 +1015,7 @@ impl ServerCall<'_, '_, '_> {
             .and_then(|i| i32::try_from(i).ok());
         let Some(sound_num) = sound_num else {
             let mut text = b"SV_StartSound: ".to_vec();
-            text.extend_from_slice(&sample);
+            text.extend_from_slice(sample);
             text.extend_from_slice(b" not precacheed\n");
             return self.con_printf(&text);
         };

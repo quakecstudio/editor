@@ -420,7 +420,8 @@ impl Flags {
 }
 
 /// `%g` of `value`, with no flags and the usual precision.
-pub(crate) fn general(value: f64) -> String {
+#[must_use]
+pub fn general(value: f64) -> String {
     let sign = if value.is_sign_negative() { "-" } else { "" };
     let digits = if value.is_nan() {
         "nan".to_owned()

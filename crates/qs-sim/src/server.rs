@@ -15,7 +15,6 @@ use crate::clients::Clients;
 use crate::collision::Collision;
 use crate::debug::Debugger;
 use crate::messages::{FteLevel, ServerMessages, Vis};
-use crate::physics::Sound;
 use crate::physics::fteqw::FteFrames;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::physics::rules::PhysicsRules;
@@ -45,8 +44,6 @@ pub struct Server {
     pub(crate) collision: Collision,
     /// The console's aliases, newest first (PHYS-13.12).
     pub(crate) aliases: Vec<(String, String)>,
-    /// The sounds the server started, oldest first (PHYS-4.4, PHYS-5.1).
-    pub(crate) sounds: Vec<Sound>,
     /// What the server has to say, before it goes to each client (NET-1 to NET-5).
     pub(crate) messages: ServerMessages,
     /// id's table, or the rerelease's with its builtins 79 to 92 (RRE-4.2).
@@ -104,7 +101,6 @@ impl Server {
             clients,
             collision: Collision::for_profile(map, profile),
             aliases: Vec::new(),
-            sounds: Vec::new(),
             messages,
             table,
             debugger: None,
@@ -126,11 +122,23 @@ impl Server {
     /// Writes every message in `protocol` from now on, each client's too (NET-6.1); called before
     /// anything is written.
     pub(crate) fn set_protocol(&mut self, protocol: Protocol) {
-        self.messages.set_protocol(protocol);
+        let profile = self.builtins.engine().profile;
+        self.messages.set_protocol(protocol, profile);
         for slot in self.clients.iter_mut() {
             slot.message = self.messages.new_client_message();
             slot.datagram = self.messages.new_client_datagram();
         }
+    }
+
+    /// Empties what may be lost: the datagram that every client is sent, and each client's own.
+    pub(crate) fn clear_datagrams(&mut self) {
+        let clients = self.clients.iter_mut().map(|client| &mut client.datagram);
+        for datagram in clients.chain([&mut self.messages.datagram]) {
+            datagram.clear();
+            datagram.reset_overflow();
+        }
+        // `qc-builtins` counts the datagram's bytes beside the sim's (NET-5.1).
+        self.builtins.engine_mut().buffers.unreliable = 0;
     }
 
     /// QuakeWorld's `SV_FlushSignon` (QW-3.10): `qc-builtins` counts, and when it moves to a

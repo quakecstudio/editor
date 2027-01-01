@@ -105,6 +105,14 @@ impl Message {
         core::mem::take(&mut self.bytes)
     }
 
+    /// Whether `length` more bytes can be written: they fit, or the buffer may overflow.
+    pub(super) fn takes(&self, length: usize) -> bool {
+        match self.overflow {
+            Overflow::Allowed => true,
+            Overflow::Fatal => self.len().saturating_add(length) <= self.max,
+        }
+    }
+
     /// `SZ_GetSpace` then the copy: `data` appended when it fits; else an overflowing buffer
     /// is emptied, marked and takes `data`, and any other drops it (NET-1.2).
     pub fn write_bytes(&mut self, data: &[u8]) {
