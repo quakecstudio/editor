@@ -100,7 +100,10 @@ pub(crate) fn settled_with(
         files,
         LoadOptions {
             maxplayers: MaxPlayers::new(players),
-            profile: qc_progs::GameProfile::own(Game::QuakeWorld),
+            profile: match options.profile.game() {
+                Game::QuakeWorld => options.profile,
+                Game::Quake | Game::Hexen2 => qc_progs::GameProfile::own(Game::QuakeWorld),
+            },
             ..options
         },
     )

@@ -64,6 +64,14 @@ impl Vm<'_, '_, '_> {
         }
     }
 
+    /// The machine and the program it runs.
+    pub(crate) fn program(&mut self) -> (&mut Machine, &Progs<'_>) {
+        match self {
+            Self::Builtin(context) => context.program(),
+            Self::Frame { machine, progs } => (machine, progs),
+        }
+    }
+
     /// `PR_ExecuteProgram (function)`: nested in a builtin, or a run of its own in the frame.
     pub(crate) fn execute_program(
         &mut self,

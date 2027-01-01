@@ -4,7 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_findchainflags, PF_findchainfloat, PF_findchain, PF_FindFlags, PF_FindFloat, PF_FindString, PF_FindList, PF_WasFreed, PF_num_for_edict, PF_edict_for_num, PF_findradius, PF_findradius_list, PF_nextent, PF_Spawn, PF_respawnedict, PF_copyentity, PF_entityprotection, PF_touchtriggers
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, ED_Spawned, ED_CanFree, PF_Remove, PF_RemoveInstant, PF_h2spawn_temp
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, ED_Spawned, PF_Remove, PF_RemoveInstant, PF_h2spawn_temp, PF_setorigin, PF_setsize, PF_setmodel_Internal
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, ED_Alloc, ED_Free
 
 //! The builtins that find, make, copy and remove entities (FTEBI-15).
@@ -24,8 +24,6 @@ use crate::fte::{FteError, Function};
 
 /// `FL_FINDABLE_NONSOLID`.
 const FL_FINDABLE_NONSOLID: i32 = 0x4000;
-/// What the engine puts in `nextthink` of an entity it frees.
-const FREED_NEXTTHINK: f32 = -1.0;
 const CHAIN_ERROR: FteError = FteError::Refused("PF_FindChain: bad field reference");
 
 const HALF: f64 = 0.5;
@@ -95,6 +93,10 @@ impl Call<'_, '_, '_> {
                 .and_then(|entity| self.return_entity(entity)),
             Function::Respawnedict => self.respawnedict(),
             Function::Entityprotection => self.entityprotection(),
+            Function::Setorigin
+            | Function::Setsize
+            | Function::Setmodel
+            | Function::H2setPuzzleModel => return self.refuse_to_place(function),
             _ => return None,
         })
     }
@@ -173,13 +175,6 @@ impl Call<'_, '_, '_> {
     fn system_float(&self, entity: EdictNumber, field: SysField) -> f32 {
         self.system_slot(field)
             .map_or(0.0, |slot| self.slot(entity, slot).as_f32())
-    }
-
-    /// Sets the field `name` when the program declares it.
-    pub(super) fn set_named(&mut self, entity: EdictNumber, name: &str, value: Slot) {
-        if let Some(slot) = self.named_slot(name.as_bytes()) {
-            self.set_slot(entity, slot, value);
-        }
     }
 
     /// The field that parameter `n` names, `None` for one that an entity has not.
@@ -394,10 +389,14 @@ impl Call<'_, '_, '_> {
             at = entity;
             let [absmin, absmax] =
                 [SysField::Absmin, SysField::Absmax].map(|field| self.system_vector(entity, field));
-            let touches = place
-                .into_iter()
-                .zip(absmin.into_iter().zip(absmax))
-                .all(|(place, (min, max))| min <= place + radius && max >= place - radius);
+            // Linking makes a box wider, so an entity whose box is empty was never linked.
+            let touches =
+                place
+                    .into_iter()
+                    .zip(absmin.into_iter().zip(absmax))
+                    .all(|(place, (min, max))| {
+                        min < max && min <= place + radius && max >= place - radius
+                    });
             let distance = self.squared_distance(entity, place, Nearness::UnplacedBox);
             if touches && self.may_be_found(entity) && distance <= radius * radius {
                 found.push(entity);
@@ -465,57 +464,47 @@ impl Call<'_, '_, '_> {
         self.return_entity(entity)
     }
 
-    /// `ED_CanFree`: whether `entity` may be freed. One that may be is ready for it
-    /// (FTEBI-15.9).
+    /// Whether `entity` may be freed. One that may be is ready for it (FTEBI-15.9).
     fn can_free(&mut self, entity: EdictNumber) -> bool {
-        let edicts = self.context.machine_view().edicts();
-        if entity == EdictNumber::WORLD {
-            self.engine
-                .print_for_developer("cannot free world entity\n");
-            return false;
-        }
-        if entity.index() <= edicts.client_slots() {
-            self.engine.print("cannot free player entities\n");
-            return false;
-        }
-        let game = edicts.layout().game();
-        for field in [
-            SysField::Model,
-            SysField::Takedamage,
-            SysField::Modelindex,
-            SysField::Colormap,
-            SysField::Skin,
-            SysField::Frame,
-            SysField::Solid,
-        ] {
-            if let Some(slot) = self.system_slot(field) {
-                self.set_slot(entity, slot, Slot::ZERO);
-            }
-        }
-        for field in [SysField::Origin, SysField::Angles] {
-            let first = self.system_slot(field);
-            for part in 0..PROGS_VECTOR_SLOTS {
-                if let Some(slot) = first.map(|first| first.part(part)) {
-                    self.set_slot(entity, slot, Slot::ZERO);
+        let (machine, progs) = self.context.program();
+        self.engine.can_free(machine, progs, entity)
+    }
+
+    /// Why `function`, which places an entity, leaves the one it is called for as it is
+    /// (FTEBI-15.8). `None` when the builtin of the program's own game answers the call.
+    fn refuse_to_place(&mut self, function: Function) -> Option<Outcome> {
+        let entity = match self.edict(0) {
+            Ok(entity) => entity,
+            Err(error) => return Some(Err(error)),
+        };
+        let number = entity.index();
+        let is_protected = self.is_protected(entity);
+        let is_free = self.is_free(entity);
+        let message = match function {
+            Function::Setorigin if is_protected => format!("setorigin on entity {number}\n"),
+            Function::Setsize if is_free => {
+                let message = format!("setsize edict {number} was free\n");
+                match self.engine.profile.game() {
+                    Game::Hexen2 => {
+                        self.engine.print_for_developer(message);
+                        return Some(Ok(()));
+                    }
+                    Game::Quake | Game::QuakeWorld => message,
                 }
             }
-        }
-        if let Some(slot) = self.system_slot(SysField::Nextthink) {
-            self.set_slot(entity, slot, Slot::from_f32(FREED_NEXTTHINK));
-        }
-        match game {
-            Game::QuakeWorld => {
-                if let Some(slot) = self.system_slot(SysField::Classname) {
-                    self.set_slot(entity, slot, Slot::ZERO);
-                }
+            Function::Setsize if is_protected => {
+                format!("setsize on readonly entity {number}\n")
             }
-            Game::Quake | Game::Hexen2 => {}
-        }
-        for name in ["pvsflags", "SendEntity"] {
-            self.set_named(entity, name, Slot::ZERO);
-        }
-        self.engine.fte.versions.next(entity);
-        true
+            Function::Setmodel | Function::H2setPuzzleModel if is_protected => {
+                format!("setmodel edict {number} is read-only\n")
+            }
+            Function::Setmodel | Function::H2setPuzzleModel if is_free => {
+                format!("setmodel edict {number} was free\n")
+            }
+            _ => return None,
+        };
+        self.engine.print(message);
+        Some(Ok(()))
     }
 
     /// `entityprotection` (FTEBI-15.8).

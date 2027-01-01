@@ -34,10 +34,12 @@ float(entity ent) num_for_edict = #0;
 float(entity e, string s, optional float offset) parseentitydata = #0;
 void(string text,...) print = #0;
 float(float fieldnum, entity ent, string s) putentityfieldstring = #0;
+void(entity e) makestatic = #0;
 void(entity) remove = #0;
 void(entity e) removeinstant = #0;
 entity(float entnum, optional __out float wasspawned) respawnedict = #0;
 void(entity ent, vector neworg) setorigin = #0;
+void(entity e, string m) setmodel = #0;
 void(entity e, vector min, vector max) setsize = #0;
 entity() spawn = #0;
 float(string) strlen = #0;
@@ -367,6 +369,38 @@ void() more_places =
 	remove(a); remove(b); remove(c);
 };
 
+void() refused =
+{
+	local entity e;
+	local entity *list;
+	local int before, after;
+	local float n, drawn;
+	print("refused\n");
+	// FTEBI-15.8: what places an entity leaves a protected one, and a free one, as it is
+	n = 2980; e = respawnedict(n);
+	setsize(e, '-1 -1 -1', '1 1 1'); setorigin(e, '10 20 30'); entityprotection(e, 1);
+	setorigin(e, '1 2 3'); setsize(e, '-5 -5 -5', '5 5 5'); setmodel(e, "");
+	print(vtos(e.origin), vtos(e.mins), vtos(e.maxs), "\n");
+	entityprotection(e, 0); setorigin(e, '1 2 3'); setsize(e, '-5 -5 -5', '5 5 5');
+	print(vtos(e.origin), vtos(e.mins), vtos(e.maxs), "\n");
+	remove(e); setsize(e, '-2 -2 -2', '2 2 2'); setmodel(e, ""); print(vtos(e.mins), "\n");
+	// FTEBI-15.9: an entity that is made static is freed as `remove` frees it
+	e = respawnedict(n); drawn = e.uniquespawnid; e.pvsflags = 3; e.nextthink = 5; e.solid = 1;
+	makestatic(e); line(wasfreed(e)); line(e.pvsflags); line(e.nextthink); line(e.solid);
+	makestatic(e); makestatic(world); line(wasfreed(world));
+	e = respawnedict(n); line(e.uniquespawnid - drawn);
+	// FTEBI-16.7: fields that a new entity has another value in, at 0
+	quoted(getentityfieldstring(findentityfield("drawflags"), e)); e.drawflags = 0;
+	quoted(getentityfieldstring(findentityfield("drawflags"), e)); e.drawflags = 1;
+	quoted(getentityfieldstring(findentityfield("drawflags"), e)); e.dimension_solid = 0;
+	quoted(getentityfieldstring(findentityfield("dimension_solid"), e));
+	// FTEBI-15.6: an entity that was never put into the map is not in the list
+	list = findradius_list('0 0 0', 64, before); e.solid = 1;
+	list = findradius_list('0 0 0', 64, after); print(itos(after - before), "\n");
+	setorigin(e, '0 0 0'); list = findradius_list('0 0 0', 64, after); print(itos(after - before), "\n");
+	remove(e);
+};
+
 void() last =
 {
 	local float was;
@@ -381,6 +415,6 @@ void() test =
 {
 	cvar_set("developer", "0");
 	found(); lists(); near(); lives(); touching(); reflected(); texts();
-	more_values(); more_texts(); more_places(); last();
+	more_values(); more_texts(); more_places(); refused(); last();
 	cvar_set("developer", "1");
 };

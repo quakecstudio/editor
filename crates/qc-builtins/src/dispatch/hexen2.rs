@@ -400,8 +400,7 @@ impl BaseBuiltins {
         let model_value = read_field(context, number, SysField::Model)?.as_i32();
         let _model = self.engine.resolve_string(context, model_value)?;
         self.write_bytes(context, MessageDest::Init, H2_MAKESTATIC_BYTES)?;
-        let now = self.engine.clock;
-        context.machine().edicts_mut().free(number, now);
+        self.free_entity(context, number);
         Ok(())
     }
 

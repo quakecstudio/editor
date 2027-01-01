@@ -330,13 +330,11 @@ impl Values<'_, '_> {
     }
 
     /// The fields of the program that have a name, in its order (FTEBI-16.1).
-    pub(crate) fn fields(&self) -> Vec<(Vec<u8>, Def)> {
-        let name = |def: &Def| self.machine.string(self.progs, def.s_name);
+    pub(crate) fn fields(&self) -> impl Iterator<Item = (Cow<'_, [u8]>, Def)> {
         let fields = self.progs.field_defs().iter();
         fields
-            .filter_map(|def| Some((name(&def)?.into_owned(), def)))
+            .filter_map(|def| Some((self.machine.string(self.progs, def.s_name)?, def)))
             .filter(|(name, _)| !name.is_empty())
-            .collect()
     }
 
     /// The field that a program names `name`.
@@ -643,7 +641,11 @@ impl Values<'_, '_> {
     /// (FTEBI-16.5).
     pub(crate) fn entity_text(&mut self, number: EdictNumber) -> Vec<u8> {
         let mut out = b"{\n".to_vec();
-        for (name, def) in self.fields() {
+        let fields: Vec<_> = self
+            .fields()
+            .map(|(name, def)| (name.into_owned(), def))
+            .collect();
+        for (name, def) in fields {
             let is_component = name.len() > 2 && matches!(&*name, [.., b'_', b'x'..=b'z']);
             let etype = FteType::of(def);
             let value = self.field(number, def);
@@ -673,9 +675,8 @@ impl Values<'_, '_> {
         let class = self.field(number, class).int();
         let class = self.text_of(class);
         self.fields()
-            .into_iter()
             .filter(|(_, other)| other.ofs == def.ofs)
-            .map(|(name, _)| name)
+            .map(|(name, _)| name.into_owned())
             .find(|name| {
                 name.strip_prefix(class.as_slice())
                     .is_some_and(|rest| rest.starts_with(b":"))

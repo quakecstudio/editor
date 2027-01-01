@@ -15,6 +15,7 @@ pub(crate) mod buffers;
 mod error;
 pub(crate) mod extensions;
 pub(crate) mod files;
+mod free;
 pub(crate) mod funstring;
 pub(crate) mod guarded;
 pub(crate) mod hash;

@@ -170,8 +170,7 @@ impl BaseBuiltins {
         };
         self.write_bytes(context, MessageDest::Init, BUILTIN_MAKESTATIC_BYTES)?;
         // BUILTIN-12.8: then frees e (EDICT-7.5).
-        let now = self.engine.clock;
-        context.machine().edicts_mut().free(number, now);
+        self.free_entity(context, number);
         Ok(())
     }
 }

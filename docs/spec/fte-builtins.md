@@ -395,7 +395,8 @@ as C's conversion to a `size_t` gives on id's machine.
 **Source:** `common/pr_bgcmd.c`, `PF_FindString`, `PF_FindFlags`, `PF_FindFloat`, `PF_FindList`, `PF_findchain`,
 `PF_findchainflags`, `PF_findchainfloat`, `PF_findradius`, `PF_findradius_list`, `PF_nextent`, `PF_Spawn`,
 `PF_respawnedict`, `PF_WasFreed`, `PF_num_for_edict`, `PF_edict_for_num`, `PF_copyentity`, `PF_entityprotection`,
-`PF_touchtriggers`; `server/pr_cmds.c`, `ED_Spawned`, `ED_CanFree`, `PF_Remove`, `PF_RemoveInstant`; `qclib/pr_edict.c`,
+`PF_touchtriggers`; `server/pr_cmds.c`, `ED_Spawned`, `ED_CanFree`, `PF_Remove`, `PF_RemoveInstant`, `PF_makestatic`,
+`PF_setorigin`, `PF_setsize`, `PF_setmodel_Internal`; `server/sv_user.c`, `SV_SetUpClientEdict`; `qclib/pr_edict.c`,
 `ED_Alloc`, `ED_AllocIndex`, `ED_Free`.
 
 - **FTEBI-15.1** A new entity takes the first number that is free, when either of these holds:
@@ -407,7 +408,8 @@ as C's conversion to a `size_t` gives on id's machine.
   is none, the server ends with `ED_Alloc: no free edicts (max is %i)`.
 - **FTEBI-15.2** A new entity's fields are 0 but for these, where the program declares them. The four `dimension_`
   fields are the global `dimension_default`, or 255 without it. `drawflags` is 96, but not in Hexen II. `Version` and
-  `uniquespawnid` count the entities that had its number.
+  `uniquespawnid` count the entities that had its number. A player's entity starts with the same when the player
+  enters the game.
 - **FTEBI-15.3** `find`, `findfloat` and `findflags` give the first entity after another whose field matches, or the
   world. Texts match when they are the same byte for byte, numbers when their bits are, and flags when any bit is in
   both. `find` with an empty text finds a field that is not set. A field that no entity has is an error.
@@ -421,18 +423,21 @@ as C's conversion to a `size_t` gives on id's machine.
   box. With `sv_gameplayfix_findradiusdistancetobox` it measures to the nearest point of the box. It passes over an
   entity that is not solid and has not flag 16384, but not with `sv_gameplayfix_blowupfallenzombies`. `findradius_list`
   gives an array of those that also touch the box of the radius. It measures from the box as if it stood at the map's
-  origin. FTE's array is in the order of its area grid, and ours is by number.
+  origin. It passes over an entity that was never linked into the map. FTE's array is in the order of its area grid, and
+  ours is by number.
 - **FTEBI-15.7** `respawnedict` clears the entity of a number and makes it new, whether it was free or not. It writes
   whether it was in use into its second parameter. The numbers below it that were never used become free. A number past
   the most is an error that ends the server.
 - **FTEBI-15.8** `entityprotection` with 1 makes an entity one that no statement and no builtin may write, and with 0
   one that they may. Any other number changes nothing. It gives the number back. Without it, only the world is
-  protected, once the map has started.
+  protected, once the map has started. `setorigin`, `setsize` and `setmodel` leave a protected entity as it is, and the
+  console says so. `setsize` and `setmodel` do the same with a free one. In Hexen II only a developer hears that
+  `setsize` had a free one.
 - **FTEBI-15.9** `remove` frees an entity. It clears what id's `ED_Free` clears (EDICT-7.1), and `pvsflags` and
   `SendEntity`. The entity keeps its other fields, but QuakeWorld's server clears its `classname` too, and with
   `pr_imitatemvdsv` its `health` and `impulse`. `removeinstant` does the same, but the number may be taken again at
-  once. The world and the entities of players are never freed. That holds for the entities of a map too, so the world
-  stays when the program has no `worldspawn`.
+  once. `makestatic` frees its entity as `remove` does. The world and the entities of players are never freed. That
+  holds for the entities of a map too, so the world stays when the program has no `worldspawn`.
 - **FTEBI-15.10** `copyentity` copies every field of an entity to another, or to a new one without a second parameter,
   and links it. It gives that entity. An entity that is free or protected is an error.
 - **FTEBI-15.11** `touchtriggers` links an entity, `self` without a parameter, and runs the `touch` of the triggers that
@@ -475,7 +480,7 @@ as C's conversion to a `size_t` gives on id's machine.
   is no text, else 0. A text that ends before the `}` is where FTE's server stops. Ours prints the reason and gives 0.
 - **FTEBI-16.7** `getentityfieldstring` gives the text of a field, and the null string for one that is not set. It tests
   only the first part of a vector, so `'0 2 3'` counts as not set. For a double, it tests the first half. A `drawflags`
-  of 96, a `dimension_` field of 255 and `uniquespawnid` count as not set too.
+  of 96, a `dimension_` field of 255 and `uniquespawnid` count as not set too, and so does 0 in any of them.
 - **FTEBI-16.8** `coredump` writes the file `core.txt` with the functions that run, the globals that a saved game keeps
   and every entity. The values of locals are the ones that they have now. FTE takes a caller's from the wrong place of
   its stack. A global that holds the function of its own name, or none, is left out. FTE writes one that holds none
@@ -490,7 +495,8 @@ The first parameter of these builtins is a program's number. The game's own is 0
 the first program that has the name, and -3 the last. A game has one program here.
 
 - **FTEBI-19.1** The name of a function may start with a program's number and a `:`, which counts instead of the
-  parameter. A number over 64 is also said on the console: `Progsnum 65 out of bounds`.
+  parameter. A number over 64 is also said on the console: `Progsnum 65 out of bounds`. When the global of the
+  function's name holds no function, there is no function of that name.
 - **FTEBI-19.2** `externvalue` gives the global that the joined parameters after the first name, or its address when
   they start with `&`. When there is no such global it gives the function of that name, or 0. For globals, -3 is no
   program.

@@ -154,11 +154,14 @@ impl SpawnHost for Spawner<'_, '_> {
     }
 
     fn free(&mut self, edict: EdictNumber) {
+        let engine = self.world.server.builtins.engine_mut();
         // FTEBI-15.9: FTE never frees the world, even when the program has no `worldspawn`.
-        if edict == EdictNumber::WORLD && self.world.profile().runs_fte_vm() {
+        if engine.profile.runs_fte_vm()
+            && !engine.can_free(&mut self.world.machine, self.progs, edict)
+        {
             return;
         }
-        let clock = self.world.server.builtins.engine().clock;
+        let clock = engine.clock;
         // WORLD-8.3: ED_Free unlinks; NET-6.8: "reset alpha for next entity".
         self.world.server.collision.unlink(edict.index());
         self.world

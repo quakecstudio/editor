@@ -82,6 +82,9 @@ void() externs =
 	callfunction(3, 4, "0:sum");
 	// FTEBI-14.3: the function that the global holds now
 	callfunction("changed"); externset(0, other_one, "changed"); callfunction("changed"); line(isfunction("changed"));
+	// FTEBI-19.1: a global that holds no function counts as none
+	externset(0, __NULL__, "changed"); line(isfunction("changed")); callfunction("changed");
+	externcall(0, "changed", 1, 2, 3, 4, 5); line(externvalue(0, "changed") == __NULL__);
 };
 
 void() watches =

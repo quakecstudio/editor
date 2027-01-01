@@ -244,18 +244,7 @@ impl Server {
             // clients, which ED_Free never sees and stay linked.
             REMOVE => {
                 self.builtins.call(number, context)?;
-                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                let freed = Vm::Builtin(context)
-                    .machine_view()
-                    .edicts()
-                    .is_free(EdictNumber::new(ent))
-                    == Some(true);
-                if freed {
-                    self.collision.unlink(ent);
-                    // NET-6.8: ED_Free resets the alpha.
-                    self.messages.set_alpha(ent, EntAlpha::DEFAULT);
-                }
-                Ok(())
+                self.unlink_freed(context)
             }
             MAKESTATIC => {
                 // NET-5.1: the static's bytes are read before `qc-builtins` frees the edict.
@@ -275,10 +264,7 @@ impl Server {
                         self.messages.signon.write_bytes(&bytes);
                     }
                 }
-                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                self.collision.unlink(ent);
-                self.messages.set_alpha(ent, EntAlpha::DEFAULT);
-                Ok(())
+                self.unlink_freed(context)
             }
             PRECACHE_MODEL | PRECACHE_MODEL2 => self.precache_model(number, context),
             // NET-5.1: the bytes of the builtins that write to the client, beside the
@@ -662,6 +648,18 @@ impl Builtins for Server {
     }
 }
 
+impl Server {
+    /// `ED_Free`'s part outside the program, for the entity that parameter 0 names: when the builtin
+    /// freed it, it leaves the map (WORLD-8.3) and has no alpha (NET-6.8).
+    fn unlink_freed(&mut self, context: &mut Context<'_, '_>) -> Result<(), RunError> {
+        let entity = EdictNumber::new(Vm::Builtin(context).parm_edict(PARM0)?);
+        if context.machine_view().edicts().is_free(entity) == Some(true) {
+            self.unlink(entity);
+        }
+        Ok(())
+    }
+}
+
 impl FteHost for Server {
     fn base(&mut self) -> &mut BaseBuiltins {
         &mut self.builtins
@@ -682,6 +680,8 @@ impl FteHost for Server {
 
     fn unlink(&mut self, entity: EdictNumber) {
         self.collision.unlink(entity.index());
+        // NET-6.8: the next entity of the number has no alpha.
+        self.messages.set_alpha(entity.index(), EntAlpha::DEFAULT);
     }
 
     fn reads_messages(&self, entity: EdictNumber) -> bool {

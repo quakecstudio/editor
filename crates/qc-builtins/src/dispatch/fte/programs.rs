@@ -51,7 +51,8 @@ impl Call<'_, '_, '_> {
         });
         let held = held.and_then(|def| i32::try_from(def.ofs).ok());
         let held = held.and_then(|slot| self.context.machine_view().global(slot).ok());
-        Some(held.map_or(found, Slot::as_i32))
+        // A global that holds none counts as no function.
+        Some(held.map_or(found, Slot::as_i32)).filter(|function| *function != 0)
     }
 
     /// `PR_FindGlobal`: the global `name` of program `program` (FTEBI-19.2).

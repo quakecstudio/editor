@@ -47,7 +47,7 @@ impl Call<'_, '_, '_> {
     pub(super) fn entity_texts(&mut self, function: Function) -> Option<Outcome> {
         Some(match function {
             Function::Numentityfields => {
-                let count = self.values().fields().len();
+                let count = self.values().fields().count();
                 self.return_float(int_to_float(i32::try_from(count).unwrap_or(i32::MAX)))
             }
             Function::Findentityfield => self.findentityfield(),
@@ -73,7 +73,9 @@ impl Call<'_, '_, '_> {
         let Ok(place) = usize::try_from(place) else {
             return Ok(None);
         };
-        Ok(self.values().fields().into_iter().nth(place))
+        let values = self.values();
+        let field = values.fields().nth(place);
+        Ok(field.map(|(name, def)| (name.into_owned(), def)))
     }
 
     fn findentityfield(&mut self) -> Outcome {
@@ -81,8 +83,7 @@ impl Call<'_, '_, '_> {
         let place = self
             .values()
             .fields()
-            .iter()
-            .position(|(name, _)| *name == wanted);
+            .position(|(name, _)| *name == *wanted);
         let place = i32::try_from(place.unwrap_or(0)).unwrap_or(0);
         self.return_float(int_to_float(place))
     }
@@ -117,16 +118,16 @@ impl Call<'_, '_, '_> {
             clippy::float_cmp_const,
             reason = "spec FTEBI-16.7: FTE tests the float for this number"
         )]
-        let is_first = match name.as_slice() {
+        let has_first = match name.as_slice() {
             b"drawflags" => value.float() == DRAWFLAGS,
             b"uniquespawnid" => true,
             b"dimension_solid" | b"dimension_hit" | b"dimension_see" | b"dimension_seen" => {
                 value.float() == DIMENSION
             }
-            // The other fields only by their first slot, whatever their type.
-            _ => value.int() == 0,
+            _ => false,
         };
-        if is_first {
+        // Any field counts as not set by its first slot, whatever its type.
+        if has_first || value.int() == 0 {
             return self.return_int(0);
         }
         let text = self.values().text(FteType::of(def), value);

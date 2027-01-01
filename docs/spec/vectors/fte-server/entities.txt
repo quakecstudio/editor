@@ -235,6 +235,28 @@ more places
 1 7 2 1 1 7 2 1 1 7 2 1 1 7 1 1 1 7 1 1 1 7 1 1
 0 0
 \'3000.000000 0.000000 0.000000\'
+refused
+setorigin on entity 2980
+setsize on readonly entity 2980
+setmodel edict 2980 is read-only
+\'10.000000 20.000000 30.000000\'\'-1.000000 -1.000000 -1.000000\'\'1.000000 1.000000 1.000000\'
+\'1.000000 2.000000 3.000000\'\'-5.000000 -5.000000 -5.000000\'\'5.000000 5.000000 5.000000\'
+setsize edict 2980 was free
+setmodel edict 2980 was free
+\'-5.000000 -5.000000 -5.000000\'
+1
+0
+-1
+0
+Tried to free free entity within refused
+0
+1
+[]
+[]
+[1]
+[]
+0
+1
 last
 3000
 0

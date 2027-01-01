@@ -7,10 +7,13 @@ use std::rc::Rc;
 
 use qc_builtins::system::{Host, MemorySystem, System};
 use qc_edict::EdictNumber;
-use qc_progs::Progs;
+use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 
+use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::host::on_fteqw;
 use super::{Running, compile_for_fteqw, entity, ledge, quake_on, running_from};
+use crate::protocol::EntAlpha;
+use crate::world::quakeworld::tests::{checked_models, quake_world_progs_with, settled_with};
 use crate::{LoadOptions, MaxPlayers, WorldError};
 
 /// What the programs call.
@@ -132,6 +135,18 @@ fn a_protected_entity_is_not_written() {
             "PF_entityprotection: entity is free",
         ),
         ("remove(nextent(world));", "cannot free player entities"),
+        ("makestatic(nextent(world));", "cannot free player entities"),
+        (
+            "cvar_set(\"developer\", \"1\"); makestatic(world);",
+            "cannot free world entity",
+        ),
+        // The map has started, so the world is protected.
+        ("setorigin(world, '1 2 3');", "setorigin on entity 0\n"),
+        (
+            "setsize(world, '0 0 0', '1 1 1');",
+            "setsize on readonly entity 0\n",
+        ),
+        ("setmodel(world, \"\");", "setmodel edict 0 is read-only\n"),
         (
             "entityprotection(world, 0); world.t_float = 1; eprint(world);",
             "\"t_float\" \"1\"",
@@ -244,7 +259,7 @@ fn a_bot_knows_no_extension() {
          void() ticker = {{ self.think = call; self.nextthink = time + 1; }};\n"
     );
     let options = LoadOptions {
-        profile: quake_on(qc_progs::Engine::Fteqw),
+        profile: quake_on(Engine::Fteqw),
         maxplayers: MaxPlayers::new(2),
         ..LoadOptions::default()
     };
@@ -375,6 +390,107 @@ fn a_removed_entity_is_out_of_the_map() {
     assert_eq!(run.world.float(2, "health"), 1.0);
 }
 
+// spec FTEBI-15.2: a player's entity starts as any other, before the program puts the player in
+#[test]
+fn a_players_entity_has_ftes_values() {
+    let source = "\
+        .float drawflags, Version, uniquespawnid, dimension_see, dimension_hit;\n\
+        void() ticker = {};\n\
+        void() PutClientInServer = { self.frags = self.dimension_see + self.dimension_hit; \
+        self.health = self.drawflags; self.ammo_nails = self.Version + self.uniquespawnid; };\n";
+    let mut run = on_fteqw(source, "", LoadOptions::default());
+    run.connect();
+    let value = |name| run.world.float(super::P, name);
+    assert_eq!(
+        ["frags", "health", "ammo_nails", "colormap"].map(value),
+        [510.0, 96.0, 2.0, 1.0]
+    );
+}
+
+// spec NET-6.8: an entity that FTE's `remove` or `makestatic` frees leaves no alpha to the next one
+#[test]
+fn a_freed_entity_leaves_no_alpha() {
+    for free in ["remove", "makestatic"] {
+        let source = format!(
+            "entity kept;\nvoid() gone = {{ {free}(kept); self.nextthink = 0; }};\n\
+             void() call = {{ kept = respawnedict(60); self.think = gone; \
+             self.nextthink = time + 0.8; }};\n"
+        );
+        let mut run = played(&source, LoadOptions::default()).unwrap();
+        let half = EntAlpha::encode(0.5);
+        run.world.server.messages.set_alpha(60, half);
+        run.frames(10, 0.1).unwrap();
+        assert_eq!(
+            run.world.server.messages.alpha(60),
+            EntAlpha::DEFAULT,
+            "{free}"
+        );
+    }
+}
+
+// spec FTEBI-15.9: QuakeWorld's server clears an entity's `classname`, and with `pr_imitatemvdsv`
+// its `health` and `impulse`
+#[test]
+fn quake_worlds_server_clears_more_of_an_entity() {
+    let source = "entity() spawn = #14;\nvoid(entity e) remove = #15;\nentity kept;\n";
+    let spawned = "kept = spawn(); kept.classname = \"x\"; kept.health = 5; kept.impulse = 6; \
+        kept.frags = 7; remove(kept);";
+    let bytes = quake_world_progs_with(spawned, source);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    for (imitates, left) in [("0", [5.0, 6.0]), ("1", [0.0, 0.0])] {
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap(),
+            settings: vec![("pr_imitatemvdsv".to_owned(), imitates.to_owned())],
+            ..LoadOptions::default()
+        };
+        let world = settled_with(&progs, 1, checked_models(), options);
+        let edicts = world.machine.edicts();
+        let freed = (0..edicts.num_edicts())
+            .find(|n| world.float(*n, "frags") > 6.0)
+            .unwrap();
+        assert_eq!(edicts.is_free(EdictNumber::new(freed)), Some(true));
+        assert_eq!(
+            ["health", "impulse"].map(|name| world.float(freed, name)),
+            left
+        );
+        assert_eq!(world.float(freed, "classname").to_bits(), 0);
+    }
+}
+
+// spec FTEBI-15.8: in Hexen II only a developer hears that `setsize` had a free entity
+// spec FTEBI-15.9: Hexen II's `makestatic` frees an entity as `remove` does
+#[test]
+fn hexen2s_free_entity_is_quietly_passed_over() {
+    let source = "void(entity e) remove = #15;\nvoid(entity e) makestatic = #69;\n\
+        .float pvsflags;\n\
+        void() ticker = { local entity e = spawn(); e.pvsflags = 3; e.frags = 7; \
+        makestatic(e); setsize(e, '0 0 0', '1 1 1'); \
+        e.health = 1 + e.pvsflags; };\n";
+    for (developer, is_said) in [("0", false), ("1", true)] {
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+            settings: vec![("developer".to_owned(), developer.to_owned())],
+            ..LoadOptions::default()
+        };
+        let entities = entity("ticker", "0 0 0", "");
+        let run = hexen2_with(&hexen2_ledge(), source, &entities, Vec::new(), options);
+        assert_eq!(
+            console(&run).contains(" was free\n"),
+            is_said,
+            "{}",
+            console(&run)
+        );
+        let count = run.world.machine.edicts().num_edicts();
+        let freed = (0..count)
+            .find(|n| run.world.float(*n, "frags") > 6.0)
+            .unwrap();
+        assert_eq!(run.world.vector(freed, "maxs"), [0.0; 3]);
+        let edicts = run.world.machine.edicts();
+        assert_eq!(edicts.is_free(EdictNumber::new(freed)), Some(true));
+        assert_eq!(run.world.float(freed, "health"), 1.0);
+    }
+}
+
 // spec FTEBI-15.9: an entity of the map that the program has no function for is freed
 #[test]
 fn an_entity_of_the_map_without_a_function_is_freed() {
@@ -384,7 +500,7 @@ fn an_entity_of_the_map_without_a_function_is_freed() {
         entity("nothing_known", "0 0 0", ""),
     ];
     let options = LoadOptions {
-        profile: quake_on(qc_progs::Engine::Fteqw),
+        profile: quake_on(Engine::Fteqw),
         ..LoadOptions::default()
     };
     let program = compile_for_fteqw(source);
