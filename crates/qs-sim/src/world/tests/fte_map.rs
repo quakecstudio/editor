@@ -349,6 +349,22 @@ fn a_program_lacks_what_it_does_not_declare() {
     assert_eq!(traced(fields, &own, ""), "passed");
 }
 
+// spec FTEBI-21.6: a setting says whether what is not solid is linked, and so is met once it is solid
+#[test]
+fn a_setting_links_what_is_not_solid() {
+    let says = "setsize(self, '-8 -8 -8', '8 8 8'); self.solid = 0; setorigin(self, '0 0 50'); \
+                self.solid = 2; line('100 0 50', '-100 0 50', 0, world); \
+                print(trace_ent == self ? \"met\" : \"passed\");";
+    let met = |setting: &str| {
+        traced(
+            "",
+            says,
+            &format!("sv_gameplayfix_nolinknonsolid {setting}\n"),
+        )
+    };
+    assert_eq!([met("1"), met("0")], ["met", "passed"]);
+}
+
 // spec FTEBI-22.2: how far a move got that began in a solid
 #[test]
 fn a_setting_says_how_far_a_stuck_move_gets() {
