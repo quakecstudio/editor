@@ -17,8 +17,9 @@ use qs_vfs::{BaseFolders, FteqwGame, HostFs, Vfs};
 use crate::world::HostState;
 use crate::{ParseRules, tokenize};
 
-/// The two names of the setting that names the server's program.
-const PROGRAM_SETTINGS: [&str; 2] = ["sv_progs", "progs"];
+/// The setting that names the server's program, and its second name.
+const PROGRAM_SETTING: &str = "sv_progs";
+const PROGRAM_SETTINGS: [&str; 2] = [PROGRAM_SETTING, "progs"];
 
 /// The files that start a game, by which FTE knows whose it is.
 const QUAKE_START: &str = "quake.rc";
@@ -123,7 +124,7 @@ impl<'a, H: HostFs> FteStart<'a, H> {
         )
     }
 
-    /// The settings that say what the game is and where (FTEBI-53.3), each name with its other one.
+    /// The settings that say what the game is and where (FTEBI-53.3).
     #[must_use]
     pub fn settings(&self) -> Vec<(String, String)> {
         let game_dir = self.files.game_dir();
@@ -133,16 +134,15 @@ impl<'a, H: HostFs> FteStart<'a, H> {
         let protocol = game.map_or_default(FteqwGame::protocol);
         let base = format!("{base}/");
         [
-            (["com_fullgamename", "fs_gamename"], title),
-            (["com_protocolname", "com_gamename"], protocol),
-            (["fs_game", "game"], folder),
-            (["fs_gamepath", "fs_gamedir"], game_dir),
-            (["fs_basepath", "fs_basedir"], base.as_str()),
-            (["fs_homepath", "fs_homedir"], base.as_str()),
+            ("com_fullgamename", title),
+            ("com_protocolname", protocol),
+            ("fs_game", folder),
+            ("fs_gamepath", game_dir),
+            ("fs_basepath", base.as_str()),
+            ("fs_homepath", base.as_str()),
         ]
-        .iter()
-        .flat_map(|(names, text)| names.map(|name| (name.to_owned(), (*text).to_owned())))
-        .collect()
+        .map(|(name, text)| (name.to_owned(), text.to_owned()))
+        .to_vec()
     }
 
     /// The program that the setting `sv_progs` names as the level loads (FTEBI-53.6): the last
@@ -150,10 +150,8 @@ impl<'a, H: HostFs> FteStart<'a, H> {
     #[must_use]
     pub fn named_program(&self, host: Option<&HostState>) -> Option<String> {
         if let Some(host) = host {
-            return PROGRAM_SETTINGS
-                .iter()
-                .find_map(|name| host.setting(name).filter(|text| !text.is_empty()))
-                .map(str::to_owned);
+            let named = host.setting(PROGRAM_SETTING);
+            return named.filter(|text| !text.is_empty()).map(str::to_owned);
         }
         let sets = self.plus_sets();
         let given = sets.iter().rev().find_map(|(_, words)| match words {

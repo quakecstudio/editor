@@ -324,10 +324,9 @@ impl<'a> Game<'a> {
     /// The game directory a loose file is read from: the search path's, else `id1` when the
     /// search path cannot be built.
     fn dir(&self) -> PathBuf {
-        self.vfs.as_ref().map_or_else(
-            || self.base.join(FS_GAMENAME),
-            |vfs| PathBuf::from(vfs.game_dir()),
-        )
+        self.vfs
+            .as_ref()
+            .map_or_else(|| self.base.join(FS_GAMENAME), Vfs::game_path)
     }
 
     /// Each level on the search path, by its name in lower case and in the names' order, with

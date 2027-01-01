@@ -675,7 +675,7 @@ mod engine_state {
     #[test]
     fn hexen2_settings_and_builtin_table() {
         let game = qc_progs::Game::Hexen2;
-        let cvars = Cvars::of(game);
+        let cvars = Cvars::of(GameProfile::own(game));
         for (name, text) in [
             ("skill", "1"),
             ("deathmatch", "0"),
@@ -691,7 +691,10 @@ mod engine_state {
         }
         assert_eq!(cvars.sets("randomclass"), Some(0));
         assert_eq!(cvars.sets("oem"), Some(0));
-        assert_eq!(Cvars::of(qc_progs::Game::Quake).text("randomclass"), None);
+        assert_eq!(
+            Cvars::of(GameProfile::own(qc_progs::Game::Quake)).text("randomclass"),
+            None
+        );
     }
 
     // spec QW-9.4: each set of a setting counts, whatever its text; QuakeWorld's settings start
@@ -699,7 +702,7 @@ mod engine_state {
     #[test]
     fn quake_world_settings_count_their_sets() {
         use crate::info::InfoTable;
-        let mut cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        let mut cvars = Cvars::of(GameProfile::own(qc_progs::Game::QuakeWorld));
         assert_eq!(cvars.text("skill"), None);
         cvars.create_server_info("hostname", "a");
         cvars.create("password", "");
@@ -763,7 +766,7 @@ mod engine_state {
         use crate::engine_state::{Cvars, LevelState, QW_MAX_MSGLEN};
         use crate::error::FatalError;
         let mut engine = EngineState::new(GameProfile::default(), "test", 0, 1);
-        engine.cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        engine.cvars = Cvars::of(GameProfile::own(qc_progs::Game::QuakeWorld));
         engine.cvars.create_server_info("teamplay", "0");
         engine.cvars.create("password", "");
         assert_eq!(engine.cvar_set("teamplay", "1"), Ok(true));
@@ -839,7 +842,7 @@ mod engine_state {
     #[test]
     fn high_characters_follow_sv_highchars() {
         use crate::info::HighChars;
-        let mut cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        let mut cvars = Cvars::of(GameProfile::own(qc_progs::Game::QuakeWorld));
         assert_eq!(cvars.high_chars(), HighChars::Filtered);
         cvars.create("sv_highchars", "0");
         assert_eq!(cvars.high_chars(), HighChars::Filtered);
@@ -4099,11 +4102,11 @@ mod bodies {
         }
     }
 
-    // spec BUILTIN-18.36: fopen reads its name as a string and its mode as an integer; a file
+    // spec BUILTIN-18.52: fopen reads its name as a string and its mode as an integer; a file
     // to read that nothing wrote opens nothing, and one to write is made
-    // spec BUILTIN-18.37: fputs joins its strings and fgets reads the line back once the file
+    // spec BUILTIN-18.53: fputs joins its strings and fgets reads the line back once the file
     // is closed, 0 at the end
-    // spec BUILTIN-18.38: whichpack names the game directory of a written file, and 0 for none
+    // spec BUILTIN-18.54: whichpack names the game directory of a written file, and 0 for none
     #[test]
     fn files_write_and_read_back() {
         let (strings, offsets) =
@@ -4156,6 +4159,26 @@ mod bodies {
         );
         let (_, f) = call(&mut engine, 112, &[Err(1.0)]);
         assert_eq!(f.return_i(), 0);
+    }
+
+    // spec BUILTIN-18.56: stov reads a number from each of the first three words, a quote being a
+    // word, and gives 0 for a word that is no number or is missing
+    #[test]
+    fn stov_reads_three_words() {
+        for (text, expected) in [
+            ("1 -2.5 3e1 4", [1.0, -2.5, 30.0]),
+            ("  7\t8 // 9", [7.0, 8.0, 0.0]),
+            ("'1 2 3'", [0.0, 1.0, 2.0]),
+            ("x 5 6y", [0.0, 5.0, 6.0]),
+            ("", [0.0; 3]),
+        ] {
+            let (strings, offsets) = string_table(&[text]);
+            let mut f = Fixture::new(117, 1, strings, 0);
+            f.builtins.engine_mut().profile = vkquake();
+            f.set_parm_i(0, offsets[0]);
+            f.run_ok(ServerState::Active);
+            assert_eq!(f.return_v(), expected, "{text}");
+        }
     }
 
     // spec BUILTIN-18.9: strzone joins its arguments into a new string that strunzone frees,

@@ -85,6 +85,16 @@ pub enum Taken {
     Kept,
 }
 
+impl Taken {
+    /// What `pr_overridebuiltins` of `cvars` says. It is 1 until something sets it.
+    pub(crate) fn of(cvars: &Cvars) -> Self {
+        match cvars.value("pr_overridebuiltins") {
+            Some(0.0) => Self::Kept,
+            Some(_) | None => Self::Replaced,
+        }
+    }
+}
+
 /// What decides a program's numbers beside its game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rules {
@@ -116,11 +126,7 @@ impl Rules {
             } else {
                 Offered::Asked
             },
-            taken: if value("pr_overridebuiltins", 1.0) == 0.0 {
-                Taken::Kept
-            } else {
-                Taken::Replaced
-            },
+            taken: Taken::of(cvars),
         }
     }
 }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use qs_pak::{Pak, PakError};
 
-use crate::zip::{Index, ZipError};
+use crate::zip::{Index, Written, ZipError};
 use crate::{HostFs, VfsError};
 
 /// Which file of an archive, in the archive's order, the first 0.
@@ -110,6 +110,15 @@ impl Archive {
         match &self.contents {
             Contents::Pak(pak) => u64::try_from(pak.entries().get(number.0)?.filelen).ok(),
             Contents::Zip(zip) => Some(zip.members().get(number.0)?.size()),
+        }
+    }
+
+    /// When the file `number` was written. A PAK does not say.
+    #[must_use]
+    pub fn written(&self, number: EntryNumber) -> Option<Written> {
+        match &self.contents {
+            Contents::Pak(_) => None,
+            Contents::Zip(zip) => Some(zip.members().get(number.0)?.written()),
         }
     }
 

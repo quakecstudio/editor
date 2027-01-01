@@ -11,20 +11,22 @@ use crate::dispatch::parms::{
     write_return_string,
 };
 use crate::error::BuiltinError;
+use crate::files::which_pack;
 use crate::strbuf::{BufferSlot, Placement, StringIndex};
 use crate::vkstrings;
 
 impl BaseBuiltins {
-    /// `fopen(name, mode)`, vkQuake's `PF_fopen` (BUILTIN-18.36): `name` through `G_STRING`
+    /// `fopen(name, mode)`, vkQuake's `PF_fopen` (BUILTIN-18.52): `name` through `G_STRING`
     /// and the mode through `(int)`, then the handle, or -1.
     pub(super) fn b_fopen(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let name = self.engine.read_parm_string(context, PARM0)?;
         let mode = read_parm_int(context, PARM1)?;
-        let handle = self.engine.files.open(cstr(&name), mode);
+        let system = self.engine.host.system();
+        let handle = self.engine.files.open(system, cstr(&name), mode);
         write_return_float(context, handle)
     }
 
-    /// `fgets(handle)`, vkQuake's `PF_fgets` (BUILTIN-18.37): the next line as a new string, or
+    /// `fgets(handle)`, vkQuake's `PF_fgets` (BUILTIN-18.53): the next line as a new string, or
     /// 0.
     pub(super) fn b_fgets(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let handle = read_parm_float(context, PARM0)?;
@@ -35,7 +37,7 @@ impl BaseBuiltins {
         write_return_string(context, value)
     }
 
-    /// `fputs(handle, s, ...)`, vkQuake's `PF_fputs` (BUILTIN-18.37): the strings from the
+    /// `fputs(handle, s, ...)`, vkQuake's `PF_fputs` (BUILTIN-18.53): the strings from the
     /// second joined (`PF_VarString (1)`), each checked, then written.
     pub(super) fn b_fputs(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let handle = read_parm_float(context, PARM0)?;
@@ -44,22 +46,22 @@ impl BaseBuiltins {
         Ok(())
     }
 
-    /// `fclose(handle)`, vkQuake's `PF_fclose` (BUILTIN-18.37).
+    /// `fclose(handle)`, vkQuake's `PF_fclose` (BUILTIN-18.53).
     pub(super) fn b_fclose(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let handle = read_parm_float(context, PARM0)?;
-        self.engine.files.close(handle);
+        self.engine.files.close(self.engine.host.system(), handle);
         Ok(())
     }
 
-    /// `whichpack(name)`, vkQuake's `PF_whichpack` (BUILTIN-18.38): the game directory of a
+    /// `whichpack(name)`, vkQuake's `PF_whichpack` (BUILTIN-18.54): the game directory of a
     /// file that exists, as a new string, or 0.
     pub(super) fn b_whichpack(
         &mut self,
         context: &mut Context<'_, '_>,
     ) -> Result<(), BuiltinError> {
         let name = self.engine.read_parm_string(context, PARM0)?;
-        let value = match self.engine.files.which_pack(cstr(&name)) {
-            Some(dir) => self.engine.strings.make(dir.to_vec()),
+        let value = match which_pack(self.engine.host.system(), cstr(&name)) {
+            Some(folder) => self.engine.strings.make(folder),
             None => 0,
         };
         write_return_string(context, value)

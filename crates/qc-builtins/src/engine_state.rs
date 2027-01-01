@@ -28,7 +28,8 @@ mod rng;
 mod strings;
 mod temp_strings;
 
-pub use cvars::Cvars;
+pub(crate) use cvars::wildcmp;
+pub use cvars::{Access, Cvars, Setting};
 pub use message::{
     BUILTIN_SIGNON_SIZE, Buffers, H2_NET_MAXMESSAGE, LIMIT_MAX_DATAGRAM, MessageDest, Overflow,
     QW_MAX_MSGLEN, QW_MAX_SIGNON_BUFFERS, QW_SIGNON_FLUSH, QuakeWorldOverflow,
@@ -47,13 +48,14 @@ use qc_vm::Machine;
 
 use crate::error::FatalError;
 use crate::files::Files;
-use crate::fte::{Numbers, Rules, Unnamed};
+use crate::fte::{FteState, Numbers, Rules, Unnamed};
 use crate::hexen2_effects::Effects;
 use crate::hexen2_objectives::Objectives;
 use crate::hexen2_strings::HostStrings;
 use crate::info::INFO_VALUE_BUFFERS;
 use crate::localization::Localization;
 use crate::strbuf::StringBuffers;
+use crate::system::Host;
 use crate::tokenize::Tokens;
 use crate::userinfo::Clients;
 
@@ -118,6 +120,10 @@ pub struct EngineState {
     /// The builtin numbers of a program that FTEQW runs, FTE's `pr_builtin` (FTEBI-1); `None` on
     /// another engine, whose table is fixed.
     pub fte_numbers: Option<Numbers>,
+    /// What the builtins of a program that FTEQW runs keep between calls.
+    pub fte: FteState,
+    /// The game's files, which the builtins read and write (BUILTIN-18.52, FTEBI-53.8).
+    pub host: Host,
     /// What the builtins printed on the console since the host took it, `Con_Printf`
     /// (BUILTIN-3.4).
     pub console: Vec<u8>,
@@ -140,7 +146,7 @@ pub struct EngineState {
     /// The client slots, from 0, QuakeWorld's `stuffcmd(e, "disconnect\n")` marked to be
     /// dropped as the frame's messages are sent, `cl->drop` (QW-3.9).
     pub drops: BTreeSet<usize>,
-    /// The files QuakeC wrote and the open file table, under vkQuake's profile (BUILTIN-18.36).
+    /// The files that a program of vkQuake's has open (BUILTIN-18.52).
     pub files: Files,
     /// vkQuake's 64 string buffers (BUILTIN-18.39).
     pub string_buffers: StringBuffers,
@@ -212,7 +218,7 @@ impl EngineState {
     pub fn cvar_set(&mut self, name: &str, value: &str) -> Result<bool, FatalError> {
         let existed = self.cvars.set(name, value);
         self.sync_info_buffers();
-        if self.cvars.is_server_info(name) {
+        if let Some(name) = self.cvars.server_info_name(name).map(str::to_owned) {
             self.send_server_info_change(name.as_bytes(), value.as_bytes())?;
         }
         Ok(existed)
@@ -255,7 +261,7 @@ impl EngineState {
             model_precache,
             model_bounds: Vec::new(),
             lightstyles: vec![None; LIMIT_MAX_LIGHTSTYLES],
-            cvars: Cvars::default(),
+            cvars: Cvars::on_its_own(profile),
             changelevel_issued: false,
             command_buffer: Vec::new(),
             buffers: Buffers::default(),
@@ -269,6 +275,8 @@ impl EngineState {
                 numbers.reset(Rules::default());
                 numbers
             }),
+            fte: FteState::default(),
+            host: Host::default(),
             console: Vec::new(),
             level: LevelState::Dead,
             profile,

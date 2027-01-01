@@ -1,0 +1,53 @@
+memory
+0
+0
+10
+40
+0
+1
+-1
+0
+16843009
+16908287
+21
+30
+40
+40
+30
+77
+10
+77
+0
+77
+5
+0
+6
+0
+PR_memfree: pointer lacks marker - double-freed?
+PR_memrealloc: pointer lacks marker - double-freed?
+PF_memrealloc: failure (size 4)
+PF_memalloc: failure (size -1)
+PF_memalloc: failure (size 16777217)
+PF_memcpy: invalid dest (0[0...0x3]
+PF_memcpy: invalid source (0[0...0x3]
+PF_memcpy: invalid size 0xffffffff
+PF_memcmp: invalid dest
+PF_memcmp: invalid source
+PF_memcmp: invalid size
+PF_memfill8: invalid dest
+PF_memfill8: invalid dest
+1
+PF_memptradd: non-integer offset
+PF_memptradd: offset is not 32-bit aligned.
+PF_memptradd: offset is not 32-bit aligned.
+PF_memptradd: special pointers cannot be offset.
+[XYcdef]
+[XYcdeftail]
+[abcdabcdef]
+PF_memcmp: invalid dest
+as long
+PF_memcmp: invalid dest
+[abcAAfg]
+[BbcAAfg]
+PF_memcmp: invalid dest
+@ended PF_memgetval: invalid dest

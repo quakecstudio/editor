@@ -4,8 +4,11 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
+    clippy::panic,
     reason = "test code: a failed unwrap or index is a failed test"
 )]
+
+use std::path::Path;
 
 use qc_progs::{Engine, Game, GameProfile};
 use qs_bsp::PathId;
@@ -13,7 +16,7 @@ use qs_bsp::PathId;
 use super::games::GAMES;
 use super::{BaseFolders, clean_path, com_clean_up_path};
 use crate::fixtures::{MemFs, pak, zip};
-use crate::{Element, GameEdition, MissionPack, Registration, Vfs};
+use crate::{Element, GameEdition, Location, MissionPack, Registration, Vfs};
 
 fn names(vfs: &Vfs<MemFs>) -> Vec<&str> {
     vfs.elements().iter().map(Element::name).collect()
@@ -60,6 +63,15 @@ fn quake_is_told_by_its_pak() {
     let vfs = play(quake(), &["-game", "mod"]);
     assert_eq!(names(&vfs)[..2], ["q/mod", "q/fte"]);
     assert_eq!(vfs.game_dir(), "q/mod");
+}
+
+// spec FS-7.6: the folder of new files is a path of the host's, also on Windows where `/` separates
+// nothing after `\\?\`
+#[test]
+fn the_games_folder_is_a_path() {
+    let path = |base| Vfs::fteqw(quake(), &["-game", "mod"], base).game_path();
+    assert_eq!(path("q"), Path::new("q/mod"));
+    assert_eq!(path(r"\\?\C:\q"), Path::new(r"\\?\C:\q\mod"));
 }
 
 // spec FS-7.2: an option names the game, whatever files are there.
@@ -109,6 +121,8 @@ fn each_game_is_told_by_its_files() {
     assert_eq!(vfs.fteqw_game().unwrap().title(), "Quake Re-Release");
     assert_eq!(names(&vfs).last(), Some(&"q/QuakeEX.kpf"));
     assert_eq!(text(&vfs, "loc.txt").as_deref(), Some("kex"));
+    let file = vfs.find(b"loc.txt").unwrap();
+    assert_eq!(vfs.package_of(&file), "");
 }
 
 // spec FS-7.1: a manifest given comes first, then `fteqw.fmf`, then `default.fmf`.
@@ -262,6 +276,8 @@ fn packs_are_added_in_ftes_order() {
         ]
     );
     assert_eq!(text(&vfs, "t.txt").as_deref(), Some("in a folder"));
+    let file = vfs.find(b"t.txt").unwrap();
+    assert_eq!(vfs.package_of(&file), "mod/text.pk3dir");
 }
 
 // spec FS-8.3: `pak.lst` names packs in the folder and in the folders under it, and none outside.
@@ -317,6 +333,8 @@ fn packs_hold_packs() {
     assert_eq!(text(&vfs, "deep.txt").as_deref(), Some("deep"));
     let vfs = play(quake().file("q/mod/outer.pk3", &outer), &["-game", "mod"]);
     assert_eq!(text(&vfs, "both.txt").as_deref(), Some("outer"));
+    let file = vfs.find(b"deep.txt").unwrap();
+    assert_eq!(vfs.package_of(&file), "mod/outer.pk3/inner.pak");
 
     let mut nested = pak(&[("bottom.txt", "x")]);
     for _ in 0..12 {
@@ -507,6 +525,22 @@ fn depth_counts_folders() {
     assert_eq!(both("nothing"), (None, None));
 }
 
+// spec FTEBI-12.4: a file in a zip has the time that it was written, and one in a pak has none
+#[test]
+fn a_zip_tells_when_a_file_was_written() {
+    let host = quake().file("q/mod/z.pk3", &zip(&[("zipped.txt", b"")], false));
+    let vfs = play(host, &["-game", "mod"]);
+    let written = |name: &str| {
+        let file = vfs.find(name.as_bytes()).unwrap();
+        match (&vfs.elements()[file.element()], file.location()) {
+            (Element::Archive(archive), Location::Entry(number)) => archive.written(*number),
+            _ => panic!("{name} is in no pack"),
+        }
+    };
+    assert!(written("zipped.txt").is_some());
+    assert_eq!(written("a.txt"), None);
+}
+
 // spec BSP-18.4: a folder's packs have its path id.
 #[test]
 fn packs_share_their_folders_path_id() {
@@ -643,4 +677,28 @@ fn some_names_are_no_programs() {
     assert_eq!(named("*mine"), "progs.dat");
     assert_eq!(named(&longest), format!("{longest}.dat"));
     assert_eq!(named(&too_long), "progs.dat");
+}
+
+// spec FS-9.3: a folder or a pack that is not on the search path can be read on its own.
+#[test]
+fn another_package_is_read_alone() {
+    let host = quake()
+        .file("q/other/d.txt", b"d")
+        .file("q/other/sub/e.txt", b"e")
+        .file("q/other/more.pak", &pak(&[("f.txt", "f")]));
+    let vfs = play(host, &[]);
+    let listed = |package: &str| {
+        let other = vfs.other_package(package)?;
+        let files = other.files_and_folders().into_iter();
+        let named = files.map(|file| String::from_utf8(file.name().to_vec()).unwrap());
+        Some(named.collect::<Vec<_>>())
+    };
+    let folder = ["d.txt", "more.pak", "sub/", "sub/e.txt"].map(str::to_owned);
+    assert_eq!(listed("other").unwrap(), folder);
+    assert_eq!(listed("other/more.pak").unwrap(), ["f.txt"]);
+    let other = vfs.other_package("other/more.pak").unwrap();
+    assert_eq!(text(&other, "f.txt").as_deref(), Some("f"));
+    for missing in ["none", "other/none.pak", "other/d.txt", "../q/other", ""] {
+        assert_eq!(listed(missing), None, "{missing}");
+    }
 }

@@ -82,7 +82,7 @@ pub use hub::{
 };
 pub use inspect::{NamedValue, QcValue};
 pub(crate) use level_change::KeptLevel;
-pub use level_change::{HostState, SpawnParms};
+pub use level_change::{HostState, OpenProgram, SpawnParms};
 pub(crate) use load::SOLID_BSP;
 pub use load::{LoadOptions, Room};
 pub use map_entities::MapPlace;
@@ -242,8 +242,9 @@ impl World {
     }
 
     /// `Host_ShutdownServer`'s "`sv.active = false;`" (PHYS-13.14, H2-27.15): the commands
-    /// and builtins that read `sv.active` act as with no server from now on.
+    /// and builtins that read `sv.active` act as with no server from now on. The program ends.
     pub fn shut_down_server(&mut self) {
+        self.close_program();
         self.server.builtins.engine_mut().server_active = false;
     }
 
@@ -254,12 +255,15 @@ impl World {
     }
 
     /// A copy of the game to try moves in (NAV-3.6): its clients are sent no datagrams, one of
-    /// QuakeWorld's outside the world moves by [`World::set_command`] too, and no breakpoint stops it.
+    /// QuakeWorld's outside the world moves by [`World::set_command`] too, no breakpoint stops it,
+    /// and what its program writes to the game's files is lost.
     #[must_use]
     pub fn copy_to_try(&self) -> Self {
         let mut copy = self.clone();
         copy.server.messages.listeners = Listeners::Gone;
         copy.set_debugger(None);
+        let engine = copy.server.builtins.engine_mut();
+        engine.host = engine.host.to_try();
         let clock = self.server.builtins.engine().clock;
         for slot in copy.server.clients.iter_mut() {
             let last = match slot.lifecycle() {

@@ -3,16 +3,16 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/cmd.c, Cmd_Exec_f, Cmd_set_f, replacementq1binds
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/cmd.c, Cbuf_ExecuteLevel, Cmd_TokenizeString, Cmd_Exec_f, Cmd_set_f, replacementq1binds
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/cvar.c, Cvar_Reset_f
 
 //! FTE's console commands for the files and the settings that a game starts with (FTEBI-53).
 
+use qc_builtins::engine_state::Access;
 use qc_progs::Progs;
 use qs_bsp::block_checksum;
 
-use crate::spawn::ParseRules;
-use crate::user_commands::{Words, tokenize};
+use crate::user_commands::{MAX_ARGS, Words};
 use crate::world::World;
 
 /// The commands that this file runs, in `strcmp` order.
@@ -170,12 +170,52 @@ impl Mended {
     }
 }
 
+/// What the splitting of a line has come to.
+#[derive(Clone, Copy)]
+enum Within {
+    /// Words of their own.
+    Words,
+    /// A text after `"`.
+    Quotes,
+    /// A text after `\"`, where a `\` may be before a `"`.
+    Escapes,
+    /// A comment, up to the line's end.
+    Comment,
+}
+
+/// `Cbuf_ExecuteLevel`'s next line of `text`, and the rest (FTEBI-53.12).
+pub(super) fn next_line(text: &[u8]) -> (&[u8], &[u8]) {
+    let mut within = Within::Words;
+    let mut at = 0_usize;
+    while let Some(&byte) = text.get(at) {
+        let next = text.get(at.saturating_add(1)).copied();
+        let mut length = 1_usize;
+        match (within, byte, next) {
+            (_, b'\n', _) | (Within::Words, b';', _) => {
+                let line = text.get(..at).unwrap_or_default();
+                let rest = text.get(at.saturating_add(1)..).unwrap_or_default();
+                return (line, rest);
+            }
+            (Within::Quotes | Within::Escapes, b'"', _) => within = Within::Words,
+            (Within::Escapes, b'\\', Some(b'"' | b'\\')) => length = 2,
+            (Within::Words, b'"', _) => within = Within::Quotes,
+            (Within::Words, b'\\', Some(b'"')) => {
+                within = Within::Escapes;
+                length = 2;
+            }
+            (Within::Words, b'/', Some(b'/')) => within = Within::Comment,
+            (Within::Words | Within::Quotes | Within::Escapes | Within::Comment, _, _) => {}
+        }
+        at = at.saturating_add(length);
+    }
+    (text, &[])
+}
+
 impl Words {
-    /// The text that `set <name>` gives the setting: what is in the quotes, or the rest of the line
-    /// without a comment and the spaces before it.
-    fn set_text(&self, rules: ParseRules) -> Vec<u8> {
-        let rest = tokenize(&self.args, rules).args;
-        if let ([_, _, text], Some(b'"')) = (self.argv.as_slice(), rest.first()) {
+    /// The text that `set <name>` gives the setting, where `rest` is the line after the name: what is
+    /// in the quotes, or `rest` without a comment and the spaces before it.
+    fn set_text(&self, rest: &[u8]) -> Vec<u8> {
+        if let ([_, _, text], [b'"', ..] | [b'\\', b'"', ..]) = (self.argv.as_slice(), rest) {
             return text.clone();
         }
         let comment = rest.windows(2).position(|pair| pair == b"//");
@@ -191,6 +231,29 @@ impl Words {
 }
 
 impl World {
+    /// `Cmd_TokenizeString`: the words of a line, as FTE's console cuts it (FTEBI-10.2).
+    pub(super) fn fteqw_words(&self, line: &[u8]) -> Words {
+        let engine = self.server.builtins.engine();
+        let mut words = Words::default();
+        let mut at = 0_usize;
+        loop {
+            let rest = line.get(at..).unwrap_or_default();
+            let spaces = rest.iter().take_while(|byte| matches!(byte, 1..=b' '));
+            at = at.saturating_add(spaces.count());
+            if words.argv.len() == 1 {
+                let args = line.get(at..).unwrap_or_default();
+                words.args = args.strip_suffix(b"\r").unwrap_or(args).to_vec();
+            }
+            let Some((word, end)) = engine.console_word(line, at) else {
+                return words;
+            };
+            if words.argv.len() < MAX_ARGS {
+                words.argv.push(word);
+            }
+            at = end;
+        }
+    }
+
     /// Runs `name` when it is one of [`COMMANDS`]. Whether it was.
     pub(super) fn fteqw_command(&mut self, progs: &Progs<'_>, name: &str, words: &Words) -> bool {
         match name {
@@ -213,10 +276,10 @@ impl World {
             self.print(format!("{command} {setting} <value>\n"));
             return;
         };
-        let text = words.set_text(ParseRules::of(self.game()));
+        let text = words.set_text(&self.fteqw_words(&words.args).args);
         let text = String::from_utf8_lossy(&text).into_owned();
         let cvars = &mut self.server.builtins.engine_mut().cvars;
-        cvars.create_by_console(setting, &text);
+        let _is_new = cvars.create_for_game(setting, &text, Access::Open);
         if command == "seta" {
             cvars.save(setting);
         }

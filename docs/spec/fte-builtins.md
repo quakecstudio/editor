@@ -57,13 +57,45 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
 
 ## FTEBI-2 The engine around them
 
-**Source:** `common/pr_bgcmd.c`, `PR_BIError`, `PF_dprint`; `common/common.c`, `Con_DPrintf`.
+**Source:** `common/pr_bgcmd.c`, the settings at its top, `PR_BIError`, `PF_dprint`, `PF_Common_RegisterCvars`;
+`common/common.c`, `Con_DPrintf`; `common/cvar.c`, `Cvar_FindVar`; `server/sv_main.c`, `server/sv_phys.c` and
+`server/pr_cmds.c`, their settings; `server/sv_user.c`, `SV_UserFriction`, `SV_Pause_f`.
 
+- **FTEBI-2.1** The settings that FTE's server and its builtins read exist from the start, each with FTE's first value.
+  The manifest's commands then set some of them for the game that was found (FTEBI-53.1). For Quake they set
+  `com_parseutf8` to 0, and for Hexen II to -1. `lang` starts empty, where FTE gives it the computer's language.
 - **FTEBI-2.4** An error that a builtin raises itself ends the server with the message. When the setting `developer`
   is not 0 the message is printed instead, the call gives 0, and the program goes on.
 - **FTEBI-2.5** `dprint` prints only when the setting `developer` is not 0.
 - **FTEBI-2.6** One print writes at most 4094 bytes. The rest of the text is lost, its line end included.
   FTE's `coredump` writes the entities to a file. Here it prints them, each line by itself, so none is lost.
+- **FTEBI-2.7** A setting that the game's own server also has starts at FTE's value. The exceptions are
+  `skill`, `coop`, `teamplay` and `deathmatch`, which start as the host starts a game. A setting whose text is
+  empty counts as 0, but for two of them:
+  - `pm_edgefriction` counts as 2.
+  - `pausable` lets a player pause, except in deathmatch.
+- **FTEBI-2.8** Some settings have a second name, and both names are the same setting:
+
+  | The name | Its second name |
+  | --- | --- |
+  | `com_fullgamename` | `fs_gamename` |
+  | `com_protocolname` | `com_gamename` |
+  | `fs_basepath` | `fs_basedir` |
+  | `fs_game` | `game` |
+  | `fs_gamepath` | `fs_gamedir` |
+  | `fs_homepath` | `fs_homedir` |
+  | `lang` | `prvm_language` |
+  | `maxpitch` | `sv_maxpitch` |
+  | `minpitch` | `sv_minpitch` |
+  | `pm_airstep` | `sv_jumpstep` |
+  | `pm_edgefriction` | `edgefriction` |
+  | `pm_stepheight` | `sv_stepheight` |
+  | `pr_maxedicts` | `max_edicts` |
+  | `sv_gameplayfix_multiplethinks` | `sv_gameplayfix_multiplethinksperframe` |
+  | `sv_nqplayerphysics` | `sv_nomsec` |
+  | `sv_progs` | `progs` |
+- **FTEBI-2.10** `pr_maxedicts` is how many entities the next level has room for. Ours has room for 32000 at most
+  (NET-6.12), where FTE has as many as the setting says.
 
 ## FTEBI-3 Text
 
@@ -129,9 +161,90 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
   turns around that direction, and `vectoyaw` with an entity measures around it too. `changepitch` does the same for
   the pitch with `idealpitch` and `pitch_speed`.
 
+## FTEBI-6 String buffers
+
+**Source:** `common/pr_bgcmd.c`, `PF_buf_create`, `PF_buf_del`, `PF_buf_getsize`, `PF_buf_copy`, `PF_buf_sort`,
+`PF_buf_implode`, `PF_bufstr_get`, `PF_bufstr_set`, `PF_bufstr_add_internal`, `PF_bufstr_free`, `PF_buf_cvarlist`,
+`PF_bufstr_find`, `domatch`; `common/common.c`, `wildcmp`.
+
+A string buffer is a list of texts, some of whose places are empty. A number below 0 for a buffer or a place names none,
+as C's conversion to a `size_t` gives on id's machine.
+
+- **FTEBI-6.1** `buf_create` gives the lowest free handle from 1 on. It gives -1 for a type other than "string".
+- **FTEBI-6.2** `bufstr_add` puts a text in the first empty place, or after the last when its third number is not 0.
+  `bufstr_set` puts one at any place up to 1048576.
+- **FTEBI-6.3** `buf_implode` joins the texts. It puts nothing between them until one that is not empty has come.
+- **FTEBI-6.4** `buf_sort` takes the empty places out, then sorts by the first bytes of each text, or by all of it for a
+  length of 0 or less.
+- **FTEBI-6.5** `bufstr_find` compares in the way its number asks for: 1 the whole text, 2 its start, 3 its end, 4 any
+  part, and any other number a pattern. In a pattern `?` is any character, `*` is any number of them up to a slash, and
+  letters match in either case.
+- **FTEBI-6.6** `buf_cvarlist` fills a buffer with the sorted names of the settings that match one pattern and not the
+  other. A pattern without `*` or `?` matches the start of a name.
+- **FTEBI-6.7** FTE's saved game has each buffer whose second parameter of `buf_create` was odd, or was not given
+  (`PR_buf_savegame`). Ours has none of them yet. After a load the program has the buffers that its spawn functions made
+  as the level loaded, and no others.
+
+## FTEBI-7 Hash tables
+
+**Source:** `common/pr_bgcmd.c`, `PF_hash_createtab`, `PF_hash_findtab`, `PF_hash_add`, `PF_hash_get`,
+`PF_hash_getkey`, `PF_hash_delete`, `PF_hash_destroytab`; `qclib/hash.c`, `Hash_Key`, `Hash_Add`.
+
+- **FTEBI-7.1** `hash_createtab` gives the lowest free handle from 1 on. A name that is not in a table gives the third
+  parameter of `hash_get`, or 0.
+- **FTEBI-7.2** A new value takes the place of the name's newest one. Names match in case, and a table has no empty
+  name.
+- **FTEBI-7.3** With `HASH_ADD`, and without `HASH_REPLACE`, the new value is one more for the name. `hash_get` gives
+  the newest of the type asked for, or the one a number of places after it.
+- **FTEBI-7.4** `hash_delete` takes the newest value of a name out and gives it.
+- **FTEBI-7.5** `hash_getkey` counts along the table's lists. `Hash_Key` says which list a name is in, and the newest
+  name of a list is first. A table asked for with fewer than 4 lists has 64. `hash_getcb` does nothing in FTE.
+- **FTEBI-7.6** Table 0 exists without being made and outlives the map. Its values are texts unless a value says
+  otherwise.
+- **FTEBI-7.7** FTE's saved game has every table of the program (`PR_hash_savegame`). Ours has none of them yet. After a
+  load the program has table 0, and those that its spawn functions made as the level loaded.
+
+## FTEBI-8 Settings
+
+**Source:** `common/pr_bgcmd.c`, `PF_Cvar_FindOrGet`, `PF_cvar_string`, `PF_cvar_defstring`, `PF_cvar_description`,
+`PF_cvar_type`, `PF_cvar_set`, `PF_cvar_setf`, `PF_registercvar`; `server/pr_cmds.c`, `PF_cvar`; `common/cvar.c`,
+`Cvar_FindVar`, `Cvar_Get2`, `Cvar_SetCore`, `Cvar_SetValue`.
+
+- **FTEBI-8.1** Reading or setting a name that no setting has makes one, unless the setting `pr_autocreatecvars` is 0.
+  Its text is empty, but `sv_maxairspeed` starts at 30 and `sv_jumpvelocity` at 270. `cvar_type` makes none. A name that
+  is empty or has a space, a line end or one of `"`, `^`, `$` and `;` cannot be a setting's.
+- **FTEBI-8.2** The letters of a name match in either case. `cvar_setf` writes a number with six decimal places and
+  leaves out the zeros at the end.
+- **FTEBI-8.3** `registercvar` reads its value only when the program gives flags too. It gives 1 when it made the
+  setting, and 0 when there was one or the name cannot be a setting's.
+  With flag 32 the setting is saved, with 256 the clients of a QuakeWorld server are told of it, and with 2048 it is
+  private. FTE marks a cheat with 16 and a player's own with 512, and ours does nothing for either. The console names
+  any other.
+- **FTEBI-8.4** `cvar_type` gives the sum of these numbers, and 0 when there is no such setting:
+  - 1 for a setting that exists;
+  - 2 for a saved one;
+  - 4 for a private one, which reads as nothing;
+  - 8 for one of the engine's;
+  - 32 for one that nothing can set.
+
+  FTE adds 16 for a setting with a description, and `cvar_description` gives the description. Ours keeps none, as an FTE
+  that is built with `MINIMAL` does not.
+- **FTEBI-8.5** Three names are no settings. Reading `pr_checkextension`, `pr_builtin_find` or `pr_map_builtin` gives
+  that builtin its extension number and returns the number. But `pr_checkextension` is 0 when a setting of that name is
+  0.
+- **FTEBI-8.6** Some of the engine's settings are not for programs. `cvar_type` calls them private. They are of two
+  kinds, and `tls_ignorecertificateerrors` is of both:
+  - Only the player sets one with the flag `CVAR_NOTFROMSERVER`, such as `log_dir`, `sv_progs` or `addon0`. `cvar_set`
+    and `cvar_setf` leave it as it is.
+  - No program reads one with the flag `CVAR_NOUNSAFEEXPAND`, such as `rcon_password`. It reads as nothing.
+- **FTEBI-8.7** A program cannot set a setting with the flag `CVAR_NOSET`, such as `pr_tempstringsize` or `fs_gamepath`.
+  The console says `variable pr_tempstringsize is readonly`.
+
 ## FTEBI-9 Memory
 
-**Source:** `common/pr_bgcmd.c`, `PF_memalloc`, `PF_memrealloc`, `PF_memfree`; `qclib/initlib.c`, `PR_memfree`,
+**Source:** `common/pr_bgcmd.c`, `PF_memalloc`, `PF_memrealloc`, `PF_memfree`, `PF_memcmp`, `PF_memcpy`, `PF_memfill8`,
+`PF_memptradd`, `PF_memstrsize`; `qclib/initlib.c`, `PR_PointerToNative_Resize`, `PR_PointerToNative_MoInvalidate`,
+`PF_memgetval`, `PF_memsetval`, `PR_memfree`,
 `PR_memrealloc`.
 
 [`fte-vm.md`](fte-vm.md) has the memory itself (FTEVM-25).
@@ -144,6 +257,16 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
   - `pointer lacks marker - double-freed?`, when no block in use starts there;
   - `pointer invalid - out of range`, when the 8 bytes before the address are not in memory;
   - `unable to free the non-null empty string constant`, when the same is so and an empty string is at the address.
+- **FTEBI-9.2** A pointer to a temporary string reads only the bytes the string has, less its last. Writing past them
+  makes the string longer, up to 1048576 bytes, and it keeps the bytes that it had.
+- **FTEBI-9.3** For any other pointer the offset of `memcpy`, `memcmp` and `memfill8` moves the bytes that are checked,
+  but not the bytes that are used. All those bytes must be in memory, and one more after them. Address 0 names no bytes.
+- **FTEBI-9.4** `memcpy` may copy between bytes that overlap. `memcmp` gives the difference of the first two bytes that
+  differ, as unsigned numbers.
+- **FTEBI-9.5** `memptradd` raises an error for an offset that is not whole, not a multiple of 4, or below 0.
+- **FTEBI-9.6** `memgetval` and `memsetval` count their offset in words. An address outside memory ends the program. Our
+  heap has higher addresses than FTE's, so we add the offset as a whole number where FTE adds two floats.
+- **FTEBI-9.7** `memstrsize` counts bytes, whatever the text's encoding.
 
 ## FTEBI-10 Words and formats
 
@@ -157,6 +280,7 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
 - **FTEBI-10.2** `tokenize_console` cuts as the console does. Only spaces part its words, `'` is a letter, and `/*`
   starts a comment too. After `\"` the word has C's escapes. When the setting `dpcompat_console` is not 0, `\"` and `\\`
   between quotes are one `"` and one `\`, and this holds for `tokenize` too.
+  A command of the console itself keeps its first 80 words, and a program's text keeps them all.
 - **FTEBI-10.3** `tokenizebyseparator` cuts at any of up to 7 texts, and the first given that matches is the one used.
   Two separators in a row have an empty word between them. An empty text has no words. An empty separator is never
   found, where FTE would add words until its memory ends.
@@ -168,6 +292,71 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
 - **FTEBI-10.7** A directive that is wrong ends the result, and the console gets the rest of the format from its `%`.
 - **FTEBI-10.8** When texts are in UTF-8, the width and the precision of `%s`, `%S` and `%c` count characters. With `#`
   they count bytes, and `%c` writes one byte.
+
+## FTEBI-11 Files
+
+**Source:** `common/pr_bgcmd.c`, `QC_PathRequiresSandbox`, `QC_FixFileName`, `PF_fopen`, `PF_fclose_i`, `PF_fgets`,
+`PF_fwrite_internal`, `PF_fread_internal`, `PF_fresizebuffer_internal`, `PF_fseek64`, `PF_fsize64`, `PF_fcloseall`,
+`PF_fcopy`, `PF_frename`, `PF_fremove`, `PF_fexists`, `PF_rmtree`, `PF_whichpack`, `PF_buf_loadfile`,
+`PF_buf_writefile`; `common/fs.c`, `FS_FLocateFile`, `VFS_GETS`.
+
+- **FTEBI-11.1** A program's files are in the folder `data/` of the game. A name that does not start with `data/` is
+  read there first and then where the name says. A file is always written in `data/`. These names are refused: an empty
+  one, one that starts with `/`, and one that has `:`, `\` or `..`. Our files add a few more (FTEBI-53.8).
+- **FTEBI-11.2** A `.cfg` file that is in no folder or in `configs/` may have a player's passwords. It is read in
+  `data/` only.
+- **FTEBI-11.3** `fopen` gives the lowest free handle from 1000 on, and -1 for a file it does not open. Up to 256 files
+  are open at once. Mode 0 reads, 1 appends, 2 writes, 3 is an empty file, 4 reads the whole file, and 5 and 6 put it in
+  the program's memory. Any other mode, or none, opens nothing. A file to append to that is not there is a new one.
+  FTE cuts a name at 255 bytes, and ours does not.
+- **FTEBI-11.4** `fgets` gives a line without its line end and without any `\r`, and a byte 0 as the two bytes C0 80. A
+  line is at most 4095 bytes. The byte after them is read and lost. At the end of the file it gives the null string. In
+  mode 4 it gives the text up to the first byte 0 each time.
+- **FTEBI-11.5** A file is written when it is closed, whole. Until then the program and others read what was there. A
+  file open to read takes no writing.
+- **FTEBI-11.6** `frename` and `fremove` give 0 when they are done, -1 for a refused name and -5 when the file is not in
+  `data/`. `frename` makes the folders of the new name. FTE's server for Unix has 0 and -5 of `fremove` the other way
+  round. Its client for Linux and its programs for Windows do not.
+
+  `fcopy` gives 0, or -1 when there is nothing to copy, or -2 when it cannot write. FTE's `fcopy` writes the copy to the
+  file that it reads, so the copy is never made and the file can be lost. Ours writes the copy.
+- **FTEBI-11.7** A file that is still open when the program ends is closed, before the next level's program starts. The
+  console says so for one that was open to write, and for any other only to a developer. When the next level does not
+  load, this one goes on (CLIENT-12.2), and its program has open again what it had.
+- **FTEBI-11.8** `fexists` gives 0 always. FTE asks whether the file is in the first folder it searches, and counts the
+  folders from 2. `rmtree` prints that it is not there. `whichpack` gives the name of the pack a file is in, empty for a
+  file in no pack, and with flag 2 the path of the pack or the folder.
+- **FTEBI-11.9** `fseek` and `fsize` give the place or the size that was, and change it when the new one is not below 0.
+  A file that is written may be longer after `fsize`, and the bytes between are 0 or what the file had there. Our files
+  have at most 268435456 bytes.
+- **FTEBI-11.10** `fread` and `fwrite` give the number of bytes they moved. Only a file open in mode 0 is read. An
+  address outside memory raises an error.
+- **FTEBI-11.11** `fgets` of a file in the program's memory gives its address. In mode 6 the file is written back when
+  it is closed. The third parameter of `fopen` is the least size of the memory, and the size never grows after that.
+- **FTEBI-11.12** `buf_loadfile` adds a file's lines to a buffer, each up to 8191 bytes. `buf_writefile` writes texts of
+  a buffer as lines, from a first place on. Without a count, it leaves out as many at the end as it skips at the start.
+- **FTEBI-11.13** FTE opens a connection for an address such as `tcp://` when there is no mode. Ours opens none, and
+  gives -1 as FTE does when `pr_enable_uriget` is 0.
+
+## FTEBI-12 Searches for files
+
+**Source:** `common/pr_bgcmd.c`, `PF_search_begin`, `search_enumerate`, `search_close`, `PF_search_getfilename`,
+`PF_search_getfilesize`, `PF_search_getfilemtime`, `PF_search_getpackagename`, `PF_search_fopen`; `common/fs.c`,
+`COM_EnumerateFilesPackage`, `FS_WhichPackForLocation`; `server/sv_sys_unix.c`, `Sys_EnumerateFiles2`.
+
+- **FTEBI-12.1** `search_begin` gives the lowest free handle from 0 on, and -1 for a refused pattern. A pattern is
+  refused when it is empty, starts with `..`, `/` or `\`, or has a `:` without flag 16.
+- **FTEBI-12.2** Each folder of a pattern matches one folder of a path, as `buf_cvarlist`'s patterns do. A folder is
+  found too, with a `/` at its end. A name that starts with `.` is not found. Our order in a folder is by name, where
+  FTE's is the disk's.
+- **FTEBI-12.3** The search goes through the folders and packs in the order that the engine reads them. A path that was
+  found is not found again, but with flag 4 it is. Flag 16 allows several patterns with `:` between them, and flag 32
+  sorts the paths.
+- **FTEBI-12.4** A number that the search has no file for gives the null string or 0. `search_getfilemtime` gives a
+  local time as `2024-01-31 23:59:59`, and nothing for a file in a pack.
+- **FTEBI-12.5** The fourth parameter chooses one pack by its name, and with flag 2 a pack or a folder by its path. With
+  flag 8 too, the pack or folder need not be one that the engine reads.
+- **FTEBI-12.6** A search that is still open when the program ends is closed, and the console says so to a developer.
 
 ## FTEBI-53 How a game starts
 
@@ -251,6 +440,15 @@ FS-7 says how the game's files are found, and what its manifest gives.
   tries two more aliases before it, `dedicated_start` on a server with no player of its own and `startmap_dm` for a
   deathmatch. Ours reads neither. Hexen II in a window opens its menu over that map (H2-27.15),
   because the player picks a class there.
+- **FTEBI-53.8** Not FTE's: how the host of QuakeC Studio gives a program its files (FTEBI-11, FTEBI-12), since FTE's
+  own functions for files are of its engine:
+  - The files that a program reads and searches are those of the search path (FS-9). A search also finds a file that a
+    nearer one hides.
+  - A program's files are written in the folder that FS-7.6 has for new files, and nowhere else.
+  - A name to write is refused when it is not in UTF-8, or when one of its parts between `/` is empty, is made only of
+    dots and spaces, or has a `:`, a `\` or a byte 0. So no name leads out of that folder.
+  - The time that a file was written is told in the computer's zone. A time in a zip that has no zone is taken for one
+    of that zone.
 - **FTEBI-53.9** Not FTE's: the preview host has a `config.cfg` of its own for each mod, as it has for each of its other games
   (INPUT-4.5). It is `quakec-engine-fteqw-` and the last `-game` folder, in small letters, with `.cfg`. With no `-game` it
   has the name of the base folder. A character that is no letter, digit, `-` or `_` becomes `_`. `default.cfg` is the game's, so that the keys its programs need are bound.
@@ -264,9 +462,12 @@ FS-7 says how the game's files are found, and what its manifest gives.
 
   FTE looks again at each level. Ours keeps the first level's game, so all the programs of a mod must be of one game.
 - **FTEBI-53.11** `set`, `seta` and `set_tp` give a setting its text, and make the setting when there is none:
-  - The text is the third word when that word is in quotes.
+  - The text is the third word when that word is in quotes, or is one that starts with `\"` (FTEBI-10.2).
   - Any other text is the rest of the line, up to a `//`, without the white space at its end.
   - With no name or no text, `%s %s <value>` is printed with the command and the name, or `<var>` for no name.
-  - A setting that `seta` has set is saved in the host's `config.cfg`, as a line of `seta`. Its text
-    is in quotes, unless the text has a quote in it.
+  - A setting that `seta` has set is saved in the host's `config.cfg`, as a line of `seta`.
   - A `$` in the text stays as it is. FTE puts the text of the setting that it names there.
+- **FTEBI-53.12** The console runs a line at a time. A line ends at a line end, or at a `;` that is in no comment and in no
+  quotes. Quotes that start with `\"` go on past `\"` and `\\`.
+- **FTEBI-53.13** `config.cfg` has each text as FTEBI-10.5 writes it. So a text with a line end or a `"` is one word of one
+  line, and the next host reads it as it was.

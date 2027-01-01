@@ -407,7 +407,7 @@ impl Args {
     pub(super) fn game_dir(&self) -> PathBuf {
         if self.profile.starts_as_fte() {
             let files = Vfs::fteqw(StdFs, &self.engine(), ".");
-            return PathBuf::from(files.game_dir());
+            return files.game_path();
         }
         let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
         base.join(

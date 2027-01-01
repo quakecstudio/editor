@@ -3,17 +3,15 @@
 // Copyright (C) 2016      Spike
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from Novum/vkQuake@27789d7333a46674474d871137bb71e056719628: Quake/pr_ext.c, QC_FixFileName, PF_fopen, PF_fgets, PF_fputs, PF_fclose, PF_whichpack
+// Ported from Novum/vkQuake@27789d7333a46674474d871137bb71e056719628: Quake/pr_ext.c, QC_FixFileName, PF_fopen, PF_fgets, PF_fputs, PF_fclose, PF_frikfile_shutdown, PF_whichpack
 
-//! vkQuake's file builtins over a game directory kept in memory (BUILTIN-18.36 to
-//! BUILTIN-18.38): the directory starts empty, and a file QuakeC writes is kept in memory, under
-//! `data/`, for the rest of the run, so a later read finds it as vkQuake's would.
-
-use crate::STRINGTEMP_TEXT;
-
-use std::collections::BTreeMap;
+//! vkQuake's file builtins (BUILTIN-18.52 to BUILTIN-18.54): a program reads the game's files, and
+//! writes files of its own in the folder `data` of the game's folder.
 
 use qc_vm::convert::float_to_int;
+
+use crate::STRINGTEMP_TEXT;
+use crate::system::System;
 
 /// `QC_FILE_BASE`, the handle of the first open file.
 const QC_FILE_BASE: usize = 1;
@@ -54,12 +52,9 @@ struct Open {
     offset: usize,
 }
 
-/// The game directory's files QuakeC wrote and the open file table (BUILTIN-18.36).
+/// The files that a program of vkQuake's has open, `qcfiles`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Files {
-    written: BTreeMap<Vec<u8>, Vec<u8>>,
-    open: Vec<Option<Open>>,
-}
+pub struct Files(Vec<Option<Open>>);
 
 /// `QC_FixFileName`: the path `name` is read or written at, `data/` and the name, and the name
 /// itself when it may also be read there; `None` for a refused name (empty, holding `:` or
@@ -107,58 +102,36 @@ fn file_extension(name: &[u8]) -> &[u8] {
 }
 
 impl Files {
-    /// `PF_fopen`: the handle, from 1, of `name` opened in `mode`, or -1 when it is refused, a
-    /// file to read is not there, or the mode is unsupported. Writing and appending empty the
-    /// file at `data/<name>`.
-    pub fn open(&mut self, name: &[u8], mode: i32) -> f32 {
-        let Some((path, fallback)) = fix_file_name(name) else {
+    /// `PF_fopen`: the handle, from 1, of `name` opened in `mode`. It is -1 for a name that is
+    /// refused, a file to read that is not there, a file that cannot be written, and a mode that
+    /// vkQuake does not have. Writing and appending empty the file at `data/<name>` at once.
+    pub fn open(&mut self, system: &dyn System, name: &[u8], mode: i32) -> f32 {
+        let opened = fix_file_name(name).zip(Mode::from_number(mode));
+        let opened = opened.and_then(|((path, fallback), mode)| {
+            let data = match mode {
+                Mode::Read => system
+                    .read(&path)
+                    .or_else(|| system.read(fallback.as_deref()?))?,
+                Mode::Append | Mode::Write => {
+                    system.write(&path, &[]).ok()?;
+                    Vec::new()
+                }
+            };
+            Some(Open {
+                path,
+                mode,
+                data,
+                offset: 0,
+            })
+        });
+        let Some(open) = opened else {
             return -1.0;
         };
-        let Some(mode) = Mode::from_number(mode) else {
-            return -1.0;
-        };
-        let open = match mode {
-            Mode::Read => {
-                let found = self
-                    .written
-                    .get(&path)
-                    .map(|data| (path.clone(), data))
-                    .or_else(|| {
-                        fallback.as_ref().and_then(|name| {
-                            self.written.get(name).map(|data| (name.clone(), data))
-                        })
-                    });
-                let Some((path, data)) = found else {
-                    return -1.0;
-                };
-                Open {
-                    path,
-                    mode,
-                    data: data.clone(),
-                    offset: 0,
-                }
-            }
-            Mode::Append | Mode::Write => {
-                // `w+b` or `wb`: the file is made, or emptied, at once.
-                self.written.insert(path.clone(), Vec::new());
-                Open {
-                    path,
-                    mode,
-                    data: Vec::new(),
-                    offset: 0,
-                }
-            }
-        };
-        let index = self
-            .open
-            .iter()
-            .position(Option::is_none)
-            .unwrap_or(self.open.len());
-        if index == self.open.len() {
-            self.open.push(None);
-        }
-        if let Some(slot) = self.open.get_mut(index) {
-            *slot = Some(open);
+        let free = self.0.iter().position(Option::is_none);
+        let index = free.unwrap_or(self.0.len());
+        match self.0.get_mut(index) {
+            Some(slot) => *slot = Some(open),
+            None => self.0.push(Some(open)),
         }
         let handle = index.saturating_add(QC_FILE_BASE);
         f32::from(u16::try_from(handle).unwrap_or(u16::MAX))
@@ -166,8 +139,8 @@ impl Files {
 
     /// The open file of handle `handle`, C's `size_t` of the float less `QC_FILE_BASE`.
     fn slot(&mut self, handle: f32) -> Option<&mut Open> {
-        let index = handle_index(handle, self.open.len())?;
-        self.open.get_mut(index)?.as_mut()
+        let index = handle_index(handle, self.0.len())?;
+        self.0.get_mut(index)?.as_mut()
     }
 
     /// `PF_fgets`: the next line of a file open to read, without its line feed or the carriage
@@ -203,26 +176,43 @@ impl Files {
         }
     }
 
-    /// `PF_fclose`: the handle's file closed, a written one's text then in the file; nothing
+    /// `PF_fclose`: closes the handle's file, and a written one then has its text. Nothing happens
     /// for a handle that is not open.
-    pub fn close(&mut self, handle: f32) {
-        let Some(index) = handle_index(handle, self.open.len()) else {
-            return;
-        };
-        let Some(open) = self.open.get_mut(index).and_then(Option::take) else {
-            return;
-        };
-        if open.mode != Mode::Read {
-            self.written.insert(open.path, open.data);
+    pub fn close(&mut self, system: &dyn System, handle: f32) {
+        let index = handle_index(handle, self.0.len());
+        let open = index.and_then(|index| self.0.get_mut(index)?.take());
+        if let Some(open) = open {
+            open.store(system);
         }
     }
 
-    /// `PF_whichpack`: the game directory, `id1`, when a file QuakeC wrote is at `name`, else
-    /// `None`.
-    #[must_use]
-    pub fn which_pack(&self, name: &[u8]) -> Option<&'static [u8]> {
-        self.written.contains_key(name).then_some(b"id1".as_slice())
+    /// `PF_frikfile_shutdown`: closes every file, as the program ends.
+    pub fn close_all(&mut self, system: &dyn System) {
+        for open in core::mem::take(&mut self.0).into_iter().flatten() {
+            open.store(system);
+        }
     }
+}
+
+impl Open {
+    /// Writes the text that a program put in the file. One that cannot be written is lost, as
+    /// `fclose`'s result is not looked at.
+    fn store(&self, system: &dyn System) {
+        match self.mode {
+            Mode::Read => {}
+            Mode::Append | Mode::Write => {
+                let _written = system.write(&self.path, &self.data);
+            }
+        }
+    }
+}
+
+/// `PF_whichpack`: the game folder that has the file `name`, as it is or in a pack; `None` when none
+/// has it.
+pub(crate) fn which_pack(system: &dyn System, name: &[u8]) -> Option<Vec<u8>> {
+    let package = system.find(name)?.package;
+    let folder = package.split(|byte| *byte == b'/').next();
+    folder.map(<[u8]>::to_vec)
 }
 
 /// `(size_t)(handle - QC_FILE_BASE)` of the float, when it is below `len`: the float less 1

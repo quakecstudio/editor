@@ -3594,6 +3594,7 @@ checksum = "740e594f0899d249fa3a476bb2bdb6e1854ab64aa7729113a19b16db138a0a1c"
 name = "qc-builtins"
 version = "2026.12.1"
 dependencies = [
+ "jiff",
  "proptest",
  "qc-edict",
  "qc-progs",
@@ -3964,6 +3965,7 @@ dependencies = [
  "qs-map",
  "qs-map-bsp",
  "qs-sim",
+ "qs-vfs",
 ]
 
 [[package]]
@@ -4277,6 +4279,7 @@ name = "qs-sim"
 version = "2026.12.1"
 dependencies = [
  "clap",
+ "jiff",
  "qc-builtins",
  "qc-codegen",
  "qc-edict",
@@ -4292,6 +4295,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

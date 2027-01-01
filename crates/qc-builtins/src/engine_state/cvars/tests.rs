@@ -5,7 +5,7 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use super::{Cvars, wildcmp};
+use super::{Access, Cvars, wildcmp};
 
 /// The names of the settings that `cvarreset` changes for `pattern`, each with its text.
 fn resets(cvars: &Cvars, pattern: &str) -> Vec<(String, String)> {
@@ -46,7 +46,7 @@ fn two_settings_never_go_back() {
 fn the_text_to_go_back_to_is_locked_and_purged() {
     let mut cvars = Cvars::default();
     cvars.create("engines", "1");
-    cvars.create_by_console("mods", "1");
+    assert!(cvars.create_for_game("mods", "1", Access::Open));
     for name in ["engines", "mods"] {
         assert!(cvars.set(name, "2"));
     }
@@ -70,8 +70,8 @@ fn the_text_to_go_back_to_is_locked_and_purged() {
 #[test]
 fn the_console_makes_and_saves_settings() {
     let mut cvars = Cvars::default();
-    cvars.create_by_console("mine", "1");
-    cvars.create_by_console("mine", "2");
+    assert!(cvars.create_for_game("mine", "1", Access::Open));
+    assert!(!cvars.create_for_game("mine", "2", Access::Open));
     assert_eq!(cvars.text("mine"), Some("1"));
     assert!(cvars.saved().is_empty());
     for name in ["mine", "other", "mine"] {

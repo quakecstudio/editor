@@ -11,11 +11,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
+use qc_builtins::system::Host;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 use qc_sema::{Db, Dialect, FileId, ModuleInput};
 use qs_bsp::{Bsp, BspLoader};
-use qs_sim::{LoadOptions, MaxPlayers, World};
+use qs_sim::{FteStart, GameFolder, LoadOptions, MaxPlayers, World};
+use qs_vfs::{StdFs, Vfs};
 
 /// The vectors' folder.
 pub const VECTORS: &str = "docs/spec/vectors/fte-server";
@@ -27,6 +29,20 @@ const MAP: &str = "room";
 const GAME_FOLDER: &str = "vectors";
 /// Quake's own folder, which has the map.
 const BASE_FOLDER: &str = "id1";
+
+/// The files of the game's folder that the vectors read.
+const GAME_FILES: [(&str, &[u8]); 8] = [
+    ("lines.txt", b"one\r\ntwo\n\nfour\0five\rsix\nlast"),
+    ("both.txt", b"outside\n"),
+    ("data/both.txt", b"in data\n"),
+    ("secret.cfg", b"password\n"),
+    ("configs/secret.cfg", b"password\n"),
+    ("words/b.txt", b"bee"),
+    ("words/a.txt", b"a"),
+    ("words/more/c.lst", b"sea"),
+];
+/// The folders of those files, in which a vector may leave its own.
+const FILE_FOLDERS: [&str; 3] = ["data", "configs", "words"];
 
 /// The line before what `test` prints, and the one after it.
 const BEGIN: &str = "@begin";
@@ -216,18 +232,73 @@ fn without_reports(mut lines: Vec<String>) -> Vec<String> {
     lines
 }
 
-/// What our server prints while `vector`'s `test` runs on the map `bsp`.
+/// The folder of a game that one of the servers plays.
+#[derive(Clone, Debug)]
+struct Folders {
+    base: PathBuf,
+}
+
+impl Folders {
+    /// The game in the folder `base`, with the map `bsp`.
+    fn new(base: &Path, bsp: &[u8]) -> Result<Self, Box<dyn Error>> {
+        let maps = base.join(BASE_FOLDER).join("maps");
+        std::fs::create_dir_all(&maps)?;
+        std::fs::write(maps.join(format!("{MAP}.bsp")), bsp)?;
+        std::fs::create_dir_all(base.join(GAME_FOLDER))?;
+        // FTE knows a folder is Quake's by `id1/pak0.pak` or this file, which it runs at the start.
+        std::fs::write(base.join(BASE_FOLDER).join("quake.rc"), "")?;
+        Ok(Self {
+            base: std::fs::canonicalize(base)?,
+        })
+    }
+
+    /// Takes away what the last vector wrote, and gives `vector` its program and its files.
+    fn set_out(&self, vector: &Vector) -> Result<(), Box<dyn Error>> {
+        let folder = self.base.join(GAME_FOLDER);
+        for left in FILE_FOLDERS.map(|name| folder.join(name)) {
+            if left.is_dir() {
+                std::fs::remove_dir_all(left)?;
+            }
+        }
+        for name in FILE_FOLDERS {
+            std::fs::create_dir_all(folder.join(name))?;
+        }
+        std::fs::create_dir_all(folder.join("words/more"))?;
+        let program: (&str, &[u8]) = ("progs.dat", &vector.progs);
+        for (name, bytes) in GAME_FILES.into_iter().chain([program]) {
+            std::fs::write(folder.join(name), bytes)?;
+        }
+        Ok(())
+    }
+
+    /// The game's files, as the preview host finds them.
+    fn files(&self) -> Rc<Vfs<StdFs>> {
+        let words = ["-game", GAME_FOLDER];
+        Rc::new(Vfs::fteqw(StdFs, &words, &self.base.to_string_lossy()))
+    }
+}
+
+/// What our server prints while `vector`'s `test` runs on the map `bsp`, in a game that is laid out
+/// in the folder `work`.
 ///
 /// # Errors
 ///
-/// When the map does not load.
-pub fn ours(vector: &Vector, bsp: &[u8]) -> Result<Vec<String>, Box<dyn Error>> {
+/// When the folder cannot be written, or the map does not load.
+pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    let folders = Folders::new(work, bsp)?;
+    folders.set_out(vector)?;
+    let files = folders.files();
+    let mut settings = FteStart::new(&files, &[]).settings();
+    // The manifest's `set com_parseutf8 0` for Quake is for the host's console, which is not here.
+    let set = [("com_parseutf8", "0"), ("developer", "1")];
+    settings.extend(set.map(|(name, text)| (name.to_owned(), text.to_owned())));
     let bsp = Bsp::read(bsp, BspLoader::default())?;
     let progs = Progs::read_with(&vector.progs, ReadOptions::UNCHECKED)?;
     let options = LoadOptions {
         profile: GameProfile::new(Game::Quake, Engine::Fteqw)?,
         maxplayers: MaxPlayers::new(MOST_CLIENTS),
-        settings: vec![("developer".to_owned(), "1".to_owned())],
+        settings,
+        system: Some(Host::Given(Rc::new(GameFolder::new(files)))),
         ..LoadOptions::default()
     };
     let mut world = World::load(&progs, MAP, &bsp, Rc::new(|_: &str| None), options)
@@ -254,15 +325,36 @@ pub fn ours(vector: &Vector, bsp: &[u8]) -> Result<Vec<String>, Box<dyn Error>> 
         }
     }
     let mut lines = between(printed.iter().map(Vec::as_slice));
+    for line in &mut lines {
+        *line = without_colours(line);
+    }
     lines.retain(|line| !is_of_starting(line));
     Ok(lines)
+}
+
+/// `line` without the marks that colour it, `^&` and a character for each of two colours. FTE's
+/// server does not write them to its standard output.
+fn without_colours(line: &str) -> String {
+    let mut parts = line.split("^&");
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    let is_colour = |letter: char| letter == '-' || letter.is_ascii_hexdigit();
+    for part in parts {
+        match part.split_at_checked(2) {
+            Some((colours, after)) if colours.chars().all(is_colour) => text.push_str(after),
+            _ => {
+                text.push_str("^&");
+                text.push_str(part);
+            }
+        }
+    }
+    text
 }
 
 /// FTE's dedicated server and the folder it runs in.
 #[derive(Clone, Debug)]
 pub struct Oracle {
     server: PathBuf,
-    base: PathBuf,
+    folders: Folders,
 }
 
 impl Oracle {
@@ -272,15 +364,9 @@ impl Oracle {
     ///
     /// When the folder cannot be written.
     pub fn new(server: &Path, work: &Path, bsp: &[u8]) -> Result<Self, Box<dyn Error>> {
-        let maps = work.join(BASE_FOLDER).join("maps");
-        std::fs::create_dir_all(&maps)?;
-        std::fs::write(maps.join(format!("{MAP}.bsp")), bsp)?;
-        std::fs::create_dir_all(work.join(GAME_FOLDER))?;
-        // FTE knows a folder is Quake's by `id1/pak0.pak` or this file, which it runs at the start.
-        std::fs::write(work.join(BASE_FOLDER).join("quake.rc"), "")?;
         Ok(Self {
             server: std::fs::canonicalize(server)?,
-            base: std::fs::canonicalize(work)?,
+            folders: Folders::new(work, bsp)?,
         })
     }
 
@@ -293,12 +379,12 @@ impl Oracle {
     ///
     /// When the server cannot run, or printed nothing of `test`'s.
     pub fn run(&self, vector: &Vector) -> Result<Vec<String>, Box<dyn Error>> {
-        let folder = self.base.join(GAME_FOLDER);
-        std::fs::write(folder.join("progs.dat"), &vector.progs)?;
+        self.folders.set_out(vector)?;
+        let base = &self.folders.base;
         let done = Command::new(&self.server)
-            .current_dir(&self.base)
+            .current_dir(base)
             .arg("-basedir")
-            .arg(&self.base)
+            .arg(base)
             .args([
                 "-nohome",
                 "-game",
@@ -357,6 +443,12 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_line_loses_its_colours_and_no_other_mark() {
+        let marked = "^&C0one ^&-F^&0-two ^&zzthree ^&";
+        assert_eq!(without_colours(marked), "one two ^&zzthree ^&");
+    }
+
     /// Our server prints what FTE's printed for the program `name`.
     fn prints_what_ftes_printed(name: &str) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -365,7 +457,11 @@ mod tests {
         let vector = vectors.find(|vector| vector.name == name).unwrap();
         let recorded = std::fs::read_to_string(vector.recording(&root)).unwrap();
         let recorded: Vec<&str> = recorded.lines().collect();
-        assert_eq!(ours(&vector, &bsp).unwrap(), recorded, "{name}");
+        let work = format!("qs-fte-server-{name}-{}", std::process::id());
+        let work = std::env::temp_dir().join(work);
+        let printed = ours(&vector, &bsp, &work).unwrap();
+        std::fs::remove_dir_all(&work).unwrap();
+        assert_eq!(printed, recorded, "{name}");
     }
 
     #[test]
@@ -373,7 +469,12 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let names = Vector::all(&root).unwrap().into_iter().map(|v| v.name);
         let names: Vec<String> = names.collect();
-        assert_eq!(names, ["numbers", "server", "text", "words"]);
+        assert_eq!(
+            names,
+            [
+                "files", "memory", "numbers", "server", "settings", "stores", "text", "words"
+            ]
+        );
     }
 
     #[test]
@@ -424,5 +525,68 @@ mod tests {
     #[test]
     fn words_are_what_ftes_are() {
         prints_what_ftes_printed("words");
+    }
+
+    // spec FTEBI-6.1: the handles of `buf_create`, and one given out again
+    // spec FTEBI-6.2: where `bufstr_add` and `bufstr_set` put a text
+    // spec FTEBI-6.3: `buf_implode` of a buffer with empty places
+    // spec FTEBI-6.4: `buf_sort` by all of a text and by its first byte
+    // spec FTEBI-6.5: each way that `bufstr_find` compares
+    // spec FTEBI-6.6: the names that `buf_cvarlist` finds
+    // spec FTEBI-7.1: the handles of `hash_createtab`, and a name that is not there
+    // spec FTEBI-7.2: a new value, and names in another case
+    // spec FTEBI-7.3: several values of one name
+    // spec FTEBI-7.4: what `hash_delete` gives
+    // spec FTEBI-7.5: the order of `hash_getkey`
+    // spec FTEBI-7.6: table 0 has texts
+    #[test]
+    fn stores_are_what_ftes_are() {
+        prints_what_ftes_printed("stores");
+    }
+
+    // spec FTEBI-2.1: FTE's first values
+    // spec FTEBI-2.8: a setting by its second name
+    // spec FTEBI-8.1: a setting that its first use makes, and the names that none can have
+    // spec FTEBI-8.2: a name in any case, and the numbers that `cvar_setf` writes
+    // spec FTEBI-8.3: what `registercvar` reads and gives
+    // spec FTEBI-8.4: the bits of `cvar_type`, and a private setting
+    // spec FTEBI-8.5: the names that stand for a builtin
+    // spec FTEBI-8.6: the settings that are only the player's, and those that no program reads
+    // spec FTEBI-8.7: a setting that nothing sets
+    #[test]
+    fn settings_are_what_ftes_are() {
+        prints_what_ftes_printed("settings");
+    }
+
+    // spec FTEBI-9.1: new memory, a block that grows, and no memory
+    // spec FTEBI-9.2: a temporary string that grows, and one that has too few bytes
+    // spec FTEBI-9.3: an offset that is checked but not used
+    // spec FTEBI-9.4: `memcpy` over its own bytes, and the sign of `memcmp`
+    // spec FTEBI-9.5: the offsets that `memptradd` refuses
+    // spec FTEBI-9.6: `memgetval` and `memsetval` by words, and outside memory
+    // spec FTEBI-9.7: `memstrsize` in bytes
+    #[test]
+    fn memory_is_what_ftes_is() {
+        prints_what_ftes_printed("memory");
+    }
+
+    // spec FTEBI-11.1: which file a name is, and the names that are refused
+    // spec FTEBI-11.2: a `.cfg` file is read in `data/` only
+    // spec FTEBI-11.3: the handles and the modes of `fopen`
+    // spec FTEBI-11.4: the lines of `fgets`, and its bytes 0
+    // spec FTEBI-11.5: a file is written when it is closed
+    // spec FTEBI-11.6: `frename` and the refusals of `fcopy`
+    // spec FTEBI-11.8: `fexists`, `rmtree` and `whichpack`
+    // spec FTEBI-11.9: `fseek` and `fsize`
+    // spec FTEBI-11.10: `fread` and `fwrite`
+    // spec FTEBI-11.11: a file in the program's memory
+    // spec FTEBI-11.12: a buffer's lines from a file and to one
+    // spec FTEBI-12.1: the handles of `search_begin`, and the patterns that are refused
+    // spec FTEBI-12.2: patterns of folders
+    // spec FTEBI-12.3: several patterns, and a path that is found again
+    // spec FTEBI-12.4: a number that the search has no file for
+    #[test]
+    fn files_are_what_ftes_are() {
+        prints_what_ftes_printed("files");
     }
 }

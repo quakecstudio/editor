@@ -171,6 +171,7 @@ impl Game {
                 world: self.world.clone(),
                 frametime,
             });
+            self.world.system().remember_changes();
         }
         self.finish_frame_of(progs, frametime)
     }
@@ -185,6 +186,7 @@ impl Game {
             return FrameEnd::Ran;
         };
         let debugger = self.world.debugger().cloned();
+        self.world.system().undo_changes();
         self.world = snapshot.world;
         self.world.set_debugger(debugger);
         self.finish_frame_of(progs, snapshot.frametime)
@@ -236,6 +238,7 @@ impl Game {
             return FrameEnd::Ran;
         };
         let debugger = self.world.debugger().cloned();
+        self.world.system().undo_changes();
         self.world = (*spawn.prepared).clone();
         self.world.set_debugger(debugger);
         match self.world.spawn_map(progs) {
@@ -248,12 +251,17 @@ impl Game {
             }
             Ok(()) => {
                 self.halted = None;
+                // The level loads again, and its program does all of this anew.
+                self.world.close_program();
+                self.world.system().undo_changes();
+                self.world.system().keep_changes();
                 if let Loading::Held { level, .. } = core::mem::take(&mut self.loading) {
                     self.loading = Loading::Spawned(level);
                 }
                 FrameEnd::Ran
             }
             Err(error) => {
+                self.world.system().keep_changes();
                 self.fail(Some(progs), &error);
                 FrameEnd::Failed
             }
@@ -276,6 +284,7 @@ impl Game {
         self.halted = None;
         self.failed = None;
         self.snapshot = None;
+        self.world.system().keep_changes();
         if let Some(debugger) = self.world.debugger_mut() {
             debugger.run_to_breakpoint(0);
         }
@@ -430,9 +439,11 @@ impl HeldSpawn {
     ) -> Result<Option<Self>, WorldError> {
         let prepared = Box::new(world.clone());
         world.set_debugger(Some(debugger));
+        world.system().remember_changes();
         match world.spawn_map(progs) {
             Ok(()) => {
                 world.set_debugger(None);
+                world.system().keep_changes();
                 Ok(None)
             }
             Err(WorldError::Spawn(LoadError::Run(error)))
@@ -444,7 +455,10 @@ impl HeldSpawn {
                     stack: Some(error.trace),
                 }))
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                world.system().keep_changes();
+                Err(error)
+            }
         }
     }
 }

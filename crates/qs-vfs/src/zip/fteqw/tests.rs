@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::Member;
+use super::{Member, Written};
 
 /// What a member of these tests differs in.
 #[derive(Default)]
@@ -11,6 +11,8 @@ struct Spec {
     extra: Vec<u8>,
     made_by: u16,
     attributes: u32,
+    date: u16,
+    time: u16,
 }
 
 impl Spec {
@@ -20,6 +22,8 @@ impl Spec {
             stored_name: self.name.to_vec(),
             extra: self.extra,
             made_by: self.made_by,
+            dos_date: self.date,
+            dos_time: self.time,
             attributes: self.attributes,
             method: self.method,
             flags: self.flags,
@@ -102,4 +106,45 @@ fn links_are_told_by_their_mode() {
     };
     assert!(link(3, 0xA1FF) && link(2, 0xA000) && link(16, 0xA000));
     assert!(!link(0, 0xA1FF) && !link(3, 0x81A4) && !link(3, 0x41ED));
+}
+
+// spec FS-8.5: when a member was written, by the most exact clock the archive has.
+#[test]
+fn times_come_from_the_best_clock() {
+    let written = |extra: Vec<u8>| {
+        let spec = Spec {
+            extra,
+            date: 46 << 9 | 12 << 5 | 30,
+            time: 23 << 11 | 59 << 5 | 29,
+            ..Spec::default()
+        };
+        spec.member().written()
+    };
+    let wall = Written::OnTheWall {
+        year: 2026,
+        month: 12,
+        day: 30,
+        hour: 23,
+        minute: 59,
+        second: 58,
+    };
+    assert_eq!(written(Vec::new()), wall);
+    let unix = |flags: u8| part(0x5455, &[flags, 0x80, 0x51, 1, 0]);
+    assert_eq!(written(unix(1)), Written::At(86_400));
+    assert_eq!(written(unix(2)), wall);
+    let ntfs = |piece: u16| {
+        let mut bytes = vec![0; 4];
+        bytes.extend_from_slice(&piece.to_le_bytes());
+        bytes.extend_from_slice(&24_u16.to_le_bytes());
+        bytes.extend_from_slice(&116_444_736_100_000_000_u64.to_le_bytes());
+        bytes.extend_from_slice(&[0; 16]);
+        part(0x000a, &bytes)
+    };
+    assert_eq!(written(ntfs(1)), Written::At(10));
+    assert_eq!(written(ntfs(2)), wall);
+    assert_eq!(
+        written(vec![0x55, 0x54, 200, 0, 1]),
+        wall,
+        "a part cut short"
+    );
 }

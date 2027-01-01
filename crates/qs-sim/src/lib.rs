@@ -13,6 +13,7 @@ pub mod debug;
 #[cfg(test)]
 mod fixtures;
 mod fte_start;
+mod game_folder;
 pub mod input;
 pub mod keys;
 mod messages;
@@ -46,6 +47,7 @@ pub use clients::{
 };
 pub use console::{CommandLine, ConsoleName, command_words, next_line};
 pub use fte_start::FteStart;
+pub use game_folder::GameFolder;
 pub use messages::{
     ClientMessages, DEFAULT_VIEWHEIGHT, GameKind, Message, NET_FAT_PVS_DISTANCE, NET_GAME_COOP,
     NET_GAME_DEATHMATCH, NET_MAX_DATAGRAM, NET_MAX_FORWARD, NET_MAX_MSGLEN, NET_PACKET_SLACK,
@@ -70,8 +72,8 @@ pub use world::{
     Cheats, ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS,
     FIRE_SECONDS, FileRefused, Files, FireBy, FireError, FireOptions, FireTrace, GameBody,
     GamestateScope, Hexen2Body, Hexen2Save, HostCommand, HostState, Hub, KeyFocus, LineHit,
-    LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, ObjectiveMasks, QcValue, RawState,
-    Reason, RestartFrom, RestoreMode, Room, SAVEGAME_VERSION, SaveError, SaveGame, SaveStamp,
-    SavedLevel, ServerFiles, Signon, Skill, SpawnParms, State, SwapError, Team, TraceEnd,
-    TraceEvent, Tracking, World, WorldError, read_state,
+    LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, ObjectiveMasks, OpenProgram,
+    QcValue, RawState, Reason, RestartFrom, RestoreMode, Room, SAVEGAME_VERSION, SaveError,
+    SaveGame, SaveStamp, SavedLevel, ServerFiles, Signon, Skill, SpawnParms, State, SwapError,
+    Team, TraceEnd, TraceEvent, Tracking, World, WorldError, read_state,
 };

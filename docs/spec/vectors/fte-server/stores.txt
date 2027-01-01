@@ -1,0 +1,78 @@
+buffers
+1
+2
+-1
+1
+0
+1
+[pear] [apple] [] [] [] [fig] 6
+2
+6
+[pear] [apple] [plum] [] [] [fig] [last] 7
+[pear] [] [plum] [] [] [fig] [last] 7
+index outside sanity range
+[pear] [] [plum] [] [] [fig] [last] 7
+[]
+[]
+[pear, plum, fig, last]
+[x--y]
+[Zebra] [fig] [last] [pear] [plum] 5
+[plum] [pear] [last] [fig] [Zebra] 5
+[pear] [Zebra] [plum] [] [] [fig] [last] 7
+[pear] [Zebra] [plum] [] [] [fig] [last] 7
+3
+0
+-1
+0
+1
+1
+3
+3
+-1
+0
+-1
+-1
+-1
+0
+0
+listing
+[zz_not] [zz_one] [zz_two] 3
+[zz_one] [zz_two] 2
+[zz_one] [zz_two] 2
+tables
+1
+2
+\'1.000000 2.000000 3.000000\'
+\'0.000000 0.000000 0.000000\'
+\'7.000000 8.000000 9.000000\'
+\'4.000000 5.000000 6.000000\'
+\'0.000000 0.000000 0.000000\'
+[text]
+\'0.000000 0.000000 0.000000\'
+2
+1
+9
+[three]
+[three]
+5
+2
+5
+2
+1
+0
+111 114 105 103 105 110 
+98 233 
+103 97 109 109 97 
+98 101 116 97 
+[alpha]
+[]
+[]
+[for the next map]
+2
+alpha delta gamma beta 
+beta delta alpha gamma 
+PF_hash_findtab: invalid hash table
+PF_hash_findtab: invalid hash table
+PF_hash_findtab: invalid hash table
+\'3.000000 2.000000 1.000000\'
+@ended PF_hash_findtab: invalid hash table

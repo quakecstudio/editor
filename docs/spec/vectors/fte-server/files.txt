@@ -1,0 +1,236 @@
+names
+both.txt 1000
+105 110 32 100 97 116 97 
+data/both.txt 1000
+105 110 32 100 97 116 97 
+lines.txt 1000
+111 110 101 
+116 119 111 
+qcfopen(\"\"): Access denied
+ -1
+qcfopen(\"/etc/hosts\"): Access denied
+/etc/hosts -1
+qcfopen(\"a:b\"): Access denied
+a:b -1
+qcfopen(\"a\\b\"): Access denied
+a\\b -1
+qcfopen(\"../both.txt\"): Access denied
+../both.txt -1
+qcfopen(\"a..b\"): Access denied
+a..b -1
+nothing.txt -1
+BOTH.TXT 1000
+105 110 32 100 97 116 97 
+qcfopen(\"tcp://a\"): Access denied
+tcp://a -1
+qcfopen(\"tcp://a\"): Access denied
+tcp://a -1
+secret.cfg -1
+configs/secret.cfg -1
+-1
+-1
+both.txt 1000
+lines.txt 1000
+111 110 101 13 10 116 119 111 10 10 102 111 117 114 
+111 110 101 13 10 116 119 111 10 10 102 111 117 114 
+111 110 101 13 10 116 119 111 10 10 102 111 117 114 
+111 110 101 13 10 116 119 111 10 10 102 111 117 114 
+111 110 101 13 10 116 119 111 10 10 102 111 117 114 
+111 110 101 13 10 116 119 111 10 10 102 111 117 114 
+111 110 101 13 10 116 119 111 10 10 102 111 117 114 
+111 110 101 13 10 116 119 111 10 10 102 111 117 114 
+1255
+qcfopen(\"both.txt\"): too many files open
+-1
+writing
+made.txt -1
+0
+made.txt 1000
+111 110 101 
+116 119 111 
+0
+0
+0
+data/made.txt 1000
+111 110 101 
+116 119 111 
+116 104 114 101 101 
+new.txt 1000
+110 101 119 
+lines.txt 1000
+111 119 110 
+[one]
+1001
+sub/made.txt 1000
+115 117 98 
+handles
+PF_fclose: File out of range (5)
+PF_fclose: File is not open
+PF_fclose: File out of range (-1)
+PF_fclose: File out of range (1256)
+PF_fgets: File out of range (5)
+[]
+PF_fgets: File is not open
+[]
+PF_fwrite: File out of range
+PF_fwrite: File is not open
+PF_fseek: File is not open
+-1
+PF_fsize: File out of range
+-1
+places
+28
+0
+[one]
+5
+[one]
+5
+[]
+100
+6
+4
+6
+4
+9
+[]
+97 98 88 89 101 102 192 128 192 128 122 
+9
+3
+3
+5
+room.txt 1000
+97 98 88 89 101 
+0
+[ne]
+[]
+28
+1
+12
+PF_fread: File not opened for reading
+0
+0
+8
+1
+2
+3
+4
+3
+2
+0
+PF_fread: File is not open
+0
+3
+2
+bytes.bin 1000
+99 100 101 97 98 
+2
+[abcdcdg]
+1
+[ebcdcdg]
+mapped
+-1
+[in data
+]
+[in data
+]
+8
+[in data
+]
+[abcd]
+8
+4
+8
+8
+8
+6
+mapped.txt 1000
+97 98 99 100 101 102 
+moving
+0
+0
+moved.txt 1000
+111 110 101 
+116 119 111 
+116 104 114 101 101 
+-5
+-5
+-1
+-1
+-1
+0
+-1
+-1
+-1
+rmtree(\"sub\"): rmtree is not implemented at this time
+[]
+[vectors]
+[]
+buffers
+1
+5
+111 110 101 
+102 111 117 114 
+108 97 115 116 
+0
+0
+qcfopen: Access denied: a:b
+0
+0
+1
+1
+1
+1
+1
+0
+0
+1
+[one|two||four|last|a|c|d|e|-|c|d|-|c|d|-|c|d|-]
+searching
+PF_search_begin: bad search pattern \"\"
+PF_search_getsize: Invalid search handle -1
+ -1 0:PF_search_getsize: Invalid search handle -1
+search_close: Invalid search handle -1
+PF_search_begin: bad search pattern \"../x\"
+PF_search_getsize: Invalid search handle -1
+../x -1 0:PF_search_getsize: Invalid search handle -1
+search_close: Invalid search handle -1
+PF_search_begin: bad search pattern \"/words/*\"
+PF_search_getsize: Invalid search handle -1
+/words/* -1 0:PF_search_getsize: Invalid search handle -1
+search_close: Invalid search handle -1
+PF_search_begin: bad search pattern \"words/a.txt:both.txt\"
+PF_search_getsize: Invalid search handle -1
+words/a.txt:both.txt -1 0:PF_search_getsize: Invalid search handle -1
+search_close: Invalid search handle -1
+words/* 0 3: words/a.txt=1 words/b.txt=3 words/more/
+words/*.txt 0 2: words/a.txt=1 words/b.txt=3
+words/?.TXT 0 2: words/a.txt=1 words/b.txt=3
+*/a.txt 0 1: words/a.txt=1
+words/a.txt 0 1: words/a.txt=1
+w*/m*/* 0 1: words/more/c.lst=3
+words 0 1: words/
+nothing* 0 0:
+words/a.txt:words/b.txt:words/a.* 0 2: words/a.txt=1 words/b.txt=3
+words/a.txt:words/a.* 0 2: words/a.txt=1 words/a.txt=1
+0
+1
+[]
+[]
+[]
+[vectors]
+search_close: Invalid search handle 0
+PF_search_getsize: Invalid search handle 0
+0
+PF_search_getfilename: Invalid search handle -1
+[]
+0
+1
+1000
+[outside]
+-1
+1
+qcfopen(\"secret.cfg\"): Access denied
+-1
+1
+0
+2

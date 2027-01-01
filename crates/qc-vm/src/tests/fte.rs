@@ -403,3 +403,49 @@ fn a_snapshot_has_fte_s_state() {
     restored.restore_from(&snapshot);
     assert_eq!(format!("{restored:?}"), format!("{snapshot:?}"));
 }
+
+// spec FTEBI-9.3: an engine function reads and writes the bytes of a pointer when they are all in
+// memory with one more after them, and address 0 names none
+#[test]
+fn an_engine_function_reaches_the_bytes_of_a_pointer() {
+    const ROOM: u32 = 112;
+    let bytes = build(&[fte(Op::Done, 0, 0, 0)], &[]);
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    let mut ftes = machine(&progs, fteqw());
+    let block = ftes.allocate(ROOM).unwrap();
+    let left = ftes.memory_end(block) - block;
+    assert!(left >= ROOM);
+    ftes.write_memory(block + 4, b"ab\0c").unwrap();
+    assert_eq!(
+        ftes.read_memory(block + 3, 6).as_deref(),
+        Some(&b"\0ab\0c\0"[..])
+    );
+
+    // Bytes that no slot starts with.
+    ftes.write_memory(block + 17, b"abcdefg").unwrap();
+    assert_eq!(
+        ftes.read_memory(block + 16, 9).as_deref(),
+        Some(&b"\0abcdefg\0"[..])
+    );
+
+    let last = block + left - 4;
+    assert_eq!(ftes.write_memory(last, &[1; 4]), None);
+    assert_eq!(ftes.read_memory(last, 4), None);
+    assert_eq!(
+        ftes.read_memory(last, 3).as_deref(),
+        Some(&[0; 3][..]),
+        "none was stored"
+    );
+    ftes.write_memory(last, &[1; 3]).unwrap();
+    assert_eq!(ftes.read_memory(last, 3).as_deref(), Some(&[1; 3][..]));
+    for address in [0, u32::MAX, u32::MAX - 1] {
+        assert_eq!(ftes.read_memory(address, 2), None, "{address}");
+        assert_eq!(ftes.write_memory(address, &[1; 2]), None, "{address}");
+    }
+
+    // id's virtual machine has no pointers.
+    let mut ids = machine(&progs, GameProfile::default());
+    assert_eq!(ids.read_memory(4, 1), None);
+    assert_eq!(ids.write_memory(4, &[1]), None);
+    assert_eq!(ids.memory_end(4), 0);
+}

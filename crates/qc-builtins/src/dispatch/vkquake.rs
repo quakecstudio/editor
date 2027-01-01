@@ -97,10 +97,6 @@ const VKQUAKE_EXTENSIONS: [&str; 71] = [
     "ZQ_QC_STRINGS",
 ];
 
-/// The builtins that read or write a game's files, `fopen`, `fclose`, `fgets`, `fputs` and
-/// `whichpack`, which a played server does not answer yet (BUILTIN-18.49).
-const PLAYED_WITHOUT: [u32; 5] = [110, 111, 112, 113, 503];
-
 impl BaseBuiltins {
     /// The extension builtin `number` under vkQuake's profile, when it is ported
     /// (BUILTIN-18.1); `None` sends the number on to id's table. `clientstat` (232) and
@@ -112,10 +108,6 @@ impl BaseBuiltins {
         number: u32,
         context: &mut Context<'_, '_>,
     ) -> Option<Result<(), BuiltinError>> {
-        // BUILTIN-18.49: a played server has no files for a program yet.
-        if self.engine.played.is_some() && PLAYED_WITHOUT.contains(&number) {
-            return Some(self.fixme(number, context));
-        }
         match number {
             8 => Some(self.b_vk_sound(context)),
             48 => Some(self.b_vk_particle(context)),
@@ -138,6 +130,7 @@ impl BaseBuiltins {
             114 => Some(self.b_strlen(context)),
             115 => Some(self.b_strcat(context)),
             116 => Some(self.b_substring(context)),
+            117 => Some(self.b_stov(context)),
             118 => Some(self.b_strzone(context)),
             119 => Some(self.b_strunzone(context)),
             213 => Some(self.b_forceinfokey(context)),
@@ -234,7 +227,7 @@ impl BaseBuiltins {
 
     /// `checkextension(name)`, vkQuake's `PF_checkextension` (BUILTIN-18.14): 1 for a name of
     /// [`VKQUAKE_EXTENSIONS`] whose `pr_ext_NAME` setting, made with 1 if missing, is not 0; on
-    /// a played server only for one it does everything of (BUILTIN-18.49).
+    /// a played server only for one it does everything of (BUILTIN-18.55).
     fn b_checkextension(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let name = self.engine.read_parm_string(context, PARM0)?;
         let name = String::from_utf8_lossy(&name);

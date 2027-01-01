@@ -32,7 +32,12 @@ use qs_sim::{LoadOptions, World};
 use qs_units::Vec3;
 use serde_json::{Value, json};
 
-use super::{Eye, Game, HeldSpawn, HostAction, NextLevel, Placement, Reporting, Screen, Server};
+mod files;
+
+use super::{
+    Eye, FrameEnd, Game, HeldSpawn, HostAction, NextLevel, Placement, Reporting, Screen, Server,
+    State,
+};
 use crate::rand::Rand;
 use crate::screenshot::Frame;
 use crate::seats::{Loopback, Seat};

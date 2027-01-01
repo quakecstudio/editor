@@ -334,6 +334,10 @@ statements are what each asks of the world.
   that skips the statements the stop's count covers. Once a replayed spawning ends, the host loads
   the level again with no debugger, so the level that plays is the one a load with no breakpoint
   makes.
+- **WORLD-9.8** The files that a program writes are on the disk, where no clone of the world has them
+  (BUILTIN-18.52, FTEBI-11). So the host puts each file that a stopped frame, or a stopped spawning,
+  changed back as it was before it replays the run. It does so again once a held load's spawning has
+  ended, because the level loads again. What a frame has written stays once the frame has ended.
 
 ## WORLD-10 Reloading the progs
 

@@ -43,7 +43,7 @@ impl Machine {
     }
 
     /// The byte at `address` of `memory`.
-    fn byte(&self, memory: &FteMemory, address: u32) -> u8 {
+    pub(super) fn byte(&self, memory: &FteMemory, address: u32) -> u8 {
         let [a, b, c, d] = self.word(memory, address & !BYTE_IN_SLOT).to_le_bytes();
         match address & BYTE_IN_SLOT {
             0 => a,
@@ -71,6 +71,78 @@ impl Machine {
             .map(|at| self.byte(memory, at))
             .take_while(|byte| *byte != 0)
             .collect()
+    }
+
+    /// Stores four bytes at `address` of `memory`, the program's own; `address` is a multiple of 4.
+    fn set_word(&mut self, memory: &FteMemory, address: u32, value: Slot) {
+        match memory.place(address) {
+            FtePlace::Strings(offset) => {
+                if let Some(bytes) = self
+                    .fte
+                    .as_mut()
+                    .and_then(|fte| fte.strings.get_mut(offset..)?.first_chunk_mut())
+                {
+                    *bytes = value.to_le_bytes();
+                }
+            }
+            FtePlace::Global(slot) => {
+                if let Some(cell) = self.globals.get_mut(slot) {
+                    *cell = value;
+                }
+            }
+            FtePlace::Local(slot) => self.set_local(slot, value),
+            FtePlace::Field(number, field) => {
+                // `place` names only the slots an entity has.
+                let _written = self.edicts.set_field(number, field, value);
+            }
+            FtePlace::Heap(offset) => {
+                if let Some(bytes) = self
+                    .fte
+                    .as_mut()
+                    .and_then(|fte| fte.heap.bytes.get_mut(offset..)?.first_chunk_mut())
+                {
+                    *bytes = value.to_le_bytes();
+                }
+            }
+            // FTEVM-18.1: nothing the program can see is there.
+            FtePlace::Between => {}
+        }
+    }
+
+    /// Stores `value` `offset` slots into the local stack, which grows to hold it.
+    pub(super) fn set_local(&mut self, offset: usize, value: Slot) {
+        let stack = &mut self.localstack;
+        if offset >= stack.len() {
+            stack.resize(offset.saturating_add(1), Slot::ZERO);
+        }
+        if let Some(cell) = stack.get_mut(offset) {
+            *cell = value;
+        }
+    }
+
+    /// Stores `bytes` from `address`: a slot at a time where they fill one, so a value of an
+    /// entity's field is one write of it.
+    pub(super) fn set_bytes(&mut self, memory: &FteMemory, address: u32, bytes: &[u8]) {
+        let (slots, rest) = if address & BYTE_IN_SLOT == 0 {
+            bytes.as_chunks()
+        } else {
+            (&[][..], bytes)
+        };
+        let mut at = address;
+        for slot in slots {
+            self.set_word(memory, at, Slot::from_le_bytes(*slot));
+            at = at.wrapping_add(BYTE_IN_SLOT).wrapping_add(1);
+        }
+        for byte in rest {
+            let start = at & !BYTE_IN_SLOT;
+            let mut around = self.word(memory, start).to_le_bytes();
+            let within = usize::try_from(at & BYTE_IN_SLOT).unwrap_or(0);
+            if let Some(cell) = around.get_mut(within) {
+                *cell = *byte;
+            }
+            self.set_word(memory, start, Slot::from_le_bytes(around));
+            at = at.wrapping_add(1);
+        }
     }
 
     /// Statement `number` of `progs`, with its opcode and operands as they run; `None` when there
@@ -126,51 +198,12 @@ impl FteRun<'_, '_> {
 
     /// Stores four bytes at `address`, which is a multiple of 4.
     pub(super) fn set_word(&mut self, address: u32, value: Slot) {
-        match self.memory.place(address) {
-            FtePlace::Strings(offset) => {
-                if let Some(bytes) = self
-                    .machine
-                    .fte
-                    .as_mut()
-                    .and_then(|fte| fte.strings.get_mut(offset..)?.first_chunk_mut())
-                {
-                    *bytes = value.to_le_bytes();
-                }
-            }
-            FtePlace::Global(slot) => {
-                if let Some(cell) = self.machine.globals.get_mut(slot) {
-                    *cell = value;
-                }
-            }
-            FtePlace::Local(slot) => self.set_local(slot, value),
-            FtePlace::Field(number, field) => {
-                // `place` names only the slots an entity has.
-                let _written = self.machine.edicts.set_field(number, field, value);
-            }
-            FtePlace::Heap(offset) => {
-                if let Some(bytes) = self
-                    .machine
-                    .fte
-                    .as_mut()
-                    .and_then(|fte| fte.heap.bytes.get_mut(offset..)?.first_chunk_mut())
-                {
-                    *bytes = value.to_le_bytes();
-                }
-            }
-            // FTEVM-18.1: nothing the program can see is there.
-            FtePlace::Between => {}
-        }
+        self.machine.set_word(&self.memory, address, value);
     }
 
-    /// Stores `value` in slot `slot` of the local stack, which grows to hold it.
+    /// Stores `value` `offset` slots into the local stack, which grows to hold it.
     pub(super) fn set_local(&mut self, offset: usize, value: Slot) {
-        let stack = &mut self.machine.localstack;
-        if offset >= stack.len() {
-            stack.resize(offset.saturating_add(1), Slot::ZERO);
-        }
-        if let Some(cell) = stack.get_mut(offset) {
-            *cell = value;
-        }
+        self.machine.set_local(offset, value);
     }
 
     /// The `N` bytes from `address`; one past the last address reads as 0.
@@ -182,28 +215,8 @@ impl FteRun<'_, '_> {
         bytes
     }
 
-    /// Stores `bytes` from `address`: a slot at a time where they fill one, so a value of an
-    /// entity's field is one write of it.
+    /// Stores `bytes` from `address`.
     pub(super) fn set_bytes(&mut self, address: u32, bytes: &[u8]) {
-        let (slots, rest) = if address & BYTE_IN_SLOT == 0 {
-            bytes.as_chunks()
-        } else {
-            (&[][..], bytes)
-        };
-        let mut at = address;
-        for slot in slots {
-            self.set_word(at, Slot::from_le_bytes(*slot));
-            at = at.wrapping_add(BYTE_IN_SLOT).wrapping_add(1);
-        }
-        for byte in rest {
-            let start = at & !BYTE_IN_SLOT;
-            let mut around = self.word(start).to_le_bytes();
-            let within = usize::try_from(at & BYTE_IN_SLOT).unwrap_or(0);
-            if let Some(cell) = around.get_mut(within) {
-                *cell = *byte;
-            }
-            self.set_word(start, Slot::from_le_bytes(around));
-            at = at.wrapping_add(1);
-        }
+        self.machine.set_bytes(&self.memory, address, bytes);
     }
 }

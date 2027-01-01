@@ -16,6 +16,7 @@
 //! `strftime` has no real answer yet, so a server under vkQuake's rules refuses it.
 
 use super::*;
+use crate::STRINGTEMP_LENGTH;
 use crate::dispatch::engine_vars::checked_self;
 use crate::dispatch::engine_vars::read_field_float;
 use crate::dispatch::engine_vars::read_field_vector;
@@ -40,6 +41,7 @@ use crate::dispatch::parms::write_return_edict;
 use crate::dispatch::parms::write_return_float;
 use crate::dispatch::parms::write_return_int;
 use crate::dispatch::parms::write_return_string;
+use crate::moment::Moment;
 
 /// `movetogoal` steps when `self` is turned from `ideal_yaw` by at most this many degrees, or by at
 /// least [`FACING_ABOVE`] (DIFF-7.8).
@@ -123,7 +125,8 @@ impl MockBuiltins {
     /// (BUILTIN-18.7): a new engine string holding `format` written out.
     fn b_strftime(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let format = self.base.engine.read_parm_string(context, PARM1)?;
-        let value = self.base.engine.strings.make(strftime::strftime(&format));
+        let written = Moment::default().strftime(&format, STRINGTEMP_LENGTH);
+        let value = self.base.engine.strings.make(written);
         write_return_string(context, value)
     }
 

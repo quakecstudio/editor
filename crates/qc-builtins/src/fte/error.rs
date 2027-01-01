@@ -4,7 +4,8 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_Fixme
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_memalloc, PF_memrealloc, PF_min, PF_max
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_memalloc, PF_memrealloc, PF_memcpy, PF_min, PF_max
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/initlib.c, PF_memgetval, PF_memsetval
 
 //! The errors of FTE's builtins, each with FTE's message.
 
@@ -42,10 +43,43 @@ pub enum FteError {
     },
     /// `min` or `max` of fewer than two numbers (FTEBI-4.8).
     TooFewNumbers,
+    /// A builtin refused what it was given, with this message.
+    Refused(&'static str),
+    /// `memcpy` of fewer than 0 bytes (FTEBI-9.4).
+    CopySize(i32),
+    /// `memcpy` from or to bytes that are not all there (FTEBI-9.4).
+    CopySpan {
+        /// Which of the two pointers it is, `dest` or `source`.
+        end: &'static str,
+        /// The pointer.
+        pointer: i32,
+        /// The offset of its first byte.
+        first: i32,
+        /// The offset of its last byte.
+        last: i32,
+    },
+    /// `memgetval` or `memsetval` of an address that is not in memory (FTEBI-9.6).
+    WordAddress {
+        /// FTE's function.
+        builtin: &'static str,
+    },
 }
 
 /// The numbers that MVDSV gives builtins, `binum >= 83 && binum < 105`.
 const MVDSV_NUMBERS: core::ops::Range<u32> = 83..105;
+
+/// A number as C's `%#x` writes it: 0 has no `0x`.
+struct Hexadecimal(i32);
+
+impl fmt::Display for Hexadecimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0 == 0 {
+            f.write_str("0")
+        } else {
+            write!(f, "{:#x}", self.0)
+        }
+    }
+}
 
 impl fmt::Display for FteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -72,6 +106,18 @@ impl fmt::Display for FteError {
                 function.name()
             ),
             Self::NoMemory { builtin, size } => writeln!(f, "{builtin}: failure (size {size})"),
+            Self::Refused(message) => f.write_str(message),
+            Self::CopySize(size) => writeln!(f, "PF_memcpy: invalid size {size:#x}"),
+            Self::CopySpan {
+                end,
+                pointer,
+                first,
+                last,
+            } => {
+                let [pointer, first, last] = [pointer, first, last].map(|n| Hexadecimal(*n));
+                writeln!(f, "PF_memcpy: invalid {end} ({pointer}[{first}...{last}]")
+            }
+            Self::WordAddress { builtin } => writeln!(f, "{builtin}: invalid dest"),
             // `PF_max` names `PF_min` too.
             Self::TooFewNumbers => f.write_str("PF_min: must supply at least 2 floats\n"),
         }

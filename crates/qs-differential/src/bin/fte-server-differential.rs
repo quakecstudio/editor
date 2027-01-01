@@ -33,7 +33,7 @@ struct Args {
     /// The repository, for the vectors.
     #[arg(long, value_name = "folder")]
     root: PathBuf,
-    /// The game folder FTE's server runs in.
+    /// The folder for the games that the two servers run.
     #[arg(long, value_name = "folder")]
     work: PathBuf,
     /// Write what FTE printed beside the vectors.
@@ -58,7 +58,8 @@ fn main() -> ExitCode {
 
 fn run(args: &Args) -> Result<bool, Box<dyn Error>> {
     let bsp = map(&args.root)?;
-    let oracle = Oracle::new(&args.server, &args.work, &bsp)?;
+    let oracle = Oracle::new(&args.server, &args.work.join("ftes"), &bsp)?;
+    let work = args.work.join("ours");
     let vectors = Vector::all(&args.root)?;
     let (mut lines, mut agreed) = (0_usize, true);
     let chosen = vectors.iter().filter(|v| v.name.starts_with(&args.only));
@@ -74,7 +75,7 @@ fn run(args: &Args) -> Result<bool, Box<dyn Error>> {
                 .collect();
             agreed &= same(&vector.name, ("recorded", &recorded), &theirs);
         }
-        agreed &= same(&vector.name, ("ours", &ours(vector, &bsp)?), &theirs);
+        agreed &= same(&vector.name, ("ours", &ours(vector, &bsp, &work)?), &theirs);
         lines = lines.saturating_add(theirs.len());
     }
     if lines == 0 {

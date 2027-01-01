@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use qc_builtins::system::Host;
 use qc_progs::{Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader, BspVersion, ConsolePrint};
 use qs_client::MissionPacks;
@@ -12,7 +13,9 @@ use qs_sim::debug::{Debugger, locate};
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
-use qs_sim::{Arrival, FteStart, HostState, LoadOptions, SaveGame, SavedLevel, World, WorldError};
+use qs_sim::{
+    Arrival, FteStart, GameFolder, HostState, LoadOptions, SaveGame, SavedLevel, World, WorldError,
+};
 use qs_vfs::{Element, FteqwGame, StdFs, Vfs};
 
 use super::client::ClientLink;
@@ -63,7 +66,7 @@ impl Args {
     pub(super) fn start_server(
         &self,
         request: LevelRequest<'_>,
-        search_path: &Vfs<StdFs>,
+        search_path: &Rc<Vfs<StdFs>>,
         files: &GameFiles,
         (bsp, bsp_bytes): (&Bsp<'_>, &[u8]),
     ) -> Result<StartedServer, Error> {
@@ -181,7 +184,7 @@ impl Args {
     /// slots. `host` is the last level's, `None` for a new game.
     pub(super) fn server_options(
         &self,
-        search_path: &Vfs<StdFs>,
+        search_path: &Rc<Vfs<StdFs>>,
         host: Option<HostState>,
     ) -> Result<LoadOptions, Error> {
         // NET-7.1: `-listen`'s slots; a new game of several sets `deathmatch` 1, and coop
@@ -241,6 +244,10 @@ impl Args {
             basedir: self.base_dir_name(),
             // QW-18.2: `snap`'s uploads, on the disk under the working directory.
             files: qs_sim::Files::new(Rc::new(DiskFiles)),
+            // BUILTIN-18.52, FTEBI-11: the program's files, in the folder of the game.
+            system: Some(Host::Given(Rc::new(GameFolder::new(Rc::clone(
+                search_path,
+            ))))),
             ..LoadOptions::default()
         })
     }

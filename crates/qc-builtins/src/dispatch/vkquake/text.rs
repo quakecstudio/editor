@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-2001 Id Software, Inc.
+// Copyright (C) 2002-2009 John Fitzgibbons and others
+// Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from Novum/vkQuake@27789d7333a46674474d871137bb71e056719628: Quake/pr_ext.c, PF_stov
 
 //! vkQuake's builtins for text: measuring it, changing it, and splitting it into words.
 
-use qc_types::Slot;
+use qc_types::{PROGS_VECTOR_SLOTS, Slot};
 use qc_vm::Context;
 use qc_vm::convert::int_to_float;
+use qs_bytes::atof::atof;
 
 use super::BaseBuiltins;
 use crate::dispatch::parms::{
     PARM0, PARM1, PARM2, PARM3, cstr, read_parm_float, read_parm_int, read_parm_raw,
-    write_return_float, write_return_string,
+    write_return_float, write_return_string, write_return_vector,
 };
 use crate::engine_state::EngineState;
 use crate::error::{BuiltinError, RuntimeError};
-use crate::tokenize::{MAX_SEPARATORS, TokenIndex};
+use crate::tokenize::{MAX_SEPARATORS, TokenIndex, com_parse};
 use crate::{STRINGTEMP_LENGTH, STRINGTEMP_TEXT, cstring, printf, strconv, vkstrings};
 
 /// [`STRINGTEMP_TEXT`] for `substring`'s `int` arithmetic.
@@ -49,6 +56,25 @@ impl BaseBuiltins {
         };
         let value = self.engine.strings.make(text);
         write_return_string(context, value)
+    }
+
+    /// `stov(s)`, vkQuake's `PF_stov` (BUILTIN-18.56): the numbers that the first three words of
+    /// `s` start with.
+    pub(super) fn b_stov(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        let mut vector = [0.0; PROGS_VECTOR_SLOTS];
+        let mut at = Some(0);
+        for number in &mut vector {
+            let word = at.and_then(|at| com_parse(&text, at));
+            at = word.as_ref().map(|(_, end)| *end);
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "BUILTIN-18.56: a float of a double is the nearest float, as here"
+            )]
+            let value = word.map_or(0.0, |(word, _)| atof(&word)) as f32;
+            *number = value;
+        }
+        write_return_vector(context, vector)
     }
 
     /// `strtolower(s)` and `strtoupper(s)`, vkQuake's `PF_strtolower` and `PF_strtoupper`

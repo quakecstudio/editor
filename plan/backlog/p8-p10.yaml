@@ -1622,13 +1622,14 @@ groups:
           - ENG-2
           - COMP-8
         summary: |
-          PR 1540's branch does not save a game of FTE's. Write the formats down from FTE's source first.
+          PR 1540's branch does not save a game of FTE's. Write the formats down from FTE's source first. The program's string buffers and hash tables are in them too, which FTEBI-6.7 and FTEBI-7.7 say a saved game of ours has not (`PR_buf_savegame` and `PR_hash_savegame` in `engine/common/pr_bgcmd.c`).
         depends: []
         deliverable:
           - 'docs/spec/: a section for FTE''s saved games'
           - 'crates/qs-sim/src/world/: the formats, written and read'
         acceptance:
           - A game of FreeHL saved and loaded goes on as it was, in a test
+          - A program's string buffers and hash tables are there again after the load, in a test
           - A damaged file gives an error and never a panic
         verify:
           - cargo xtask ci
