@@ -9,6 +9,7 @@
 //! How a client of FTE's server shows its effects (FTENET-11): particles by the names of effects,
 //! lights that lose their colours, and models that run once.
 
+use qc_builtins::math::q_atof;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_sim::protocol::fteqw::{
     SVC_CUSTOM_EFFECT, SVC_EFFECT, SVC_EFFECT2, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4,
@@ -56,6 +57,34 @@ impl EffectSettings {
     /// FTE's own `r_explosionlight_colour` and `r_explosionlight_fade`.
     pub const EXPLOSION_COLOR: Vec3 = Vec3::new(4.0, 2.0, 0.5);
     pub const EXPLOSION_FADE: Vec3 = Vec3::new(0.784, 0.92, 0.48);
+
+    /// The settings that `number` and `text` give by name, FTE's own for one that they lack.
+    #[must_use]
+    pub fn read<'a>(
+        number: impl Fn(&str) -> Option<f32>,
+        text: impl Fn(&str) -> Option<&'a str>,
+    ) -> Self {
+        let usual = Self::default();
+        let color = |name: &str, usual| {
+            text(name).map_or(usual, |text| {
+                let mut words = text.split_ascii_whitespace();
+                Vec3::from([(); AXES].map(|()| words.next().map_or(0.0, q_atof)))
+            })
+        };
+        Self {
+            explosion_light: number("r_explosionlight")
+                .map_or(usual.explosion_light, |light| light.clamp(0.0, 1.0)),
+            explosion_color: color("r_explosionlight_colour", usual.explosion_color),
+            explosion_fade: color("r_explosionlight_fade", usual.explosion_fade),
+            explosion_sprite: match number("cl_expsprite") {
+                Some(0.0) => ExplosionSprite::Hidden,
+                _ => ExplosionSprite::Shown,
+            },
+            density_fade_start: number("cl_part_density_fade_start")
+                .unwrap_or(usual.density_fade_start),
+            density_fade: number("cl_part_density_fade").unwrap_or(usual.density_fade),
+        }
+    }
 }
 
 impl Default for EffectSettings {

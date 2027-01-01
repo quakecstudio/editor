@@ -78,6 +78,7 @@ impl Bar {
             .filter_map(|p| match p.item {
                 HudItem::Pic { name, x, y } | HudItem::BarBack { name, x, y } => Some((name, x, y)),
                 HudItem::Lmp { .. }
+                | HudItem::Picture { .. }
                 | HudItem::Char { .. }
                 | HudItem::HighChar { .. }
                 | HudItem::SmallChar { .. }
@@ -103,6 +104,7 @@ impl Bar {
                 HudItem::Pic { .. }
                 | HudItem::BarBack { .. }
                 | HudItem::Lmp { .. }
+                | HudItem::Picture { .. }
                 | HudItem::ConsoleBack { .. }
                 | HudItem::Fade(_)
                 | HudItem::SubPic { .. }
@@ -126,6 +128,7 @@ impl Bar {
                 HudItem::Pic { .. }
                 | HudItem::BarBack { .. }
                 | HudItem::Lmp { .. }
+                | HudItem::Picture { .. }
                 | HudItem::Char { .. }
                 | HudItem::HighChar { .. }
                 | HudItem::SmallChar { .. }

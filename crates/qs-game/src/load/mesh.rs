@@ -4,7 +4,7 @@
 
 use qs_bsp::wads::{wad_files, wad_key};
 use qs_bsp::{Bsp, BspLoader, ConsolePrint, FoundLit, LitChoice, PathId, mod_load_lighting};
-use qs_client::Client;
+use qs_client::{Client, Event};
 use qs_render::{
     Camera, Degrees, Extras, Liquid, Look, MapMesh, MeshBuilder, ModelGame, Palette, Placement,
     Play, Surface, TextureFiles,
@@ -75,6 +75,18 @@ impl GameFiles {
         }
         client.set_collision(collision);
         Ok(())
+    }
+
+    /// Reads the pictures that `events` name into `play`; whether any was added, and the map needs
+    /// a new renderer.
+    pub(crate) fn load_pictures(&self, play: &mut Play, events: &[Event]) -> bool {
+        let mut is_added = false;
+        for event in events {
+            if let Event::Picture(path) = event {
+                is_added |= play.add_picture(path, &*self.read);
+            }
+        }
+        is_added
     }
 
     /// The mesh of the map `map`'s `bsp`, read through `palette` in `look`: the world, then every

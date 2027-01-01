@@ -245,6 +245,34 @@ fn an_explosion_has_a_light_and_a_sprite() {
     }
 }
 
+// spec FTENET-7.3, FTENET-7.7: the settings by their names, FTE's own where there is none
+#[test]
+fn the_settings_of_effects() {
+    let usual = EffectSettings::default();
+    assert_eq!(EffectSettings::read(|_| None, |_| None), usual);
+    let number = |name: &str| match name {
+        "r_explosionlight" => Some(3.0),
+        "cl_expsprite" => Some(0.0),
+        "cl_part_density_fade_start" => Some(5.0),
+        "cl_part_density_fade" => Some(6.0),
+        _ => None,
+    };
+    let text = |name: &str| match name {
+        "r_explosionlight_colour" => Some("1 2"),
+        "r_explosionlight_fade" => Some(" 0.5 0.25 4 9"),
+        _ => None,
+    };
+    let wanted = EffectSettings {
+        explosion_light: 1.0,
+        explosion_color: Vec3::new(1.0, 2.0, 0.0),
+        explosion_fade: Vec3::new(0.5, 0.25, 4.0),
+        explosion_sprite: ExplosionSprite::Hidden,
+        density_fade_start: 5.0,
+        density_fade: 6.0,
+    };
+    assert_eq!(EffectSettings::read(number, text), wanted);
+}
+
 // spec FTENET-7.4: temporary entities with their length, of one form or the other
 #[test]
 fn a_temporary_entity_with_its_length() {
@@ -285,9 +313,9 @@ fn a_temporary_entity_with_its_length() {
             own.write_bytes(rest);
             message.write_byte(SIZED);
             message.write_short(length);
-            let own = own.take();
-            let length = usize::try_from(length).unwrap();
-            message.write_bytes(own.get(..length).unwrap());
+            let mut own = own.take();
+            own.truncate(usize::try_from(length).unwrap());
+            message.write_bytes(&own);
             message.write_bytes(&late_name(6, "progs/t.mdl"));
         })
         .unwrap();

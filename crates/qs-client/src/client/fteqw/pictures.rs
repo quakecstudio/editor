@@ -12,7 +12,7 @@ use qs_sim::{Message, Overflow};
 
 use super::{Subject, Told};
 use crate::client::{Client, Event};
-use crate::hud::{Anchor, HudItem, LmpX, Placed};
+use crate::hud::{Anchor, HudItem, Placed};
 use crate::message::Reader;
 
 /// What the server adds to a number that counts from the middle of the screen.
@@ -157,9 +157,9 @@ impl Client {
                 let (x, y) = picture.zone.place((picture.x, picture.y), screen);
                 Placed {
                     anchor: Anchor::Screen,
-                    item: HudItem::Lmp {
+                    item: HudItem::Picture {
                         path: picture.path(),
-                        x: LmpX::At(x),
+                        x,
                         y,
                     },
                 }

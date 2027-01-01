@@ -569,13 +569,7 @@ impl Viewer {
             ),
         };
         if let Some(events) = events {
-            // QW-14.2: a QuakeWorld client's models arrive after its level loaded, and FTE's
-            // server names more while it goes on (FTEBI-30.3).
-            if events
-                .iter()
-                .any(|event| matches!(event, Event::NewMap { .. } | Event::PrecacheModel))
-            {
-                self.level.load_models();
+            if self.level.load_named(&events) {
                 self.install_renderer();
             }
             // QW-24.6: a new game directory's `Host_WriteConfiguration`.
@@ -593,13 +587,22 @@ impl Viewer {
     /// Each other local player's client reads what its own slot was sent (L-86).
     fn read_seats(&mut self, frametime: f64, client_seconds: f64) {
         let realtime = self.started.elapsed().as_secs_f64();
+        let mut is_stale = false;
         for view in &mut self.seats {
-            view.read(
+            let events = view.read(
                 &mut self.level.game,
                 (frametime_f32(frametime), client_seconds),
                 (&mut self.level.files, &mut self.level.rand),
                 realtime,
             );
+            // A picture may be for one player alone (FTEBI-29.2).
+            is_stale |= self
+                .level
+                .files
+                .load_pictures(&mut self.level.play, &events);
+        }
+        if is_stale {
+            self.install_renderer();
         }
     }
 

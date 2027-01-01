@@ -493,16 +493,10 @@ impl Headless {
         self.level.game.take_printed();
         let seconds = frametime_f32(frametime);
         if let Some(events) = self.level.read_server(frametime, frametime, realtime) {
-            // QW-14.2: a QuakeWorld client's models arrive after its level loaded, and FTE's
-            // server names more while it goes on (FTEBI-30.3).
-            if events
-                .iter()
-                .any(|event| matches!(event, Event::NewMap { .. } | Event::PrecacheModel))
+            if self.level.load_named(&events)
+                && let Some(drawer) = drawer
             {
-                self.level.load_models();
-                if let Some(drawer) = drawer {
-                    self.give_renderer(drawer);
-                }
+                self.give_renderer(drawer);
             }
             // The sound is mixed only when it is kept, for `--view-script`.
             if self.level.audio.captures() {

@@ -335,10 +335,10 @@ fn a_wrong_value_does_not_end_the_level() {
 // spec FTEBI-49.5: the effects of an entity, by their names
 #[test]
 fn an_entity_names_its_effects() {
-    let entity = thing(1, "\"traileffect\" \"smoke\"\n\"emiteffect\" \"fire\"\n")
-        + "{\n\"classname\" \"teller\"\n}\n";
+    let named = thing(1, "\"traileffect\" \"smoke\"\n\"emiteffect\" \"fire\"\n");
+    let entities = [named.as_str(), "{\n\"classname\" \"teller\"\n}\n"].concat();
     let printed = Level {
-        entities: &entity,
+        entities: &entities,
         source: ".float traileffectnum; .float emiteffectnum;\n\
             entity(entity e, .string f, string s) find = #18;\n\
             float(string name) particleeffectnum = #0;\n\

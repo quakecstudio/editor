@@ -347,6 +347,15 @@ pub enum HudItem {
         /// Its top edge.
         y: i32,
     },
+    /// A picture of any format that a program under FTE shows, by the name that it says.
+    Picture {
+        /// The name.
+        path: String,
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+    },
     /// A character of the console font at a position.
     Char {
         /// Its left edge.

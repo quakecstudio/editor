@@ -9,7 +9,7 @@ use qs_sim::Message;
 
 use crate::client::fteqw::tests::{QUAKE, hear, in_a_level};
 use crate::fitz_tests::{msg, serverinfo};
-use crate::hud::{Anchor, HudItem, LmpX};
+use crate::hud::{Anchor, HudItem};
 use crate::{Client, Event, KeyDest};
 
 const SHOW: i32 = 69;
@@ -22,17 +22,13 @@ const SCREEN: [i32; 2] = [640, 480];
 /// Each picture on a screen of 640 by 480, with its place.
 fn shown(client: &mut Client) -> Vec<(String, i32, i32)> {
     let hud = client.hud(SCREEN, KeyDest::Game);
-    let pictures = hud.overlay.into_iter().filter_map(|placed| {
-        assert_eq!(placed.anchor, Anchor::Screen);
-        match placed.item {
-            HudItem::Lmp {
-                path,
-                x: LmpX::At(x),
-                y,
-            } => Some((path, x, y)),
-            _ => None,
-        }
-    });
+    let pictures =
+        hud.overlay
+            .into_iter()
+            .filter_map(|placed| match (placed.anchor, placed.item) {
+                (Anchor::Screen, HudItem::Picture { path, x, y }) => Some((path, x, y)),
+                _ => None,
+            });
     pictures.collect()
 }
 
@@ -109,8 +105,7 @@ fn a_picture_by_its_slot() {
 
     // No picture is over an intermission, and the next level has none.
     tell(&mut client, |message| message.write_byte(INTERMISSION));
-    let over = shown(&mut client);
-    assert!(over.iter().all(|(path, ..)| path != "gfx/b"), "{over:?}");
+    assert_eq!(shown(&mut client), []);
     hear(&mut client, serverinfo(QUAKE)).unwrap();
     assert_eq!(shown(&mut client), []);
 }

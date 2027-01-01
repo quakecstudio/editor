@@ -6,7 +6,9 @@
 //! first player's; a key here runs its binding as this player's console line (NET-7.12).
 
 use eframe::egui;
-use qs_client::{Client, Console, ConsoleFont, Event, KeyDest, Models, Random, Scores};
+use qs_client::{
+    Client, Console, ConsoleFont, EffectSettings, Event, KeyDest, Models, Random, Scores,
+};
 use qs_render::{MapMesh, Play};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
@@ -113,21 +115,25 @@ impl SeatView {
 
     /// Its client's frame of `frametime` seconds, or for a QuakeWorld client of the host's
     /// `seconds` (QW-14.9), what the server printed to it put on its notify lines at
-    /// `realtime`.
+    /// `realtime`. What the server sent.
     pub(super) fn read(
         &mut self,
         game: &mut Game,
         times: (f32, f64),
         readers: (&mut dyn Models, &mut dyn Random),
         realtime: f64,
-    ) {
+    ) -> Vec<Event> {
         match self.seat.read(game.world_mut(), times, readers) {
             Ok(events) => {
                 // QW-18.1: the server's `cmd snap`.
                 self.remote_shot.ask_for(&events);
                 self.print(&events, realtime);
+                events
             }
-            Err(error) => tracing::warn!(%error, player = self.seat.player().number, "client"),
+            Err(error) => {
+                tracing::warn!(%error, player = self.seat.player().number, "client");
+                Vec::new()
+            }
         }
     }
 
@@ -412,6 +418,11 @@ impl SeatView {
         client.set_teamplay(read.teamplay);
         client.set_screen_settings(read.screen);
         client.set_bar_settings(read.bar);
+        let world = shared.game.world();
+        client.set_effect_settings(EffectSettings::read(
+            |name| world.setting_of(loopback.id(), name),
+            |name| world.setting_text_of(loopback.id(), name),
+        ));
         client.set_layout(shared.mesh.look.layout());
         let mut scene = client.scene();
         shared.bsp.measure_light_level(client, &scene);
