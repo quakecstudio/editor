@@ -343,6 +343,7 @@ impl ServerCall<'_, '_, '_> {
             Game::Hexen2 => true,
             Game::Quake | Game::QuakeWorld => false,
         };
+        let keeps_what_it_is_told = self.server.builtins.engine().profile.starts_as_fte();
         // H2-13.17: Hexen II's `SV_UpdateEffects`, after the stats.
         let effects = if hexen2 {
             self.hexen2_update_effects()?
@@ -371,10 +372,14 @@ impl ServerCall<'_, '_, '_> {
             let message = &mut slot.message;
             // "send all current names, colors, and frag counts": `SZ_Clear` first, so what
             // `ClientConnect` and `PutClientInServer` wrote to the client is dropped; Hexen II
-            // cleared it before them (H2-29.4).
-            if !hexen2 {
+            // cleared it before them (H2-29.4), and FTE keeps it for the end (FTEBI-25.13).
+            let told = if hexen2 {
+                Vec::new()
+            } else {
+                let told = message.bytes().to_vec();
                 message.clear();
-            }
+                told
+            };
             message.write_byte(SVC_TIME);
             message.write_float(time);
             for (i, (name, class, old_frags, colors)) in scores.iter().enumerate() {
@@ -399,6 +404,9 @@ impl ServerCall<'_, '_, '_> {
                 message.write_byte(SVC_UPDATESTAT);
                 message.write_byte(stat);
                 message.write_long(value);
+            }
+            if keeps_what_it_is_told {
+                message.write_bytes(&told);
             }
             message.write_bytes(&effects);
             message.write_byte(SVC_SETANGLE);

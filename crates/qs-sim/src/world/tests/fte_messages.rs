@@ -254,6 +254,22 @@ fn a_command_is_for_whom_its_flags_say() {
     assert_eq!(who(&sent, b"\x09a mark\0"), FIRST);
 }
 
+// spec FTEBI-25.13: what a player is sent while it comes in reaches it
+// spec FTEBI-25.6: with 8 a command may be lost, as it is for a player that is not in yet
+#[test]
+fn a_command_may_be_lost() {
+    let setup = Setup {
+        more: "void() ClientConnect = { stuffcmdflags(self, 8, \"is lost\"); \
+               stuffcmdflags(self, 0, \"a mark\"); };",
+        ..Setup::default()
+    };
+    let mut told = setup.loaded();
+    told.enter();
+    let sent = told.sent();
+    assert_eq!(who(&sent, b"is lost"), NONE);
+    assert_eq!(who(&sent, MARK), ALL);
+}
+
 // spec FTEBI-25.7: a player of ours reads all that it is sent, and the world is none
 #[test]
 fn a_player_has_nothing_that_waits() {
@@ -315,6 +331,27 @@ fn a_player_answers_with_its_moves() {
     told.push(0.0, 0.0);
     assert_eq!(told.printed(), "chose 13\n");
     assert_eq!(told.run.world.vector(P, "velocity")[0], 0.0);
+}
+
+// spec FTEBI-25.12: a move of just 100 is a key, and one that stays down counts once
+#[test]
+fn a_slow_move_answers_too() {
+    let setup = Setup {
+        calls: WHICH,
+        more: "void() PlayerPostThink = { if (self.impulse) { print(\"chose \", \
+               ftos(self.impulse), \"\\n\"); self.impulse = 0; } };",
+        ..Setup::default()
+    };
+    let mut told = setup.played();
+    told.go();
+    assert!(holds(&told.push(-100.0, 0.0), b"^a[[ Two ]]^a"));
+    assert!(!holds(&told.push(-100.0, 0.0), b"Which?"));
+    assert!(holds(&told.push(100.0, 0.0), b"^a[[ One ]]^a"));
+    assert!(!holds(&told.push(100.0, 0.0), b"Which?"));
+    told.push(0.0, 100.0);
+    told.push(0.0, 100.0);
+    told.push(0.0, 0.0);
+    assert_eq!(told.printed(), "chose 11\n");
 }
 
 // spec FTEBI-25.11: the question is shown again each second, until it is taken away
@@ -798,6 +835,74 @@ fn hexen2s_boxes() {
     assert_eq!(box_of("models/none.mdl", "0"), ([1.0; 3], [2.0; 3]));
 }
 
+// spec FTEBI-30.3, FTEBI-31.4: the model of a piece of a puzzle is given by the piece's name alone
+#[test]
+fn a_piece_of_a_puzzle_has_a_model() {
+    let source = "string(string s) precache_puzzle_model = #90;\n\
+        void(entity e, string s) setpuzzlemodel = #87;\n\
+        void() ticker = { precache_puzzle_model(\"gem\"); setpuzzlemodel(self, \"gem\"); };\n";
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let entities = entity("ticker", "0 0 0", "");
+    let run = hexen2_with(&hexen2_ledge(), source, &entities, Vec::new(), options);
+    let engine = run.world.server.builtins.engine();
+    let number = engine.precache_index(Precache::Model, "models/puzzle/gem.mdl");
+    let number = f32::from(u16::try_from(number.unwrap()).unwrap());
+    let given = (1..run.num_edicts())
+        .filter_map(|n| usize::try_from(n).ok())
+        .filter(|n| run.world.float(*n, "modelindex").to_bits() == number.to_bits());
+    assert_eq!(given.count(), 1);
+    let out = String::from_utf8_lossy(&run.world.server.console_out);
+    assert!(!out.contains("not precached"), "{out}");
+}
+
+// spec FTEBI-30.5: number 0 has the null string, which is not an empty name
+#[test]
+fn number_0_of_a_list_has_no_name() {
+    let calls = "second.message = \"set\"; second.message = modelnameforindex(0); \
+        second.target = modelnameforindex(1);";
+    let mut told = calling(calls).played();
+    told.go();
+    assert_eq!(told.run.world.float(P + 1, "message").to_bits(), 0);
+    assert_ne!(told.run.world.float(P + 1, "target").to_bits(), 0);
+}
+
+// spec FTEBI-31.4: an entity without a model has the null string
+#[test]
+fn an_entity_loses_its_model() {
+    let calls = "setmodel(second, \"progs/player.mdl\"); setmodel(second, \"\");";
+    let mut told = calling(calls).played();
+    told.go();
+    assert_eq!(told.run.world.float(P + 1, "model").to_bits(), 0);
+    assert_eq!(told.run.world.float(P + 1, "modelindex"), 0.0);
+}
+
+// spec FTEBI-31.5: in a game of QuakeWorld's a model gives no size, unless a setting says so
+#[test]
+fn a_model_gives_no_size_in_quakeworld() {
+    let bytes = quake_world_progs_with(
+        "self.maxs = '1 2 3'; setmodel(self, \"progs/player.mdl\");",
+        "void(entity e, string s) setmodel = #3;",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let maxs = |setting: &str| {
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap(),
+            settings: vec![(
+                "sv_gameplayfix_setmodelsize_qw".to_owned(),
+                setting.to_owned(),
+            )],
+            ..LoadOptions::default()
+        };
+        let world = settled_with(&progs, 1, checked_models(), options);
+        world.vector(0, "maxs")
+    };
+    assert_eq!(maxs("0"), [1.0, 2.0, 3.0]);
+    assert_eq!(maxs("1"), [16.0; 3]);
+}
+
 /// Names `count` of each thing that the clients are told of.
 fn naming(count: i32) -> String {
     format!(
@@ -899,6 +1004,20 @@ fn a_quakeworld_player_comes_in_to_many_names() {
     assert!(holds(&sent, style.as_bytes()));
 }
 
+// spec FTEBI-30.3: a player that comes in later has the late name in its list, and only there
+#[test]
+fn a_later_player_reads_a_late_name_once() {
+    let mut told = calling("precache_sound(\"late.wav\");").loaded();
+    told.run.connect();
+    told.run.frames(2, TIC).unwrap();
+    assert_eq!(who(&told.go(), b"late.wav"), FIRST);
+    told.run.connect();
+    told.run.frames(4, TIC).unwrap();
+    let [_, second] = told.sent();
+    let names = second.windows(8).filter(|window| window == b"late.wav");
+    assert_eq!(names.count(), 1);
+}
+
 // spec FTEBI-2.2: FTE's lists are as long under any of Quake's protocols
 #[test]
 fn a_list_is_as_long_under_every_protocol() {
@@ -979,4 +1098,30 @@ fn a_saved_game_keeps_late_names() {
     loaded.world.restore(&progs, &save).unwrap();
     assert!(has_late_names(&loaded));
     assert_eq!(loaded.world.light_style(70), None);
+}
+
+// spec FTEBI-30.12: a line is taken when its name is the next of its own list
+#[test]
+fn a_saved_line_is_the_next_of_its_list() {
+    let mut told = calling("").played();
+    let progs = told.run.progs.clone();
+    let progs = Progs::read_with(&progs, ReadOptions::UNCHECKED).unwrap();
+    let world = &mut told.run.world;
+    let count = |world: &World, kind| world.server.builtins.engine().precache_names(kind).len();
+    let [models, sounds] = [Precache::Model, Precache::Sound].map(|kind| count(world, kind));
+    assert_ne!(models, sounds);
+    let lines = format!(
+        "sv.model_precache {sounds} \"progs/a.mdl\"\nsv.sound_precache {models} \"b.wav\"\n\
+         sv.unknown {models} \"c\"\nsv.particle_precache 2 \"d\"\n\
+         sv.lightstyles 65536 \"e\" 1 1 1\n"
+    );
+    let before = world.server.saved_lines();
+    world.call(&progs).restore_lines(lines.as_bytes());
+    assert_eq!(world.server.saved_lines(), before);
+    for number in 1..1030 {
+        let line = format!("sv.particle_precache {number} \"effect {number}\"\n");
+        world.call(&progs).restore_lines(line.as_bytes());
+    }
+    let saved = String::from_utf8(world.server.saved_lines()).unwrap();
+    assert_eq!(saved.matches("sv.particle_precache").count(), 1023);
 }
