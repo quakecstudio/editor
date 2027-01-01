@@ -275,6 +275,7 @@ fn the_nearest_face_is_found() {
             (&[100.0, 104.0], 102.0, 0),
             (&[-100.0, -104.0], -103.0, 1),
             (&[100.0, 100.3], 101.5, 1),
+            (&[103.0, 102.7], 101.5, 1),
         ] {
             let found = floors(version, heights).nearest(Vec3::new(40.0, 20.0, z));
             assert_eq!(found, Some(expected), "{version:?} {heights:?}");

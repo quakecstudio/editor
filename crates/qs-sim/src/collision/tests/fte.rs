@@ -439,6 +439,11 @@ fn a_move_out_of_an_entity_names_it() {
     let trace = sv_move(&host, line, MoveKind::Normal, None).unwrap();
     assert!(trace.startsolid && !trace.allsolid);
     assert_eq!(trace.ent, Some(1));
+    let floor = Vec3::new(200.0, 0.0, -10.0);
+    let line = (floor, Vec3::ZERO, Vec3::ZERO, Vec3::new(200.0, 0.0, 50.0));
+    let out_of_the_map = sv_move(&host, line, MoveKind::Normal, None).unwrap();
+    assert!(out_of_the_map.startsolid && !out_of_the_map.allsolid);
+    assert_eq!(out_of_the_map.ent, Some(0));
 }
 
 // spec FTEBI-21.2: the hull that a mover asks for is the map's alone
