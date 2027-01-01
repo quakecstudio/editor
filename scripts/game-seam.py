@@ -116,6 +116,7 @@ NOT_GAME_TYPES = {
     ("qc-lexer", "Output"): "how a string literal is written, `Quake` its plain form",
     ("qs-client", "EffectRun"): "a Hexen II effect; the earthquake is named `Quake`",
     ("qs-client", "Hexen2ParticleType"): "a Hexen II particle's motion",
+    ("qc-builtins", "MapOrigin"): "whose tools made a map: Half-Life's, or any Quake game's",
     ("qc-builtins", "EffectShape"): "a Hexen II effect, `CE_QUAKE` among them",
     ("qc-builtins", "EffectParams"): "a Hexen II effect, `CE_QUAKE` among them",
 }

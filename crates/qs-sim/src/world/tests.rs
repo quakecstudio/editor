@@ -3110,6 +3110,7 @@ mod debug;
 mod engine;
 mod files;
 mod fte_entities;
+mod fte_map;
 mod fte_scripts;
 pub(crate) mod hexen2;
 mod host;

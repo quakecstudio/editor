@@ -245,7 +245,14 @@ impl Setup<'_> {
             // A grenade that lies still is no less a missile. What else has a box does no harm.
             let has_box = match Solid::from_float(body.solid) {
                 Solid::BBox | Solid::SlideBox => true,
-                Solid::Not | Solid::Trigger | Solid::Bsp | Solid::Other(_) => false,
+                Solid::Not
+                | Solid::Trigger
+                | Solid::Bsp
+                | Solid::Corpse
+                | Solid::Ladder
+                | Solid::Portal
+                | Solid::BspTrigger
+                | Solid::Other(_) => false,
             };
             if body.number != self.id.edict() && (has_box || has_flag(&body, FL_MONSTER)) {
                 world

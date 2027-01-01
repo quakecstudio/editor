@@ -4280,6 +4280,7 @@ version = "2026.12.1"
 dependencies = [
  "clap",
  "jiff",
+ "proptest",
  "qc-builtins",
  "qc-codegen",
  "qc-edict",

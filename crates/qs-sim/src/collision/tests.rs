@@ -7,6 +7,8 @@
     reason = "test code: a failed unwrap, index or overflow is a failed test"
 )]
 
+use std::collections::BTreeMap;
+
 use qc_progs::Game;
 use qs_bsp::{Bsp, Model};
 use qs_units::{Axis, Bounds, Vec3};
@@ -15,7 +17,7 @@ use crate::fixtures::{MapSpec, bsp, node, plane};
 
 use super::{
     Body, BoxHull, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, CollisionError,
-    FL_ITEM, FL_MONSTER, Host, LeafTree, MoveKind, Mover, Solid, Trace, box_on_plane_side,
+    FL_ITEM, FL_MONSTER, FteBody, Host, LeafTree, MoveKind, Mover, Solid, Trace, box_on_plane_side,
     hull_for_entity, link_edict, recursive_hull_check, sv_move, test_entity_position,
 };
 
@@ -62,6 +64,9 @@ enum Effect {
 
 struct TestHost {
     collision: Collision,
+    /// What each body has for FTE's world beside itself, when it is not the usual.
+    fte: BTreeMap<usize, FteBody>,
+    links_nonsolid: bool,
     bodies: Vec<Body>,
     touched: Vec<(usize, usize)>,
     effects: Vec<(usize, Effect)>,
@@ -71,6 +76,8 @@ impl TestHost {
     fn new(spec: &MapSpec, bodies: Vec<Body>) -> Self {
         Self {
             collision: Collision::new(&bsp(spec)),
+            fte: BTreeMap::new(),
+            links_nonsolid: true,
             bodies: [vec![world()], bodies].concat(),
             touched: Vec::new(),
             effects: Vec::new(),
@@ -93,6 +100,14 @@ impl Host for TestHost {
 
     fn classname(&self, n: usize) -> String {
         format!("entity {n}")
+    }
+
+    fn fte_body(&self, n: usize) -> FteBody {
+        self.fte.get(&n).copied().unwrap_or_default()
+    }
+
+    fn links_nonsolid(&self) -> bool {
+        self.links_nonsolid
     }
 
     fn set_abs(&mut self, n: usize, abs: Bounds) {
@@ -727,16 +742,22 @@ fn abs_boxes_are_widened() {
 
 /// A row of 20 planes at x = 0, 10, ..., 190, each with a leaf in front.
 fn row() -> MapSpec {
-    let planes = (0..20_u8)
+    row_of(20)
+}
+
+/// The same with `count` planes.
+fn row_of(count: u8) -> MapSpec {
+    let last = i32::from(count) - 1;
+    let planes = (0..count)
         .map(|i| plane([1.0, 0.0, 0.0], f32::from(i) * 10.0, 0))
         .collect();
-    let nodes = (0..20_i32)
+    let nodes = (0..=last)
         .map(|i| {
-            let back = if i == 19 { -22 } else { i + 1 };
+            let back = if i == last { -3 - last } else { i + 1 };
             node(usize::try_from(i).unwrap(), [-2 - i, back])
         })
         .collect();
-    let leafs = (0..22)
+    let leafs = (0..last + 3)
         .map(|l| {
             if l == 0 {
                 CONTENTS_SOLID
@@ -1732,4 +1753,5 @@ fn a_rebuilt_map_keeps_the_model_list_and_other_bsps() {
     );
 }
 
+mod fte;
 mod hexen2;

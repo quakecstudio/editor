@@ -86,6 +86,8 @@ pub struct Progs<'a> {
     /// The number of the first field definition of each name: a game finds fields by name many times
     /// for each entity in each frame.
     field_names: HashMap<&'a [u8], usize>,
+    /// The same for the global definitions.
+    global_names: HashMap<&'a [u8], usize>,
 }
 
 impl<'a> Progs<'a> {
@@ -136,6 +138,7 @@ impl<'a> Progs<'a> {
             fte_header,
             extents,
             field_names: HashMap::new(),
+            global_names: HashMap::new(),
         };
         progs.check_field_defs()?;
         progs.check_string_refs()?;
@@ -143,6 +146,11 @@ impl<'a> Progs<'a> {
         for (index, def) in progs.field_defs().iter().enumerate() {
             if let Some(name) = progs.string(def.s_name) {
                 progs.field_names.entry(name).or_insert(index);
+            }
+        }
+        for (index, def) in progs.global_defs().iter().enumerate() {
+            if let Some(name) = progs.string(def.s_name) {
+                progs.global_names.entry(name).or_insert(index);
             }
         }
         Ok(progs)
@@ -362,10 +370,8 @@ impl<'a> Progs<'a> {
     /// Names compare byte for byte, as `strcmp` does; `name` ends at its first NUL, if any.
     #[must_use]
     pub fn ed_find_global(&self, name: &[u8]) -> Option<Def> {
-        let name = c_string(name);
-        self.global_defs()
-            .iter()
-            .find(|def| self.string(def.s_name) == Some(name))
+        let index = *self.global_names.get(c_string(name))?;
+        self.global_defs().get(index)
     }
 
     /// The first function named `name`, id's `ED_FindFunction` (PROGS-9.6).

@@ -242,7 +242,7 @@ const QUAKEWORLD_COMMANDS: [&str; 22] = [
 
 /// Every command's name the console of `profile` runs, the server's and the client's (CON-6.1), in
 /// `strcmp` order, as QuakeSpasm's `Cmd_AddCommand` keeps its list, each once.
-fn command_names(profile: GameProfile) -> Vec<String> {
+pub(crate) fn command_names(profile: GameProfile) -> Vec<String> {
     let game = profile.game();
     let engines = if profile.starts_as_fte() {
         &fteqw::COMMANDS[..]
@@ -980,7 +980,7 @@ impl World {
             let mut list = self
                 .own_console()
                 .map_or_default(|console| console.aliases.clone());
-            for (name, value) in &self.aliases {
+            for (name, value) in &self.server.aliases {
                 if list.iter().all(|(own, _)| own != name) {
                     list.push((name.clone(), value.clone()));
                 }
@@ -1004,7 +1004,7 @@ impl World {
         // A new alias goes first in the list, as id's `cmd_alias` puts it.
         let aliases = match self.own_console() {
             Some(console) => &mut console.aliases,
-            None => &mut self.aliases,
+            None => &mut self.server.aliases,
         };
         match aliases.iter_mut().find(|(n, _)| *n == name) {
             Some(entry) => entry.1 = value,
@@ -1066,7 +1066,7 @@ impl World {
         let own = self.own_console();
         let own_alias = own.as_ref().and_then(|console| find(&console.aliases));
         let own_text = own.and_then(|console| console.settings.get(&name).cloned());
-        if let Some(value) = own_alias.or_else(|| find(&self.aliases)) {
+        if let Some(value) = own_alias.or_else(|| find(&self.server.aliases)) {
             self.insert_text(value.as_bytes());
             return;
         }

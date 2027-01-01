@@ -41,6 +41,7 @@ use extensions::{MVDSV, RERELEASE};
 pub use settings::SECOND_NAMES;
 pub use state::{FteState, Versions};
 pub use table::Function;
+pub use vectors::Axes;
 
 use crate::table as builtin;
 

@@ -11,13 +11,24 @@
 //! A Hexen II map, read with [`BspFormat::Hexen2`](qs_bsp::BspFormat), is clipped as
 //! uHexen2's `world.c` clips (H2-11).
 //!
-//! Implements WORLD-1 to WORLD-7, H2-11.
+//! A program that FTE runs has FTE's `world.c` in its place ([`Collision::for_profile`]).
+//!
+//! Implements WORLD-1 to WORLD-7, H2-11, FTEBI-21, FTEBI-47.
 
 mod area;
+pub(crate) mod contents;
+mod fte_move;
+mod fte_trace;
+mod grid;
 mod hull;
+mod solids;
+pub(crate) mod surfaces;
 mod trace;
 
+use crate::messages::{BIT_MASK, BYTE_SHIFT};
+use qc_progs::GameProfile;
 use qc_vm::RunError;
+use qc_vm::convert::{float_to_int, int_to_float};
 use qs_bsp::{BSP_HEADNODE_SLOTS, Bsp, Submodel};
 use qs_units::{Bounds, Vec3};
 
@@ -25,12 +36,20 @@ pub use area::{
     AREA_DEPTH, Area, FL_ITEM, FL_MONSTER, LeafTree, MAX_ENT_LEAFS, MoveKind, box_on_plane_side,
     link_edict, sv_move, test_entity_position,
 };
+pub use fte_move::FteBody;
+pub(crate) use fte_move::{MoveFlags, all_contents, world_move};
+pub(crate) use fte_trace::Impact;
 pub use hull::{
     BoxHull, BrushModel, CONTENTS_CURRENT_0, CONTENTS_CURRENT_DOWN, CONTENTS_EMPTY, CONTENTS_SOLID,
     CONTENTS_WATER, ClipNode, EntityHull, HULL1, HULL2, Hull, HullSet, Mover, Plane,
     hull_for_entity,
 };
 pub use trace::{DIST_EPSILON, Trace, TracePlane, recursive_hull_check};
+
+use contents::{Contents, LeafContents};
+use fte_move::{FteModel, FteWorld};
+use fte_trace::{Brushwork, Place};
+use surfaces::Surfaces;
 
 /// Why a query of the world failed.
 #[derive(Debug)]
@@ -105,11 +124,23 @@ pub enum Solid {
     SlideBox,
     /// `SOLID_BSP` (4): clipped by its brush model's hulls.
     Bsp,
+    /// FTE's `SOLID_CORPSE` (5), which is Hexen II's `SOLID_PHASE` (PHYS-13.5).
+    Corpse,
+    /// FTE's `SOLID_LADDER` (20).
+    Ladder,
+    /// FTE's `SOLID_PORTAL` (21): a way through what is behind it.
+    Portal,
+    /// FTE's `SOLID_BSPTRIGGER` (22): a trigger that is as its brush model.
+    BspTrigger,
     /// Any other value, which id compares equal to none of them.
     Other(f32),
 }
 
 impl Solid {
+    const LADDER: f32 = 20.0;
+    const PORTAL: f32 = 21.0;
+    const BSP_TRIGGER: f32 = 22.0;
+
     /// The `solid` a progs stored.
     #[must_use]
     pub fn from_float(value: f32) -> Self {
@@ -119,6 +150,10 @@ impl Solid {
             b if b == 2.0_f32.to_bits() => Self::BBox,
             b if b == 3.0_f32.to_bits() => Self::SlideBox,
             b if b == 4.0_f32.to_bits() => Self::Bsp,
+            b if b == 5.0_f32.to_bits() => Self::Corpse,
+            b if b == Self::LADDER.to_bits() => Self::Ladder,
+            b if b == Self::PORTAL.to_bits() => Self::Portal,
+            b if b == Self::BSP_TRIGGER.to_bits() => Self::BspTrigger,
             _ => Self::Other(value),
         }
     }
@@ -130,7 +165,26 @@ impl Solid {
     pub const fn clips(self) -> bool {
         !matches!(self, Self::Not | Self::Trigger)
     }
+
+    /// The same, cut to a whole number as FTE reads it (FTEBI-21.8).
+    fn truncated(self) -> Self {
+        match self {
+            Self::Other(value) => Self::from_float(int_to_float(float_to_int(value))),
+            Self::Not
+            | Self::Trigger
+            | Self::BBox
+            | Self::SlideBox
+            | Self::Bsp
+            | Self::Corpse
+            | Self::Ladder
+            | Self::Portal
+            | Self::BspTrigger => self,
+        }
+    }
 }
+
+/// FTE's `MAX_ENT_LEAFS`: the leaves that an entity of its records (FTEBI-21.6).
+const FTE_MAX_ENT_LEAFS: usize = 32;
 
 /// The hull of a player's box in every game (WORLD-1.4, H2-11.2).
 const PLAYER_HULL: usize = 1;
@@ -204,6 +258,19 @@ pub trait Host {
     ///
     /// [`CollisionError::Touch`] when the touch fails.
     fn touch(&mut self, trigger: usize, other: usize) -> Result<(), CollisionError>;
+    /// What FTE's world reads of entity `n` beside its body.
+    fn fte_body(&self, _n: usize) -> FteBody {
+        FteBody::default()
+    }
+    /// The entity that `other` names, the one that a move with FTE's `MOVE_OTHERONLY` is for.
+    fn other(&self) -> usize {
+        0
+    }
+    /// FTE's `sv_gameplayfix_nolinknonsolid`: whether what is not solid is linked too
+    /// (FTEBI-21.6).
+    fn links_nonsolid(&self) -> bool {
+        true
+    }
 }
 
 /// The world's collision state: the hulls of every brush model, the area nodes and the leaves
@@ -217,6 +284,8 @@ pub struct Collision {
     leafs: LeafTree,
     /// Each entity's leaves (WORLD-6.3).
     entity_leafs: Vec<Vec<i32>>,
+    /// What FTE has in place of the area nodes, for a program that it runs.
+    fte: Option<FteWorld>,
 }
 
 impl Collision {
@@ -234,11 +303,26 @@ impl Collision {
             area: Area::new(Bounds::new(mins, maxs)),
             leafs: LeafTree::new(bsp),
             entity_leafs: Vec::new(),
+            fte: None,
         };
         for model in &bsp.models {
             collision.models.push(Some(brush(0, model)));
         }
         collision
+    }
+
+    /// The world of the map `bsp` as the engine of `profile` has it.
+    #[must_use]
+    pub(crate) fn for_profile(bsp: &Bsp<'_>, profile: GameProfile) -> Self {
+        let fte = profile.runs_fte_vm().then(|| {
+            FteWorld::new(profile.game(), bsp, |submodel| {
+                submodel.get().checked_add(1)
+            })
+        });
+        Self {
+            fte,
+            ..Self::new(bsp)
+        }
     }
 
     /// `SV_ClearWorld` for a new build of the running map (BRIDGE-4.15): its world model is
@@ -266,6 +350,13 @@ impl Collision {
                 place(&mut collision, index, brush(0, model));
             }
         }
+        let others = old.models.iter().enumerate();
+        let others =
+            others.filter_map(|(n, model)| model.filter(|model| model.set != 0).map(|_| n));
+        collision.fte = old
+            .fte
+            .as_ref()
+            .map(|fte| fte.rebuilt(bsp, &index_of, others));
         for (index, model) in old.models.iter().enumerate() {
             let Some(model) = model.filter(|model| model.set != 0) else {
                 continue;
@@ -290,6 +381,28 @@ impl Collision {
         if let (Some(slot), Some(model)) = (self.models.get_mut(index), bsp.models.first()) {
             *slot = Some(brush(set, model));
         }
+        if let Some(fte) = &mut self.fte
+            && let Some(model) = FteModel::all(bsp).into_iter().next()
+        {
+            fte.models.insert(index, model);
+        }
+    }
+
+    /// The brush model of model index `modelindex` as FTE clips against it.
+    fn brushwork(&self, modelindex: f32) -> Option<Brushwork<'_>> {
+        let model = self.model(modelindex)?;
+        let fte = self.fte.as_ref()?.model(modelindex);
+        Some(Brushwork {
+            set: self.sets.get(model.set)?,
+            model,
+            solids: fte.and_then(|fte| fte.solids.as_deref()),
+        })
+    }
+
+    /// The faces of the brush model of model index `modelindex`, for a program that FTE runs.
+    pub(crate) fn surfaces(&self, modelindex: f32) -> Option<&Surfaces> {
+        let fte = self.fte.as_ref()?.model(modelindex)?;
+        Some(&fte.surfaces)
     }
 
     /// The brush model of model index `modelindex`, id's `sv.models[(int)modelindex]`.
@@ -346,9 +459,35 @@ impl Collision {
         self.entity_leafs.get(n).map_or(&[], Vec::as_slice)
     }
 
-    /// `SV_UnlinkEdict` (WORLD-6.8).
+    /// Whether entity `n` is in a leaf that the row `pvs` of leaves has. For FTE, one that is in
+    /// more leaves than it records is seen from everywhere (FTEBI-21.6).
+    pub(crate) fn in_pvs(&self, n: usize, pvs: &[u8]) -> bool {
+        let leafs = self.leafs_of(n);
+        if self.fte.is_some() && leafs.len() > FTE_MAX_ENT_LEAFS {
+            return true;
+        }
+        leafs.iter().any(|&leaf| {
+            usize::try_from(leaf).is_ok_and(|leaf| {
+                pvs.get(leaf >> BYTE_SHIFT)
+                    .is_some_and(|byte| byte & (1 << (leaf & BIT_MASK)) != 0)
+            })
+        })
+    }
+
+    /// `SV_UnlinkEdict` (WORLD-6.8), or `World_UnlinkEdict` (FTEBI-21.6).
     pub fn unlink(&mut self, n: usize) {
-        self.area.unlink(n);
+        match &mut self.fte {
+            Some(fte) => fte.grid.unlink(n),
+            None => self.area.unlink(n),
+        }
+    }
+
+    /// What the map has at `p`, as FTE reads it (FTEBI-21.14).
+    pub(crate) fn map_contents(&self, p: Vec3) -> Result<Contents, CollisionError> {
+        let Some(map) = self.brushwork(1.0) else {
+            return Ok(Contents::of_leaf(LeafContents::from(CONTENTS_SOLID)));
+        };
+        map.contents_at(Place::default(), p)
     }
 
     /// `SV_PointContents`: the contents of `p` in the world's hull 0, a current read as water
@@ -361,12 +500,16 @@ impl Collision {
         Ok(hull::currents_as_water(self.true_point_contents(p)?))
     }
 
-    /// `SV_TruePointContents`: the contents of `p` in the world's hull 0 (WORLD-2.2).
+    /// `SV_TruePointContents`: the contents of `p` in the world's hull 0 (WORLD-2.2), or for FTE
+    /// what it has there by id's numbers (FTEBI-21.14).
     ///
     /// # Errors
     ///
     /// The errors of [`Hull::point_contents`].
     pub fn true_point_contents(&self, p: Vec3) -> Result<i32, CollisionError> {
+        if self.fte.is_some() {
+            return Ok(self.map_contents(p)?.quake());
+        }
         let set = self.sets.first().ok_or(CollisionError::PushWithoutBsp)?;
         let world = self
             .models
@@ -402,7 +545,7 @@ fn brush(set: usize, model: &qs_bsp::Model) -> BrushModel {
     clippy::cast_sign_loss,
     reason = "spec WORLD-1.4: id indexes sv.models by (int)modelindex, which truncates"
 )]
-fn whole(value: f32) -> Option<usize> {
+pub(crate) fn whole(value: f32) -> Option<usize> {
     (value >= 0.0).then_some(value as usize)
 }
 

@@ -31,6 +31,7 @@ qs-vfs = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+proptest = { workspace = true, features = ["std"] }
 serde_json = { workspace = true, features = ["std"] }
 qc-codegen = { workspace = true }
 qc-sema = { workspace = true }

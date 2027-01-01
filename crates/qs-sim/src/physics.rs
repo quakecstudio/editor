@@ -409,7 +409,7 @@ impl ServerCall<'_, '_, '_> {
         };
         let mut trace = self.trace((origin, mins, maxs, end), kind, ent)?;
         match movetypes {
-            MoveTypes::Hexen2 if solid == Solid::Other(hexen2::H2_SOLID_PHASE) => {
+            MoveTypes::Hexen2 if solid == Solid::Corpse => {
                 if let Some(hit) = trace.ent.filter(|&hit| self.is_walker(hit)) {
                     let impact = trace.endpos;
                     trace = self.trace((origin, mins, maxs, end), MoveKind::Phase, ent)?;
@@ -499,7 +499,7 @@ impl ServerCall<'_, '_, '_> {
             // H2-12.7: "Solid phased missiles don't bounce on monsters or players".
             MoveType::BounceMissile => {
                 let through = trace.ent.is_some_and(|hit| self.is_walker(hit));
-                if self.solid(ent) == Solid::Other(hexen2::H2_SOLID_PHASE) && through {
+                if self.solid(ent) == Solid::Corpse && through {
                     return Ok(());
                 }
                 H2_BOUNCE_MISSILE

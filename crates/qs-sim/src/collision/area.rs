@@ -22,7 +22,9 @@ use qs_units::{Bounds, Vec3};
 
 use super::hull::{CONTENTS_SOLID, Mover, Plane};
 use super::trace::Trace;
-use super::{Body, CollisionError, Host, Solid};
+use super::{
+    Body, CollisionError, FTE_MAX_ENT_LEAFS, Host, MoveFlags, Solid, fte_move, world_move,
+};
 
 /// `AREA_DEPTH`: the depth of the leaf area nodes (WORLD-5.1).
 pub const AREA_DEPTH: usize = 4;
@@ -35,7 +37,7 @@ const ITEM_REACH: f32 = 15.0;
 /// actual edge" (WORLD-6.2).
 const EDGE_REACH: f32 = 1.0;
 /// The box a missile is clipped against monsters with (WORLD-7.1).
-const MISSILE_BOX: f32 = 15.0;
+pub(super) const MISSILE_BOX: f32 = 15.0;
 /// `FL_ITEM` (WORLD-6.2).
 pub const FL_ITEM: i32 = 256;
 /// `FL_MONSTER` (WORLD-7.3).
@@ -256,6 +258,14 @@ impl LeafTree {
         leafs
     }
 
+    /// The same for FTE (FTEBI-21.6): one leaf more than it records stands for too many.
+    pub(super) fn touched_in_fte(&self, abs: Bounds) -> Vec<i32> {
+        let mut leafs = Vec::new();
+        let cap = FTE_MAX_ENT_LEAFS.saturating_add(1);
+        self.find(0, abs, (&mut leafs, cap), self.nodes.len());
+        leafs
+    }
+
     /// QuakeSpasm's `R_SplitEntityOnNode` from the world's node 0: how many efrags a static
     /// entity whose box is `abs` takes, one for each leaf it is in but a solid
     /// one, with no limit (VIEW-7.12). Its walk is `SV_FindTouchedLeafs`'s.
@@ -373,6 +383,12 @@ pub fn link_edict<H: Host + ?Sized>(
     ent: usize,
     touch_triggers: bool,
 ) -> Result<(), CollisionError> {
+    if host.collision().fte.is_some() {
+        return match fte_move::link(host, ent) {
+            Some(space) if touch_triggers => fte_move::touch_all_links(host, ent, space),
+            Some(_) | None => Ok(()),
+        };
+    }
     host.collision_mut().area.unlink(ent);
     if ent == 0 {
         return Ok(());
@@ -613,6 +629,11 @@ pub fn sv_move<H: Host + ?Sized>(
     kind: MoveKind,
     pass: Option<usize>,
 ) -> Result<Trace, CollisionError> {
+    if host.collision().fte.is_some() {
+        let line = (start, mins, maxs, end);
+        let moved = world_move(host, line, MoveFlags::from(kind), pass.unwrap_or(0))?;
+        return Ok(moved.impact.trace);
+    }
     let world = host.body(0).ok_or(CollisionError::PushWithoutBsp)?;
     let collision = host.collision();
     // H2-11.4: the world is clipped with `passedict` as `move_ent`.
@@ -757,7 +778,8 @@ impl MoveClip {
     }
 }
 
-/// `SV_TestEntityPosition`: whether `ent` starts in solid where it is (WORLD-7.6).
+/// `SV_TestEntityPosition`: whether `ent` starts in solid where it is (WORLD-7.6). For FTE, one
+/// that stops nothing is in solid only where the map is (FTEBI-21.13).
 ///
 /// # Errors
 ///
@@ -769,6 +791,21 @@ pub fn test_entity_position<H: Host + ?Sized>(
     let Some(body) = host.body(ent) else {
         return Ok(false);
     };
+    let kind = match body.solid {
+        Solid::Not | Solid::Trigger | Solid::BspTrigger if host.collision().fte.is_some() => {
+            MoveKind::NoMonsters
+        }
+        Solid::Not
+        | Solid::Trigger
+        | Solid::BBox
+        | Solid::SlideBox
+        | Solid::Bsp
+        | Solid::Corpse
+        | Solid::Ladder
+        | Solid::Portal
+        | Solid::BspTrigger
+        | Solid::Other(_) => MoveKind::Normal,
+    };
     let trace = sv_move(
         host,
         (
@@ -777,8 +814,8 @@ pub fn test_entity_position<H: Host + ?Sized>(
             body.bounds.maxs(),
             body.origin,
         ),
-        MoveKind::Normal,
+        kind,
         Some(ent),
     )?;
-    Ok(trace.startsolid)
+    Ok(trace.startsolid || trace.allsolid)
 }

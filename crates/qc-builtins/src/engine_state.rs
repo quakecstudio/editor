@@ -76,6 +76,16 @@ const SVC_SERVERINFO_BYTES: usize = 1;
 /// The NUL `MSG_WriteString` ends each string with.
 const STRING_END: usize = 1;
 
+/// The game that a map was made for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MapOrigin {
+    /// One of the Quake games.
+    #[default]
+    Quake,
+    /// Half-Life: a map of version 30.
+    HalfLife,
+}
+
 /// What the engine keeps that a builtin reads or writes (BUILTIN-4.2, DIFF-6).
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineState {
@@ -121,6 +131,8 @@ pub struct EngineState {
     pub fte: FteState,
     /// The game's files, which the builtins read and write (BUILTIN-18.52, FTEBI-53.8).
     pub host: Host,
+    /// Whose map the level is (FTEBI-48.2).
+    pub map_origin: MapOrigin,
     /// What the builtins printed on the console since the host took it, `Con_Printf`
     /// (BUILTIN-3.4).
     pub console: Vec<u8>,
@@ -274,6 +286,7 @@ impl EngineState {
             }),
             fte: FteState::default(),
             host: Host::default(),
+            map_origin: MapOrigin::default(),
             console: Vec::new(),
             level: LevelState::Dead,
             profile,

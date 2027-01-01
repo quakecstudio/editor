@@ -17,6 +17,8 @@ those lines by hand.
 | [`engine.qc`](engine.qc) | The time, functions that a name runs, requests, and errors |
 | [`entities.qc`](entities.qc) | Entities: found, made, copied, removed, and written as text |
 | [`programs.qc`](programs.qc) | The program's own functions and globals by name, and words that are watched |
+| [`moves.qc`](moves.qc) | Points and boxes moved past the map and its entities, portals, and triggers that are touched |
+| [`surfaces.qc`](surfaces.qc) | The faces of brush models, what can be seen from a place, and names of the console |
 | [`extensions.qc`](extensions.qc) | Every extension that FTE has, and builtins that get numbers |
 | [`server.qc`](server.qc) | The builtins that FTE has by id's numbers: numbers, vectors, contents, traces, entities and settings |
 
