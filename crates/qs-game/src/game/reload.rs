@@ -9,6 +9,7 @@ use std::path::Path;
 use qc_lno::LnoFile;
 use qc_progs::Progs;
 use qs_bridge::{ErrorCode, RpcError};
+use qs_sim::add_engine_fields;
 use qs_sim::debug::resolve;
 use qs_sim::rerelease::{BuiltinTable, patch_builtins};
 use qs_sim::{Change, Migration};
@@ -29,13 +30,16 @@ impl Game {
             .unwrap_or(&self.progs_path)
             .to_owned();
         let mut bytes = self.read_file(&path)?;
+        // LNO-4.1: the lines are of the file, before the engine changes its program.
+        let lines = self.lines_of(&path, &bytes);
         // RRE-4.1: the rerelease's named builtins, as the progs was patched when loaded.
         let table = patch_builtins(&mut bytes, self.world.profile());
+        let bytes = add_engine_fields(bytes, self.world.profile());
         let new = Progs::read_with(&bytes, self.read_options())
             .map_err(|e| RpcError::new(ErrorCode::InvalidParams, format!("{path}: {e}")))?;
         // BRIDGE-4.11: a dry run migrates a copy of the world and changes nothing.
         if params.get("dry_run").and_then(Value::as_bool) == Some(true) {
-            return self.predict(&path, &new, table);
+            return self.predict(&new, &lines, table);
         }
         let old_bytes = core::mem::take(&mut self.progs);
         let migration = match Progs::read_with(&old_bytes, self.read_options()) {
@@ -53,13 +57,6 @@ impl Game {
                 return Err(RpcError::new(ErrorCode::InternalError, error.to_string()));
             }
         };
-        let lno = lno_path(&path);
-        let lines = self
-            .read_file(&lno)
-            .ok()
-            .and_then(|lno| LnoFile::read(&lno).ok())
-            .filter(|lno| lno.matches_header(new.header()).is_ok())
-            .map_or_default(|lno| lno.lines);
         self.lines = lines;
         let cleared = self.rebind_breakpoints(&new);
         self.snapshot = None;
@@ -77,26 +74,38 @@ impl Game {
     /// `reload` with `dry_run` (BRIDGE-4.11): the report a reload of `new` would give, from
     /// the same migration run over a copy of the world, and the breakpoints it would clear;
     /// the running world, its progs, breakpoints and events are left as they were.
-    fn predict(&self, path: &str, new: &Progs<'_>, table: BuiltinTable) -> Result<Value, RpcError> {
+    fn predict(
+        &self,
+        new: &Progs<'_>,
+        lines: &[i32],
+        table: BuiltinTable,
+    ) -> Result<Value, RpcError> {
         let old = Progs::read_with(&self.progs, self.read_options())
             .map_err(|e| RpcError::new(ErrorCode::InternalError, e.to_string()))?;
         let mut copy = self.world.clone();
         let migration = copy
             .reload(&old, new, table)
             .map_err(|e| RpcError::new(ErrorCode::InternalError, e.to_string()))?;
-        let lines = self
-            .read_file(&lno_path(path))
-            .ok()
-            .and_then(|lno| LnoFile::read(&lno).ok())
-            .filter(|lno| lno.matches_header(new.header()).is_ok())
-            .map_or_default(|lno| lno.lines);
         let cleared: Vec<u64> = self
             .breakpoints
             .iter()
-            .filter(|b| resolve(new, &lines, &b.file, b.line).is_none())
+            .filter(|b| resolve(new, lines, &b.file, b.line).is_none())
             .map(|b| b.id.get())
             .collect();
         Ok(result_json(&migration, &cleared, self.world.time()))
+    }
+
+    /// The source line of each statement of the program `file`, whose path is `path`, from the
+    /// `.lno` beside it when it was made with that program (LNO-4.1), else none.
+    fn lines_of(&self, path: &str, file: &[u8]) -> Vec<i32> {
+        let Ok(progs) = Progs::read_with(file, self.read_options()) else {
+            return Vec::new();
+        };
+        self.read_file(&lno_path(path))
+            .ok()
+            .and_then(|lno| LnoFile::read(&lno).ok())
+            .filter(|lno| lno.matches_header(progs.header()).is_ok())
+            .map_or_default(|lno| lno.lines)
     }
 
     /// The bytes of `path`: a host path when it is absolute, else a name on the game's search

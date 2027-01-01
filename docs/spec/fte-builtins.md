@@ -406,7 +406,7 @@ as C's conversion to a `size_t` gives on id's machine.
 
   Without one it takes the next number. When only the last number of all is left, it takes any that is free. When there
   is none, the server ends with `ED_Alloc: no free edicts (max is %i)`.
-- **FTEBI-15.2** A new entity's fields are 0 but for these, where the program declares them. The four `dimension_`
+- **FTEBI-15.2** A new entity's fields are 0 but for these, which every program has (FTEBI-16.9). The four `dimension_`
   fields are the global `dimension_default`, or 255 without it. `drawflags` is 96, but not in Hexen II. `Version` and
   `uniquespawnid` count the entities that had its number. A player's entity starts with the same when the player
   enters the game.
@@ -453,9 +453,9 @@ as C's conversion to a `size_t` gives on id's machine.
 
 - **FTEBI-16.1** Each field has a place in a list, which `numentityfields` counts. `entityfieldname`, `entityfieldtype`
   and `entityfieldref` give the name, the type and the field itself of a place. For a place past the end they give the
-  null string and 0. `findentityfield` gives the place of a name, or 0. FTE's list has the fields of its engine first,
-  then the program's vectors, then the rest. It has the engine's even when the program does not declare them. Ours has
-  the program's in the order of the program.
+  null string and 0. `findentityfield` gives the place of a name, or 0. The list has the fields of the engine first
+  (FTEBI-16.9), then the program's vectors, then the rest. After a vector come its three parts. FTE also lists the
+  field without a name that qcc writes first. Ours leaves it out, because nothing can use it.
 - **FTEBI-16.2** The text of a value is what a saved game has:
 
   - A float or a double without a fraction is a whole number, and any other has six digits after the point.
@@ -485,6 +485,13 @@ as C's conversion to a `size_t` gives on id's machine.
   and every entity. The values of locals are the ones that they have now. FTE takes a caller's from the wrong place of
   its stack. A global that holds the function of its own name, or none, is left out. FTE writes one that holds none
   when the program has 32-bit statements. It reads back as the same value.
+- **FTEBI-16.9** FTE gives the entities of every program the fields that its engine reads, such as `gravity`, `scale`
+  and `alpha`, whether the program declares them or not. They are `comqcfields`, `comextqcfields` and `svextqcfields` of
+  `server/progdefs.h`, in that order.
+  - A map, a saved game and a builtin find such a field by its name.
+  - A field that the program declares itself is the same field.
+  - The server tells a player of the items in `items2` only when the program declares that field.
+  - The text of a level's world is in `message`, and the engine's own field of that kind is named `_message`.
 
 ## FTEBI-19 The program's functions and globals by name
 
@@ -822,10 +829,16 @@ FTE keeps those in a tree that stops a mover of any size.
   is set and the program has that global. The settings themselves are left as they are. Then the program's `initents`
   runs, when it has one. A program for QuakeWorld runs `StartFrame` after it. All of this is part of loading the level,
   so `initents` may precache and may write to the world.
-- **FTEBI-49.3** The first entity of the text is the world, and each later one is a new entity. `Version` and the word
-  after it are passed over. Any other word where a `{` should be ends the level with `Bad entity lump: '%s' not
-  recognised (last ent was %i)`. A text that ends inside an entity still gives that entity, with the pairs before the
-  end.
+- **FTEBI-49.3** The first entity of the text is the world, and each later one is a new entity. A text that ends inside
+  an entity still gives that entity, with the pairs before the end. These words may stand where the `{` of an entity
+  should be:
+  - `Version` and the word after it are passed over.
+  - `entity` and a number may stand before the `{`. The number means nothing, and the entity is a new one even when it
+    is the first. Without the `{` the level ends with `Progs loading found %s, not '{'`.
+  - `progs` and `globals` start the blocks of a saved game. No map has them, and ours ends the level at them as at any
+    other word.
+
+  Any other word ends the level with `Bad entity lump: '%s' not recognised (last ent was %i)`.
 - **FTEBI-49.4** Pairs are read as FTEBI-16.6 says, and a value that is not right does not end the level.
   - A number with something after it is still stored. A vector keeps the parts before the wrong one.
   - A function or a field that nothing has prints `Can't find function %s` or `Can't find field %s`.
@@ -835,14 +848,13 @@ FTE keeps those in a tree that stops a mover of any size.
 - **FTEBI-49.5** Some names mean something to the server where no field has them.
   - `MIDI` and `CD` on the world are its music, in any case of letters. They may start with `_`.
   - `sky` and `fog` are the client's.
-  - `alpha` is how much of an entity shows (NET-6.8). Every program has that field in FTE, whether it declares it or
-    not.
 
   Any other name prints `'%s' is not a field` when `developer` is set, unless it starts with `_`.
 - **FTEBI-49.6** `spawnflags` leave an entity out by the settings, with the bits that the server of the game reads
   (EDICT-8.4, H2-13.8). A program with a function `CheckSpawn` turns that off. A `skill` below 0.5 is easy, one above
-  1.5 is hard, and any other is medium. A program for QuakeWorld has skills too. An empty `skill` becomes 1 unless
-  `deathmatch` is set.
+  1.5 is hard, and any other is medium. The class of a Hexen II player is the setting `cl_playerclass`. Our host's name
+  for it, `_cl_playerclass` (H2-13.6), is a second name of the same setting. A program for QuakeWorld has skills too. An
+  empty `skill` becomes 1 unless `deathmatch` is set.
 - **FTEBI-49.7** Then these things happen, in order. They end when the entity has been removed.
   1. `SV_OnEntityPreSpawnFunction` runs with `self` as the entity.
   2. An entity without a `classname` prints `No classname` and is removed.
@@ -853,7 +865,8 @@ FTE keeps those in a tree that stops a mover of any size.
   5. `SV_OnEntityPostSpawnFunction` runs. FTE runs `SV_OnEntityPreSpawnFunction` a second time in its place, which is a
      mistake that ours does not have.
 
-  An entity that the map editor adds in play enters the level the same way.
+  An entity that the map editor adds in play enters the level the same way. Its text is what a map would have for it.
+  One that the settings leave out, or that removes itself at once, is no failure.
 - **FTEBI-49.8** Some classes need no function.
   - `misc_model` and `func_detail_illusionary` become static. They turn to any side when their second angle is below 0.
   - `func_detail`, `func_detail_wall`, `func_detail_fence` and `func_group` become solid parts of the map.

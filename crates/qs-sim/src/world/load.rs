@@ -107,6 +107,10 @@ pub struct LoadOptions {
     /// The client slots, `svs.maxclients` (NET-7.1); one by default, single player.
     pub maxplayers: MaxPlayers,
     /// The game's files the search path finds first in a pack, lowercase, for which
+    /// The checksum of the program's file (PROGS-6.1), for a host that changed the program after
+    /// it read the file, as [`crate::add_engine_fields`] does; `None` for a program that is the
+    /// file's bytes.
+    pub program_crc: Option<u16>,
     /// QuakeWorld's `COM_FOpenFile` sets `file_from_pak` and `download` refuses a map
     /// (QW-13.12); none by default.
     pub packed_files: BTreeSet<String>,
@@ -252,7 +256,7 @@ impl World {
         world.set_world_fields();
         world.set_level_globals(progs, &rules);
         match game {
-            Game::QuakeWorld => world.start_quakeworld_level(progs, bsp, quakeworld, model_checks),
+            Game::QuakeWorld => world.start_quakeworld_level(bsp, quakeworld, model_checks),
             Game::Quake | Game::Hexen2 => {}
         }
         if options.profile.starts_as_fte() {
@@ -299,7 +303,9 @@ impl World {
         }
         let crc = ProgsCrc {
             header: progs.header().crc,
-            file: crc_block(progs.bytes()),
+            file: options
+                .program_crc
+                .unwrap_or_else(|| crc_block(progs.bytes())),
         };
         let clients = Clients::new(options.maxplayers, game);
         let messages = ServerMessages::new(bsp, crc, game);
@@ -534,7 +540,6 @@ impl World {
     /// (QW-7.1, QW-22.4).
     fn start_quakeworld_level(
         &mut self,
-        progs: &Progs<'_>,
         bsp: &Bsp<'_>,
         last: QuakeWorldServer,
         model_checks: ModelChecks,
@@ -558,7 +563,7 @@ impl World {
         }
         // QW-9.4: `PR_LoadProgs`'s `sprintf (num, "%i", CRC_Block ((byte *)progs,
         // com_filesize));`, the progs file's CRC in the serverinfo's `*progs`.
-        let crc = crc_block(progs.bytes()).to_string();
+        let crc = self.server.messages.crc.file.to_string();
         let engine = self.server.builtins.engine_mut();
         let high = engine.cvars.high_chars();
         let _refused = engine.cvars.info_mut().set_value_for_star_key(

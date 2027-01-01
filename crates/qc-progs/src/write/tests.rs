@@ -141,6 +141,26 @@ fn qcc_order_pads_strings() {
     assert_eq!(word(&empty, field::NUMSTRINGS), 0);
 }
 
+// spec PROGS-11.1: an added text ends with a NUL, and so does the one before it
+// spec PROGS-13.1: added slots come after the ones there are
+#[test]
+fn texts_and_slots_are_added_at_the_end() {
+    let mut file = ProgsFile {
+        entityfields: 105,
+        strings: b"\0open".to_vec(),
+        ..ProgsFile::default()
+    };
+    let first = file.add_string("scale");
+    let second = file.add_string("alpha");
+    assert_eq!((first, second), (6, 12));
+    assert_eq!(file.strings, b"\0open\0scale\0alpha\0");
+    assert_eq!(
+        (file.add_field_slots(3), file.add_field_slots(1)),
+        (105, 108)
+    );
+    assert_eq!(file.entityfields, 109);
+}
+
 // spec PROGS-22.3: counts and offsets come from the tables; crc and entityfields as given.
 // A table that grows pushes the later tables along and keeps the bytes between them.
 #[test]

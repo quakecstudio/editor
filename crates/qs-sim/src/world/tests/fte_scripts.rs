@@ -278,7 +278,7 @@ fn two_names_are_one_setting() {
     let cvars = &run.world.server.builtins.engine().cvars;
     let second = SECOND_NAMES.map(|(second, _)| second);
     let own = second.map(|name| cvars.setting(name).unwrap().name() == name);
-    assert_eq!(own, [false; 16]);
+    assert!(!own.contains(&true), "{own:?}");
 }
 
 // spec FTEBI-2.10: the room for entities is what either name of the setting says, to 32000

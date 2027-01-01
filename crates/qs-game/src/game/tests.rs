@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use qc_codegen::compile_module;
 use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS, SystemDefs};
-use qc_progs::Progs;
+use qc_progs::{Engine, GameProfile, Progs};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
 use qs_bridge::{Answer, ErrorCode, Host as _, Id, Message, RpcError, Session, check_schema};
@@ -209,6 +209,11 @@ pub(crate) const CRATE: &str = "{\n\"classname\" \"item_crate\"\n\"origin\" \"0 
 /// The game of the test progs on the floor with `entities`, its player in the game, and an
 /// initialized session.
 pub(crate) fn game_with(entities: &str) -> (Game, Session) {
+    game_on(GameProfile::default(), entities)
+}
+
+/// [`game_with`]'s game as `profile` runs it.
+fn game_on(profile: GameProfile, entities: &str) -> (Game, Session) {
     let (bytes, lines) = progs_with_lines();
     let progs = Progs::read(&bytes).unwrap();
     let lump = format!("{{\n\"classname\" \"worldspawn\"\n}}\n{entities}");
@@ -218,7 +223,10 @@ pub(crate) fn game_with(entities: &str) -> (Game, Session) {
         "test",
         &map,
         Rc::new(|_| None),
-        LoadOptions::default(),
+        LoadOptions {
+            profile,
+            ..LoadOptions::default()
+        },
     )
     .expect("the world loads");
     world.connect(&progs).unwrap();
@@ -1486,6 +1494,21 @@ fn a_dry_run_predicts_the_reload_and_changes_nothing() {
         predicted["breakpoints_cleared"],
         reloaded["breakpoints_cleared"]
     );
+}
+
+// spec LNO-4.1: the lines beside a program are of its file, not of the program with the engine's
+// fields that FTE's server runs (FTEBI-16.9)
+#[test]
+fn a_reload_under_fteqw_keeps_the_lines() {
+    let fteqw = GameProfile::new(qc_progs::Game::Quake, Engine::Fteqw).unwrap();
+    let (mut game, mut session) = game_on(fteqw, DOG);
+    serve(&mut game, SOURCE);
+    game.take_events();
+    call(&mut game, &mut session, "reload", &json!({})).unwrap();
+    let loaded = events_named(&mut game, "progs/loaded");
+    assert_eq!(loaded[0]["lno"], true, "{loaded:?}");
+    let progs = Progs::read(game.progs()).unwrap();
+    assert!(progs.ed_find_field(b"gravity").is_some());
 }
 
 // spec BRIDGE-4.9: a reload while paused keeps the game paused and says so with reason reload

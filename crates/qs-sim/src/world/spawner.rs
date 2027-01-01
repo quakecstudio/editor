@@ -23,6 +23,7 @@ use crate::spawn::{
 mod fteqw;
 
 use fteqw::Entering;
+pub(super) use fteqw::Spawning;
 
 /// A [`World`] and its program, as `spawn.rs` asks for them while it spawns entities.
 pub(super) struct Spawner<'a, 'p> {

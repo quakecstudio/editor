@@ -16,7 +16,8 @@ use qc_edict::system::SystemDefs;
 use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 use qc_sema::{Db, Dialect, FileId, ModuleInput};
 use qs_bsp::{Bsp, BspLoader};
-use qs_sim::{FteStart, GameFolder, LoadOptions, MaxPlayers, World};
+use qs_bytes::crc::crc_block;
+use qs_sim::{FteStart, GameFolder, LoadOptions, MaxPlayers, World, add_engine_fields};
 use qs_vfs::{StdFs, Vfs};
 
 /// The vectors' folder.
@@ -324,10 +325,13 @@ pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box
     let set = [("com_parseutf8", "0"), ("developer", "1")];
     settings.extend(set.map(|(name, text)| (name.to_owned(), text.to_owned())));
     let bsp = Bsp::read(bsp, BspLoader::default())?;
-    let progs = Progs::read_with(&vector.progs, ReadOptions::UNCHECKED)?;
+    let profile = GameProfile::new(Game::Quake, Engine::Fteqw)?;
+    let program = add_engine_fields(vector.progs.clone(), profile);
+    let progs = Progs::read_with(&program, ReadOptions::UNCHECKED)?;
     let options = LoadOptions {
         program_file: PROGRAM.to_owned(),
-        profile: GameProfile::new(Game::Quake, Engine::Fteqw)?,
+        program_crc: Some(crc_block(&vector.progs)),
+        profile,
         maxplayers: MaxPlayers::new(MOST_CLIENTS),
         settings,
         system: Some(Host::Given(Rc::new(GameFolder::new(files)))),

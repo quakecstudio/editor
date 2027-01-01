@@ -92,6 +92,11 @@ pub enum SpawnError {
         /// The entity before it.
         last: EdictNumber,
     },
+    /// FTE's `Progs loading found <token>, not '{'` (FTEBI-49.3).
+    NoBrace {
+        /// The word found after an entity's number.
+        token: Vec<u8>,
+    },
     /// id's `ED_ParseEntity: EOF without closing brace` (EDICT-8.8).
     EofInEntity,
     /// id's `ED_ParseEntity: closing brace without data` (EDICT-8.8).
@@ -124,6 +129,11 @@ impl core::fmt::Display for SpawnError {
                 "Bad entity lump: '{}' not recognised (last ent was {})",
                 String::from_utf8_lossy(token),
                 last.index()
+            ),
+            Self::NoBrace { token } => write!(
+                f,
+                "Progs loading found {}, not '{{'",
+                String::from_utf8_lossy(token)
             ),
             Self::EofInEntity => f.write_str("ED_ParseEntity: EOF without closing brace"),
             Self::BraceWithoutData => f.write_str("ED_ParseEntity: closing brace without data"),
@@ -1076,6 +1086,22 @@ pub fn load_from_file<H: SpawnHost>(
             (Token::Word(word), ParseRules::Fteqw) if word == b"Version" => {
                 let _version = parser.next_token();
                 continue;
+            }
+            // FTEBI-49.3: an entity as a saved level has it, which is never the world.
+            (Token::Word(word), ParseRules::Fteqw) if word == b"entity" => {
+                let _number = parser.next_token();
+                parser.entity = parser.pos;
+                place = EdictPlace::Allocated;
+                match parser.next_token() {
+                    Token::Word(word) if word.first() == Some(&b'{') => {}
+                    Token::Word(token) => {
+                        return Err(LoadError::Spawn(SpawnError::NoBrace { token }));
+                    }
+                    Token::End => {
+                        let token = Vec::new();
+                        return Err(LoadError::Spawn(SpawnError::NoBrace { token }));
+                    }
+                }
             }
             (Token::Word(word), _) => return Err(LoadError::Spawn(rules.unexpected(word, last))),
         }

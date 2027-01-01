@@ -9,6 +9,7 @@ use qc_builtins::info::InfoTable;
 use qc_builtins::system::{Host, MemorySystem};
 use qc_edict::EdictNumber;
 use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
+use qc_types::Slot;
 use qc_vm::convert::double_to_float;
 use qs_bsp::Bsp;
 use qs_bytes::crc::crc_block;
@@ -17,7 +18,6 @@ use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::{Running, compile_for_fteqw, ledge, quake_on};
 use crate::fixtures::bsp;
 use crate::messages::{Message, Overflow};
-use crate::protocol::EntAlpha;
 use crate::world::EditError;
 use crate::world::quakeworld::tests::{checked_models, quake_world_progs_with, settled_with};
 use crate::{LoadOptions, World, WorldError};
@@ -229,14 +229,14 @@ fn a_quakeworld_program_starts_before_its_entities() {
 // spec FTEBI-49.3: what is no entity ends the level, and one that breaks off is still there
 #[test]
 fn a_text_that_is_no_entity_ends_the_level() {
-    let wrong = format!("{}entity 4\n", thing(1, ""));
+    let wrong = format!("{}level 4\n", thing(1, ""));
     let failed = Level {
         entities: &wrong,
         ..Level::default()
     }
     .fails();
     assert!(
-        failed.contains("'entity' not recognised (last ent was 2)"),
+        failed.contains("'level' not recognised (last ent was 2)"),
         "{failed}"
     );
     let broken = "{\n\"classname\" \"thing\"\n\"number\" \"5\"\n";
@@ -249,6 +249,70 @@ fn a_text_that_is_no_entity_ends_the_level() {
         printed.contains("ED_ParseEntity: EOF without closing brace\nthing 5\n"),
         "{printed}"
     );
+}
+
+// spec FTEBI-49.3: an entity may have its number before it, as in a saved game, and the number
+// means nothing
+#[test]
+fn an_entity_may_have_a_number() {
+    let numbered = thing(7, "").replacen('{', "entity 40 {", 1);
+    let entities = format!("{}{numbered}", thing(1, ""));
+    let level = Level {
+        entities: &entities,
+        ..Level::default()
+    };
+    let mut run = level.run();
+    let printed = said(&mut run.world);
+    assert!(printed.contains("thing 1\nthing 7\n"), "{printed}");
+    assert_eq!(run.world.machine.edicts().num_edicts(), 4);
+    for wrong in ["entity 4 thing\n", "entity 4"] {
+        let failed = Level {
+            entities: wrong,
+            ..Level::default()
+        }
+        .fails();
+        assert!(failed.contains("Progs loading found"), "{failed}");
+        assert!(failed.contains("not '{'"), "{failed}");
+    }
+}
+
+// spec FTEBI-16.9: a map sets a field of the engine's that the program does not declare
+#[test]
+fn a_map_sets_a_field_of_the_engines() {
+    let entity = thing(1, "\"gravity\" \"0.25\"\n\"colormod\" \"1 2 3\"\n");
+    let mut run = Level {
+        entities: &entity,
+        settings: &[("developer", "1")],
+        ..Level::default()
+    }
+    .run();
+    let printed = said(&mut run.world);
+    assert!(!printed.contains("is not a field"), "{printed}");
+    let bytes = run.progs.clone();
+    let progs = read(&bytes);
+    let call = run.world.call(&progs);
+    assert_eq!(call.progs_float(2, "gravity").to_bits(), 0.25_f32.to_bits());
+    let colour = call.progs_vector(2, "colormod").get();
+    assert_eq!(
+        colour.map(f32::to_bits),
+        [1.0_f32, 2.0, 3.0].map(f32::to_bits)
+    );
+}
+
+// spec FTEBI-16.9: the client is told of second items only where the program declares them
+#[test]
+fn a_program_declares_its_second_items() {
+    let second = |source: &str| {
+        let mut run = Level {
+            source,
+            ..Level::default()
+        }
+        .run();
+        let bytes = run.progs.clone();
+        run.world.call(&read(&bytes)).second_items(1)
+    };
+    assert_eq!(second(""), None);
+    assert_eq!(second(".float items2;\n"), Some(Slot::ZERO));
 }
 
 // spec FTEBI-49.4: a field that nothing has is said, and the level goes on
@@ -287,11 +351,30 @@ fn some_names_are_the_servers() {
         (music.midi_name(), music.cd_track()),
         (b"casa1".as_slice(), 5)
     );
-    assert_eq!(messages.alpha(2), EntAlpha::encode(0.5));
     let printed = said(&mut run.world);
     assert_eq!(printed.matches("is not a field").count(), 2, "{printed}");
     assert!(printed.contains("'unheard' is not a field"), "{printed}");
     assert!(printed.contains("'cd' is not a field"), "{printed}");
+}
+
+// spec FTEBI-16.9: a static entity and a baseline show as much as the field `alpha` says
+#[test]
+fn a_models_alpha_reaches_the_client() {
+    let signon = |alpha: &str| {
+        let entities =
+            format!("{{\n\"classname\" \"misc_model\"\n\"model\" \"progs/tree.mdl\"\n{alpha}}}\n");
+        let run = Level {
+            entities: &entities,
+            ..Level::default()
+        }
+        .run();
+        run.world.server.messages.signon.bytes().to_vec()
+    };
+    let (plain, faint) = (signon(""), signon("\"alpha\" \"0.5\"\n"));
+    // `ENTALPHA_ENCODE(0.5)` (NET-6.8).
+    let half = 128;
+    assert!(!plain.contains(&half), "{plain:?}");
+    assert!(faint.contains(&half), "{faint:?}");
 }
 
 // spec FTEBI-49.5: a program may give the world its music too
@@ -516,12 +599,12 @@ fn an_entity_added_in_play_is_spawned_as_the_levels_are() {
     let bytes = run.progs.clone();
     let progs = read(&bytes);
     let pairs = |class: &str| {
-        [("classname", class), ("netname", "a \"b\" \\ c")]
+        [("classname", class), ("netname", "late")]
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
     };
     let added = run.world.spawn_entity(&progs, &pairs("late")).unwrap();
     let printed = said(&mut run.world);
-    assert!(printed.contains("late a \"b\" \\ c\n"), "{printed}");
+    assert!(printed.contains("late late\n"), "{printed}");
     let moved = [("origin".to_owned(), "1 2 3".to_owned())];
     run.world.edit_entity(&progs, added, &moved).unwrap();
     let origin = run.world.vector(added, "origin");
@@ -529,8 +612,97 @@ fn an_entity_added_in_play_is_spawned_as_the_levels_are() {
         origin.map(f32::to_bits),
         [1.0_f32, 2.0, 3.0].map(f32::to_bits)
     );
-    let refused = run.world.spawn_entity(&progs, &pairs("nobody"));
-    assert!(matches!(refused, Err(EditError::Spawn(_))), "{refused:?}");
+    // An edit of no pairs changes nothing.
+    run.world.edit_entity(&progs, added, &[]).unwrap();
+    assert!(run.world.in_use(added));
+    for refused in [pairs("nobody").as_slice(), &[]] {
+        let refused = run.world.spawn_entity(&progs, refused);
+        let Err(EditError::Spawn(why)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert!(why.starts_with("no spawn function"), "{why}");
+    }
+}
+
+// spec FTEBI-49.7: a text means the same in the map as it does when the map editor adds the entity
+#[test]
+fn an_added_entitys_text_is_read_as_the_maps() {
+    const SOURCE: &str =
+        "void() spawnfunc_late = { print(\"late '\", self.netname, \"'\\n\"); };\n";
+    let late = |printed: &str| {
+        let (_, text) = printed.split_once("late '").unwrap();
+        text.rsplit_once("'\n").unwrap().0.to_owned()
+    };
+    for (raw, wanted) in [
+        ("Hello\\nWorld", "Hello\nWorld"),
+        (r#"a \"b\""#, "a \"b\""),
+        (r"c:\\dir", r"c:\dir"),
+    ] {
+        let entities = format!("{{\n\"classname\" \"late\"\n\"netname\" \"{raw}\"\n}}\n");
+        let level = Level {
+            source: SOURCE,
+            entities: &entities,
+            ..Level::default()
+        };
+        assert_eq!(late(&level.says()), wanted);
+    }
+    for (raw, wanted) in [
+        ("Hello\\nWorld", "Hello\nWorld"),
+        (r#"a \"b\""#, "a \"b\""),
+        (r"c:\\dir", r"c:\dir"),
+        // A map cannot have these two.
+        (r#"a "b""#, "a \"b\""),
+        (r"end\", r"end\"),
+    ] {
+        let mut run = Level {
+            source: SOURCE,
+            ..Level::default()
+        }
+        .run();
+        let bytes = run.progs.clone();
+        let pairs = [("classname", "late"), ("netname", raw)];
+        let pairs = pairs.map(|(key, value)| (key.to_owned(), value.to_owned()));
+        run.world.spawn_entity(&read(&bytes), &pairs).unwrap();
+        assert_eq!(late(&said(&mut run.world)), wanted, "{raw}");
+    }
+}
+
+// spec FTEBI-49.7: an entity that removes itself, or that the settings leave out, was still spawned
+// as the level's are
+#[test]
+fn an_added_entity_may_leave_at_once() {
+    let mut run = Level {
+        source: "void() brief = { print(\"brief\\n\"); remove(self); };\n",
+        first: "precache_model(\"progs/tree.mdl\");",
+        settings: &[("skill", "1")],
+        ..Level::default()
+    }
+    .run();
+    let bytes = run.progs.clone();
+    let progs = read(&bytes);
+    let mut add = |pairs: &[(&str, &str)]| {
+        let pairs: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect();
+        let added = run.world.spawn_entity(&progs, &pairs);
+        let signon = run.world.server.messages.signon.bytes().len();
+        let counted = run.world.server.builtins.engine().buffers.signon;
+        (added, signon, counted)
+    };
+    let (brief, signon, counted) = add(&[("classname", "brief")]);
+    assert!(brief.is_ok(), "{brief:?}");
+    let not_medium = "512";
+    let left_out = add(&[("classname", "thing"), ("spawnflags", not_medium)]);
+    assert!(left_out.0.is_ok(), "{left_out:?}");
+
+    // A static entity of a model that the clients do not have is refused, and they hear nothing.
+    let strange = add(&[("classname", "misc_model"), ("model", "progs/strange.mdl")]);
+    let named = EditError::NotPrecached("progs/strange.mdl".to_owned());
+    assert_eq!(strange, (Err(named), signon, counted));
+    let (known, after, _) = add(&[("classname", "misc_model"), ("model", "progs/tree.mdl")]);
+    assert!(known.is_ok(), "{known:?}");
+    assert!(after > signon, "the clients are told of the static entity");
 }
 
 // spec FTEBI-49.6: Hexen II leaves entities out by the class of the player too
@@ -572,6 +744,11 @@ fn hexen2_leaves_entities_out_by_the_player() {
     };
     let paladin = stay(&[("cl_playerclass", "1"), ("skill", "1")]);
     let necromancer = stay(&[("cl_playerclass", "3"), ("skill", "1")]);
+    // uHexen2's name is the same setting.
+    assert_eq!(
+        stay(&[("_cl_playerclass", "3"), ("skill", "1")]),
+        necromancer
+    );
     let demoness = stay(&[("cl_playerclass", "5"), ("skill", "1")]);
     // Each number is the flag that would have left it out: 1 and 2 a class, 3 the skill, and 4 to
     // 6 deathmatch, coop and playing alone.

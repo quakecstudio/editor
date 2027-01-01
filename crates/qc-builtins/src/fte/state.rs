@@ -44,42 +44,27 @@ pub struct FteState {
     pub(crate) held: HeldSettings,
     /// How many entities have had each number (FTEBI-15.2).
     pub versions: Versions,
-    /// What the texts of entities say to the server itself, until the server reads it
-    /// (FTEBI-49.5).
-    pub map_pairs: Vec<MapPair>,
+    /// The music that the world's text names, until the server reads it (FTEBI-49.5).
+    pub map_music: Vec<MapMusic>,
 }
 
-/// A name in an entity's text that means something to the server, where no field has it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MapKey {
-    /// `alpha`: how much of what is behind the entity shows.
-    Alpha,
-    /// `MIDI` or `CD`, of the world.
-    Music(MusicKey),
+/// Music of the world's, which its text may name where no field does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapMusic {
+    /// The name.
+    pub key: MusicKey,
+    /// The value as the text has it.
+    pub text: Vec<u8>,
 }
 
-impl MapKey {
-    /// `SV_BadField`: what `key` of `entity` means to the server.
-    pub(crate) fn named(entity: EdictNumber, key: &[u8]) -> Option<Self> {
-        if key == b"alpha" {
-            return Some(Self::Alpha);
-        }
+impl MapMusic {
+    /// `SV_BadField`: what `key` of `entity` means to the server, when it is music.
+    pub(crate) fn named(entity: EdictNumber, key: &[u8]) -> Option<MusicKey> {
         if entity != EdictNumber::WORLD {
             return None;
         }
-        MusicKey::named(key.strip_prefix(b"_").unwrap_or(key)).map(Self::Music)
+        MusicKey::named(key.strip_prefix(b"_").unwrap_or(key))
     }
-}
-
-/// A name that means something to the server, with its value.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MapPair {
-    /// The entity whose text has it.
-    pub entity: EdictNumber,
-    /// The name.
-    pub key: MapKey,
-    /// The value as the text has it.
-    pub text: Vec<u8>,
 }
 
 impl FteState {

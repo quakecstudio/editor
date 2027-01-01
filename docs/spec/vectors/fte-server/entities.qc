@@ -305,6 +305,13 @@ void() more_values =
 	while (n > 0i && list[n - 1i] != b) n--;
 	print(n > 0i ? "found\n" : "none\n");
 	a.t_second = "mark"; a.t_bits = zero; b.t_bits = 4; c.t_bits = 4;
+	// FTEBI-16.9: every field there is, the engine's too, but not the one without a name
+	float place_of_field;
+	for (place_of_field = 0; place_of_field < numentityfields(); place_of_field++)
+	{
+		if (strlen(entityfieldname(place_of_field)) == 0) continue;
+		print(entityfieldname(place_of_field), " "); line(entityfieldtype(place_of_field));
+	}
 	// FTEBI-16.1: how many fields there are
 	line(entityfieldname(numentityfields() - 1) != ""); line(entityfieldname(numentityfields()) != "");
 	// FTEBI-16.2: the longest text, a zero with a sign, and the types that no map has

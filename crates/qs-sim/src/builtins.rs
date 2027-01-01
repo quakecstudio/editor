@@ -15,9 +15,9 @@
 use qc_builtins::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache,
 };
-use qc_builtins::fte::{Function, MapKey, MapPair};
+use qc_builtins::fte::{Function, MapMusic};
 use qc_builtins::info::InfoTable;
-use qc_builtins::math::{self, q_atof};
+use qc_builtins::math;
 use qc_builtins::table::{
     BPRINT, CENTERPRINT, CHECK_PLAYER_EX_FLAGS, FINALE_FINISHED, LOCALSOUND, SPRINT,
     WALK_PATH_TO_GOAL,
@@ -134,19 +134,11 @@ impl Server {
         self.quakeworld.log.echo(&self.quakeworld.files, text);
     }
 
-    /// `SV_BadField`: reads what the texts of entities say to the server itself (FTEBI-49.5).
-    pub(crate) fn take_map_pairs(&mut self) {
-        for MapPair { entity, key, text } in
-            core::mem::take(&mut self.builtins.engine_mut().fte.map_pairs)
+    /// `SV_BadField`: takes the music that the world's text names (FTEBI-49.5).
+    pub(crate) fn take_map_music(&mut self) {
+        for MapMusic { key, text } in core::mem::take(&mut self.builtins.engine_mut().fte.map_music)
         {
-            match key {
-                MapKey::Alpha => {
-                    let alpha = q_atof(&String::from_utf8_lossy(&text));
-                    self.messages
-                        .set_alpha(entity.index(), EntAlpha::encode(alpha));
-                }
-                MapKey::Music(key) => self.messages.hexen2.music.set(key, &text),
-            }
+            self.messages.hexen2.music.set(key, &text);
         }
     }
 
@@ -660,7 +652,7 @@ impl Builtins for Server {
             Ok(None) => Ok(()),
             Err(error) => Err(error),
         };
-        self.take_map_pairs();
+        self.take_map_music();
         let (machine, progs) = context.program();
         self.builtins.engine_mut().follow_settings(machine, progs);
         let printed = core::mem::take(&mut self.builtins.engine_mut().console);

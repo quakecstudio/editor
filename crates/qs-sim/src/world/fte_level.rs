@@ -143,10 +143,8 @@ impl World {
                 } else if setting("coop") != 0.0 {
                     Hexen2Play::Coop
                 } else {
-                    // FTE's setting is `cl_playerclass`, and the host's own is uHexen2's.
-                    let class = self.setting("cl_playerclass");
-                    let class = class.unwrap_or_else(|| setting("_cl_playerclass"));
-                    Hexen2Play::Single(PlayerClass::new(float_to_int(class)))
+                    let class = float_to_int(setting("_cl_playerclass"));
+                    Hexen2Play::Single(PlayerClass::new(class))
                 };
                 Inhibit::Hexen2 { play, skill }
             }

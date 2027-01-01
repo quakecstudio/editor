@@ -11,7 +11,9 @@
 pub(crate) const REFUSED: &[u8] = b"\"^$ \t\r\n;";
 
 /// The second names of settings, `name2`, each with the name of the setting it stands for.
-pub const SECOND_NAMES: [(&str, &str); 16] = [
+pub const SECOND_NAMES: [(&str, &str); 17] = [
+    // Not FTE's: the name that uHexen2, and so our host, has for the class of the player.
+    ("cl_playerclass", "_cl_playerclass"),
     ("com_gamename", "com_protocolname"),
     ("edgefriction", "pm_edgefriction"),
     ("fs_basedir", "fs_basepath"),

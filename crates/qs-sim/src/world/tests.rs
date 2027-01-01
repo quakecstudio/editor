@@ -99,7 +99,8 @@ pub(crate) fn compile(source: &str) -> Vec<u8> {
 
 /// [`compile`]'s progs built for FTEQW, `#pragma target fte`, which holds FTE's opcodes.
 pub(crate) fn compile_for_fteqw(source: &str) -> Vec<u8> {
-    compile_files(source, qc_sema::Dialect::Fteqcc, "#pragma target fte\n").0
+    let (file, _) = compile_files(source, qc_sema::Dialect::Fteqcc, "#pragma target fte\n");
+    crate::add_engine_fields(file, quake_on(Engine::Fteqw))
 }
 
 /// [`compile`]'s progs and the source line of each statement, from the `.lno` (LNO-1); the

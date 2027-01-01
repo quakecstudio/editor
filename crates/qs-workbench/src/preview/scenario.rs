@@ -12,6 +12,7 @@ use qc_progs::{Game, GameProfile, Progs, ReadOptions};
 use qc_project::Loader;
 use qs_bots::{Bots, Weapons};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_bytes::crc::crc_block;
 use qs_commands::{Command, Outcome};
 use qs_engine::{
     Client, ClientError, LaunchError, LaunchSpec, RunRoot, RunRootError, StepKind, locate_host,
@@ -19,7 +20,7 @@ use qs_engine::{
 };
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::scenario::{Driver, HostWords, Report, Scenario, ScenarioError, Shot};
-use qs_sim::{FteStart, LoadOptions, World};
+use qs_sim::{FteStart, LoadOptions, World, add_engine_fields};
 use qs_vfs::{FteqwGame, LoadedFile, StdFs, Vfs};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -235,6 +236,8 @@ pub fn with_game<T>(
     let named = fte.as_ref().and_then(|start| start.named_program(None));
     let progs_name = vfs.server_progs(profile, &scenario.map, named.as_deref());
     let progs_bytes = read(&progs_name)?;
+    let program_crc = Some(crc_block(&progs_bytes));
+    let progs_bytes = add_engine_fields(progs_bytes, profile);
     let map = format!("maps/{}.bsp", scenario.map);
     let bsp_bytes = read(&map)?;
     let progs = Progs::read_with(&progs_bytes, ReadOptions::of(game))
@@ -268,6 +271,7 @@ pub fn with_game<T>(
         settings: host.settings,
         host_strings,
         profile,
+        program_crc,
         ..host_words.options(game)
     };
     // SCN-2.12: FTE's host starts from the manifest and the command line.

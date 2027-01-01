@@ -365,7 +365,7 @@ impl ServerCall<'_, '_, '_> {
         }
         // NET-4.5: the items.
         let items = float_to_int(self.float(ent, "items"));
-        let items = match self.progs_field(ent, "items2") {
+        let items = match self.second_items(ent) {
             Some(items2) => items | (float_to_int(items2.as_f32()) << ITEMS2_SHIFT),
             None => {
                 items | (float_to_int(self.global("serverflags").as_f32()) << SERVERFLAGS_SHIFT)
@@ -404,7 +404,7 @@ impl ServerCall<'_, '_, '_> {
             (SU_CELLS2, "ammo_cells"),
         ]
         .map(|(bit, field)| (bit, float_to_int(self.float(ent, field))));
-        let alpha = self.server.messages.alpha(ent);
+        let alpha = self.kept_alpha(ent);
         // NET-6.6: FitzQuake's high bytes and the weapon's alpha.
         if !msg.protocol().is_netquake() {
             if bits & SU_WEAPON != 0 && weaponmodel & HIGH_BYTE != 0 {

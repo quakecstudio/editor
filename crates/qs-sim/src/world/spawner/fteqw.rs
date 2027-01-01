@@ -49,6 +49,15 @@ pub(super) struct Entering {
     unknown: Vec<Vec<u8>>,
 }
 
+/// How FTE dealt with an entity that was to enter the level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::world) enum Spawning {
+    /// It had no class, or its class has no function, so it was removed.
+    Unknown,
+    /// The settings left it out, or it spawned. It may have removed itself since.
+    Known,
+}
+
 impl Spawner<'_, '_> {
     /// Reads the entity whose `{` `parser` has read into `edict`, and has it enter the level.
     pub(super) fn load_fte_entity(
@@ -61,11 +70,18 @@ impl Spawner<'_, '_> {
         // A text that ends too soon still gives the entity that it breaks off in.
         let length = self.read_entity(edict, rest).unwrap_or(rest.len());
         parser.skip(length);
-        let entity = self
+        let classname = self.class(edict);
+        let before = SpawnCounts::now(self);
+        let _spawning = self
             .enter_level(edict, parser.entity_text(), inhibit)
             .map_err(LoadError::Run)?;
         self.flush_signon().map_err(LoadError::Spawn)?;
-        Ok(entity)
+        let is_in = self.is_in_level(edict) && !classname.is_empty();
+        Ok(LoadedEntity {
+            classname,
+            edict: is_in.then_some(edict),
+            counted: SpawnCounts::now(self).since(before),
+        })
     }
 
     /// Sets `edict` from `text`, which follows a `{`: how far the entity goes, `None` when it does
@@ -78,7 +94,7 @@ impl Spawner<'_, '_> {
         let world = &mut *self.world;
         let engine = world.server.builtins.engine_mut();
         let length = engine.read_entity(&mut world.machine, self.progs, edict, text);
-        world.server.take_map_pairs();
+        world.server.take_map_music();
         world.print_engine_text();
         length
     }
@@ -90,7 +106,7 @@ impl Spawner<'_, '_> {
         edict: EdictNumber,
         text: &[u8],
         inhibit: Inhibit,
-    ) -> Result<LoadedEntity, RunError> {
+    ) -> Result<Spawning, RunError> {
         let mut entering = self.entering.take().unwrap_or_else(|| Entering {
             hooks: SpawnHooks {
                 check: self.find_function(b"CheckSpawn"),
@@ -100,18 +116,10 @@ impl Spawner<'_, '_> {
             },
             unknown: Vec::new(),
         });
-        let classname = self.class(edict);
-        let before = SpawnCounts::now(self);
-        let entered = self.follow_spawning(&mut entering, edict, text, inhibit);
+        let spawning = self.follow_spawning(&mut entering, edict, text, inhibit);
         self.entering = Some(entering);
         self.world.print_engine_text();
-        entered?;
-        let is_in = self.is_in_level(edict) && !classname.is_empty();
-        Ok(LoadedEntity {
-            classname,
-            edict: is_in.then_some(edict),
-            counted: SpawnCounts::now(self).since(before),
-        })
+        spawning
     }
 
     fn follow_spawning(
@@ -120,23 +128,23 @@ impl Spawner<'_, '_> {
         edict: EdictNumber,
         text: &[u8],
         inhibit: Inhibit,
-    ) -> Result<(), RunError> {
+    ) -> Result<Spawning, RunError> {
         let hooks = entering.hooks;
         if hooks.check.is_none() && inhibit.inhibits(self.spawnflags(edict)) {
             self.free(edict);
-            return Ok(());
+            return Ok(Spawning::Known);
         }
         if let Some(before) = hooks.before {
             self.spawn(edict, before)?;
             if !self.is_in_level(edict) {
-                return Ok(());
+                return Ok(Spawning::Known);
             }
         }
-        self.run_spawn_function(entering, edict, text)?;
-        match hooks.after {
-            Some(after) if self.is_in_level(edict) => self.spawn(edict, after),
-            Some(_) | None => Ok(()),
+        let spawning = self.run_spawn_function(entering, edict, text)?;
+        if let Some(after) = hooks.after.filter(|_| self.is_in_level(edict)) {
+            self.spawn(edict, after)?;
         }
+        Ok(spawning)
     }
 
     fn is_in_level(&self, edict: EdictNumber) -> bool {
@@ -153,12 +161,12 @@ impl Spawner<'_, '_> {
         entering: &mut Entering,
         edict: EdictNumber,
         text: &[u8],
-    ) -> Result<(), RunError> {
+    ) -> Result<Spawning, RunError> {
         let class = self.class(edict);
         if class.is_empty() {
             self.world.print("No classname\n");
             self.free(edict);
-            return Ok(());
+            return Ok(Spawning::Unknown);
         }
         self.tell_text(text);
         let prefixed = [b"spawnfunc_", class.as_slice()].concat();
@@ -171,16 +179,18 @@ impl Spawner<'_, '_> {
             let function = Slot::from_i32(function.unwrap_or(0));
             // The first parameter is in every program's globals.
             let _set = self.world.machine.set_global(first, function);
-            return self.spawn(edict, check);
+            self.spawn(edict, check)?;
+            return Ok(Spawning::Known);
         }
         if let Some(function) = function {
             self.warn_of_parameters(function);
-            return self.spawn(edict, function);
+            self.spawn(edict, function)?;
+            return Ok(Spawning::Known);
         }
         match class.as_slice() {
-            b"misc_model" | b"func_detail_illusionary" => self.become_static(edict),
+            b"misc_model" | b"func_detail_illusionary" => self.become_static(edict)?,
             b"func_detail" | b"func_detail_wall" | b"func_detail_fence" | b"func_group" => {
-                self.become_wall(edict)
+                self.become_wall(edict)?;
             }
             _ => {
                 if entering.unknown.len() < NAMED_CLASSES && !entering.unknown.contains(&class) {
@@ -191,9 +201,10 @@ impl Spawner<'_, '_> {
                     entering.unknown.push(class);
                 }
                 self.free(edict);
-                Ok(())
+                return Ok(Spawning::Unknown);
             }
         }
+        Ok(Spawning::Known)
     }
 
     /// Gives the program the entity's text, when it has a global for it.

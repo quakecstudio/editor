@@ -292,6 +292,27 @@ impl Layout {
 }
 
 impl ProgsFile {
+    /// Makes every entity `count` slots longer, and gives the first of the new slots (PROGS-13).
+    pub fn add_field_slots(&mut self, count: usize) -> u32 {
+        let first = self.entityfields.cast_unsigned();
+        let count = u32::try_from(count).unwrap_or(u32::MAX);
+        self.entityfields = first.saturating_add(count).cast_signed();
+        first
+    }
+
+    /// Adds `text` to the string table, and gives the offset that a definition names it by
+    /// (PROGS-11.1).
+    pub fn add_string(&mut self, text: &str) -> i32 {
+        // A text runs to the next NUL byte, so the last one needs its own.
+        if self.strings.last().is_some_and(|&byte| byte != 0) {
+            self.strings.push(0);
+        }
+        let offset = i32::try_from(self.strings.len()).unwrap_or(i32::MAX);
+        self.strings.extend_from_slice(text.as_bytes());
+        self.strings.push(0);
+        offset
+    }
+
     /// PROGS-22.2: qcc's order, the string table padded to [`PROGS_STRING_ALIGN`].
     fn place_in_qcc_order(
         &self,

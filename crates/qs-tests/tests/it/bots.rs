@@ -13,8 +13,8 @@
 use qs_units::{DBounds, DVec3};
 use std::rc::Rc;
 
-use qc_progs::Progs;
-use qs_bots::Bots;
+use qc_progs::{Engine, Game, GameProfile, Progs};
+use qs_bots::{Bots, Mode};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_sim::scenario::Driver;
@@ -274,4 +274,30 @@ fn a_bot_runs_up_on_the_floor_it_has() {
     let pillar = room_over(&[[-512.0, 184.0], [380.0, 416.0]]);
     let (world, _) = played(&progs, "0", &pillar);
     assert_eq!(global(&world, &progs, "pickups"), 1.0);
+}
+
+// spec BOT-3.1: with both settings on, which FTE leaves as they are, a level is coop
+#[test]
+fn coop_goes_before_deathmatch() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let compiled = qs_map_bsp::Compiler::default()
+        .compile(&room(), None)
+        .unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let mode = |coop: &str, deathmatch: &str| {
+        let settings = [("coop", coop), ("deathmatch", deathmatch)];
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::Quake, Engine::Fteqw).unwrap(),
+            settings: settings
+                .map(|(name, text)| (name.to_owned(), text.to_owned()))
+                .to_vec(),
+            ..LoadOptions::default()
+        };
+        let files = Rc::new(|_: &str| None);
+        Mode::of(&World::load(&progs, "room", &bsp, files, options).unwrap())
+    };
+    assert_eq!(mode("1", "1"), Mode::Coop);
+    assert_eq!(mode("0", "1"), Mode::Deathmatch);
+    assert_eq!(mode("0", "0"), Mode::Coop);
 }
