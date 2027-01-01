@@ -468,6 +468,7 @@ as C's conversion to a `size_t` gives on id's machine.
 - **FTEBI-16.5** `generateentitydata` gives an entity as `{`, a line `"name" "value"` for each field that is not 0, and
   `}`. The fields for one part of a vector, whose names end in `_x`, `_y` or `_z`, are not in it. The text has at most
   65535 bytes. `writetofile` writes it to an open file, and `eprint` prints it after `Entity %i:`.
+  The console shows the start of it (FTEBI-2.6).
 - **FTEBI-16.6** `parseentitydata` sets an entity's fields from such a text, from an offset on, and leaves the others as
   they are. It gives the offset after the `}`. A name that no field has, or that starts with `_`, is passed over.
   `loadfromdata` and `loadfromfile` make a new entity for each one in a text, and run nothing. They give -1 when there

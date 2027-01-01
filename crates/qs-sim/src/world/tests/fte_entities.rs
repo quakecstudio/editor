@@ -427,6 +427,20 @@ fn a_developer_sees_the_commands_of_a_program() {
     }
 }
 
+// spec FTEBI-16.5, FTEBI-2.6: the console shows the start of a long entity
+#[test]
+fn a_long_entity_is_printed_in_part() {
+    let text = printed(
+        "local entity e = respawnedict(100); local float i; e.t_name = \"abcdefgh\"; \
+         for (i = 0; i < 10; i++) e.t_name = strcat(e.t_name, e.t_name); \
+         print(\"<\"); eprint(e); print(\">\");",
+    );
+    let (_, text) = text.split_once('<').unwrap();
+    let (entity, _) = text.split_once('>').unwrap();
+    assert!(entity.starts_with("Entity 100:\n{\n"), "{entity}");
+    assert_eq!(entity.len(), 4094);
+}
+
 // spec FTEBI-16.8: the values of a function's locals, and the globals that a saved game keeps
 #[test]
 fn a_core_shows_each_kind_of_value() {

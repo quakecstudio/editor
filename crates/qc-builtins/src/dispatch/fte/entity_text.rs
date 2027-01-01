@@ -21,10 +21,9 @@ use crate::fte::files::clean_path;
 use crate::fte::value::{EntityWords, FteType, MOST_PROGRAMS, Pairs, Reading};
 use qs_bytes::cursor::Cursor;
 
-/// `sizeof(buffer)` of `PF_generateentitydata` and `PF_writetofile`.
+/// `sizeof(buffer)` of `PF_generateentitydata` and `PF_writetofile`. `PF_eprint` has more, which the
+/// console does not print.
 const ENTITY_TEXT: usize = 65536;
-/// `char *buffer = BZ_Malloc(max)` of `PF_eprint`.
-const PRINTED_ENTITY: usize = 1024 * 1024;
 /// `size` of `PF_coredump`.
 const CORE: usize = 1024 * 1024 * 8;
 /// What `drawflags` starts at.
@@ -272,7 +271,7 @@ impl Call<'_, '_, '_> {
 
     fn eprint(&mut self) -> Outcome {
         let entity = self.edict(0)?;
-        let text = self.saved(entity, PRINTED_ENTITY);
+        let text = self.saved(entity, ENTITY_TEXT);
         let heading = format!("Entity {}:\n", entity.index());
         self.engine
             .print([heading.as_bytes(), &text, b"\n"].concat());

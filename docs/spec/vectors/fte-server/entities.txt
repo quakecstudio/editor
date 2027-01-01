@@ -167,6 +167,9 @@ PR_RestoreEnt: with no opening braceparseentitydata: missing opening data
 more values
 2 3 
 -4 -2 2 3 end
+2 -2 -4 
+PF_FindString: empty string
+1 
 0 3 2 end
 0 3 2 end
 0 2 2 end
@@ -230,6 +233,7 @@ more places
 1 2 1 1 1 2 1 1 1 2 1 1 1 2 1 1 1 4 1 2 1 7 2 2
 1 7 2 2 1 7 2 2 1 7 2 2 1 7 2 2 1 7 2 2 1 7 2 1
 1 7 2 1 1 7 2 1 1 7 2 1 1 7 1 1 1 7 1 1 1 7 1 1
+0 0
 \'3000.000000 0.000000 0.000000\'
 last
 3000

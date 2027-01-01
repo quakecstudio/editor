@@ -294,6 +294,8 @@ void() more_values =
 	a.t_double = 0.5; b.t_double = 1.5; c.t_double = 0.5;
 	a.t_vector = '1 2 3'; b.t_vector = '4 5 6'; c.t_vector = '1 2 3'; c.t_vector_z = 3;
 	a.t_float = 77; b.t_float = zero; c.t_float = 77;
+	chained(findchain(t_name, pear), chain); print("\n");
+	cvar_set("developer", "1"); at(find(a, t_name, "")); cvar_set("developer", "0"); print("\n");
 	n = 0i; list = find_list(t_double, 0.5d, 12, n); listed(list, n);
 	list = find_list(t_float, 77, 2, n); listed(list, n);
 	a.t_vector_x = 0; b.t_vector = '1 2 3'; b.t_vector_x = zero; list = find_list(t_vector, '0 2 3', 3, n); listed(list, n);
@@ -356,6 +358,10 @@ void() more_places =
 		list = findradius_list([i - 12, 1, -2], 4, n); print(itos(n), " ");
 		list = findradius_list([3.5, i - 12, -2], 3, n); print(itos(n), i % 6 == 5 ? "\n" : " ");
 	}
+	// FTEBI-15.6: an entity that is put elsewhere without a link is found in neither place
+	setorigin(c, '1000 2000 0'); c.origin = '5000 2000 0';
+	list = findradius_list('5000 2000 0', 100, n); print(itos(n), " ");
+	list = findradius_list('1000 2000 0', 100, n); print(itos(n), "\n");
 	// FTEBI-15.11: without a place the entity stays
 	setorigin(a, '3000 0 0'); setorigin(b, '2000 0 0'); touchtriggers(a); print(vtos(a.origin), "\n");
 	remove(a); remove(b); remove(c);
