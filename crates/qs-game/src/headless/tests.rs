@@ -1147,6 +1147,7 @@ void() PlayerPreThink = {
     mod engine_limits;
     mod find_exit;
     mod fte_opcodes;
+    mod fte_picture;
     mod fte_sound;
     mod fte_start;
     mod goto;
