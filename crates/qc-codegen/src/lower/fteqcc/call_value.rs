@@ -21,10 +21,19 @@ pub(super) struct CallValue {
 impl CallValue {
     /// One of a simple type.
     pub(super) const fn of(etype: Etype) -> Self {
-        Self {
-            store: etype.return_store(),
-            words: etype.words(),
-        }
+        Self::with_words(etype, etype.words())
+    }
+
+    /// One of basic type `etype` in `words` words. `QCC_ClobberDef` copies a vector and a variant
+    /// by `OP_STORE_V`, a 64-bit number by `OP_STORE_I64` and any other, a struct of any size
+    /// too, by `OP_STORE_F` (FTE-18.5).
+    const fn with_words(etype: Etype, words: u32) -> Self {
+        let store = match etype {
+            Etype::Vector | Etype::Variant => Op::StoreV,
+            Etype::Int64 | Etype::Uint64 | Etype::Double => Op::StoreI64,
+            _ => Op::StoreF,
+        };
+        Self { store, words }
     }
 
     /// The store that copies it: one word of a struct, a union or an accessor type, whatever
@@ -60,10 +69,9 @@ impl Fteqcc<'_, '_> {
         }
         Some(match index.etype(ty)? {
             Etype::Void => None,
-            etype @ (Etype::Struct | Etype::Union) => Some(CallValue {
-                store: etype.return_store(),
-                words: index.struct_shape(ty)?.words,
-            }),
+            etype @ (Etype::Struct | Etype::Union) => {
+                Some(CallValue::with_words(etype, index.struct_shape(ty)?.words))
+            }
             etype => Some(CallValue::of(etype)),
         })
     }

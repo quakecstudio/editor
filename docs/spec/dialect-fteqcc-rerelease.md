@@ -977,6 +977,10 @@ name (QC-10.3), and nothing follows the name.
     itself.
   - The two `STORE_FLD` that an `OP_STORE_I64` is written as (FTEF-27.20) do not free the alias. So
     after `x = f();` of an `__int64` the next statement copies the value once more.
+  - A value stored to an array by its setter is still live when the setter is called, so the call
+    copies it, whether the program reads it again or not. An index that is still a call's value is
+    read by the store or the call, and is not copied. So `arr[f()] = x` copies nothing, and
+    `arr[f()] = g()` copies both.
   - A dropped `NOT` (FTEF-34.16) gives the alias back to the `IF` (`QCC_ForceUnFreeDef(var_a.sym)`).
     So `if (!f())` is `CALL0`, `STORE_F` of the return global to a temporary and `IF` of it.
   - The `^` emulation (FTE-19.12) frees only one of an operand's two references. So `seedval ^=
