@@ -34,6 +34,7 @@ use qc_edict::system::SystemDefs;
 use qc_progs::{Definitions, Game};
 use qc_types::{Etype, Number, NumberType, Slot, ValueType, c_int};
 use qs_bytes::atof::atof;
+use qs_bytes::integer::{strtoll, strtoull};
 
 /// `SPAWNFLAG_NOT_EASY` (EDICT-8.4), id's `WinQuake/server.h`.
 pub const EDICT_SPAWNFLAG_NOT_EASY: i32 = 256;
@@ -598,10 +599,10 @@ pub(crate) fn parse_value<H: SpawnHost>(
 /// The number of type `kind` that `text` says, as FTE's `ED_ParseEval` reads it (FTEVM-19.2).
 fn number(kind: NumberType, text: &[u8]) -> Number {
     match kind {
-        NumberType::Integer => Number::Integer(c_int(c_strtoll(text))),
-        NumberType::Uint => Number::Uint(c_int(c_strtoull(text).cast_signed()).cast_unsigned()),
-        NumberType::Int64 => Number::Int64(c_strtoll(text)),
-        NumberType::Uint64 => Number::Uint64(c_strtoull(text)),
+        NumberType::Integer => Number::Integer(c_int(strtoll(text).0)),
+        NumberType::Uint => Number::Uint(c_int(strtoull(text).0.cast_signed()).cast_unsigned()),
+        NumberType::Int64 => Number::Int64(strtoll(text).0),
+        NumberType::Uint64 => Number::Uint64(strtoull(text).0),
         NumberType::Double => Number::Double(atof(c_string(text))),
     }
 }
@@ -1038,65 +1039,6 @@ pub enum LoadError {
     Spawn(SpawnError),
     /// An error a spawn function raised (DIFF-8.1).
     Run(qc_vm::RunError),
-}
-
-/// The bases of a whole number's digits.
-const HEXADECIMAL: u32 = 16;
-const OCTAL: u32 = 8;
-const DECIMAL: u32 = 10;
-
-/// Whether a whole number's text starts with a minus sign.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sign {
-    Plus,
-    Minus,
-}
-
-/// The sign and the digits that `strtoll (s, NULL, 0)` and `strtoull (s, NULL, 0)` read in `text`:
-/// white space, a sign, then digits in base 16 after `0x`, in base 8 after `0`, else in base 10. The
-/// number stays at the most a `u128` holds, far past what either returns.
-fn c_whole_number(text: &[u8]) -> (Sign, u128) {
-    let rest = skip_c_whitespace(c_string(text));
-    let (sign, rest) = match rest.split_first() {
-        Some((&b'-', tail)) => (Sign::Minus, tail),
-        Some((&b'+', tail)) => (Sign::Plus, tail),
-        _ => (Sign::Plus, rest),
-    };
-    let (base, digits) = match rest {
-        [b'0', b'x' | b'X', tail @ ..] => (HEXADECIMAL, tail),
-        [b'0', tail @ ..] => (OCTAL, tail),
-        _ => (DECIMAL, rest),
-    };
-    let size = digits
-        .iter()
-        .map_while(|digit| char::from(*digit).to_digit(base))
-        .fold(0_u128, |size, digit| {
-            size.saturating_mul(u128::from(base))
-                .saturating_add(u128::from(digit))
-        });
-    (sign, size)
-}
-
-/// C's `strtoll (s, NULL, 0)`: a number past the range is the nearest one in it.
-fn c_strtoll(text: &[u8]) -> i64 {
-    let (sign, size) = c_whole_number(text);
-    let size = i128::try_from(size).unwrap_or(i128::MAX);
-    let (value, past) = match sign {
-        Sign::Plus => (size, i64::MAX),
-        Sign::Minus => (size.saturating_neg(), i64::MIN),
-    };
-    i64::try_from(value).unwrap_or(past)
-}
-
-/// C's `strtoull (s, NULL, 0)`: a number past the range is the largest, and a minus sign negates the
-/// number in the unsigned type.
-fn c_strtoull(text: &[u8]) -> u64 {
-    let (sign, size) = c_whole_number(text);
-    match (u64::try_from(size), sign) {
-        (Ok(value), Sign::Plus) => value,
-        (Ok(value), Sign::Minus) => value.wrapping_neg(),
-        (Err(_), _) => u64::MAX,
-    }
 }
 
 /// C `atoi` of `text`: leading whitespace, an optional sign and a run of digits, stopping at
