@@ -59,7 +59,7 @@ pub struct HostState {
     pub(super) objectives: Option<[u32; 2]>,
     /// The game's files (BUILTIN-18.52, FTEBI-11).
     pub(super) system: Host,
-    /// What outlives a program that FTEQW runs (FTEBI-7.1).
+    /// What outlives a program that FTEQW runs (FTEBI-7.6).
     pub(super) fte: FteState,
 }
 
@@ -248,7 +248,10 @@ impl World {
 
     /// Closes what the level's program has open, as its end does.
     pub fn close_program(&mut self) {
-        self.server.builtins.engine_mut().end_program(&self.machine);
+        let engine = self.server.builtins.engine_mut();
+        engine.end_program(&self.machine);
+        let printed = core::mem::take(&mut engine.console);
+        self.print(printed);
     }
 
     /// The parms the clients entered this level with, `None` in a new game, which `restart`

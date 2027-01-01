@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The files and the settings of a program in a level, and what of them the next level has.
+
+use std::rc::Rc;
+
+use qc_builtins::system::Host;
+use qc_progs::{Engine, Game, GameProfile, Progs};
+use qs_vfs::{FS_POP_PATH, FS_POP_TABLE, StdFs, Vfs};
+
+use super::clients::global_float;
+use super::vkquake::text;
+use super::{Running, compile, compile_for_fteqw, entity, ledge, quake_on, running_from};
+use crate::fixtures::folder::Folder;
+use crate::settings::Setting;
+use crate::{GameFolder, HostState, LoadOptions};
+
+const BUILTINS: &str = "\
+float(string name, float mode) fopen = #110;
+void(float file) fclose = #111;
+string(float file) fgets = #112;
+void(float file, string text) fputs = #113;
+float(string name) cvar = #45;
+string(string name) cvar_string = #448;
+float(string name) checkextension = #99;
+float(string text) strlen = #114;
+string(string a, string b) strcat = #115;
+string(string text, float start, float length) substring = #116;
+vector(string text) stov = #117;
+string(string text) strzone = #118;
+void(string text) strunzone = #119;
+float answer;
+string said;
+";
+
+/// A folder with Quake and the mod `mod`.
+fn quake(name: &str) -> Folder {
+    let files = [
+        ("id1/pak0.pak", "PACK\x0c\0\0\0\0\0\0\0"),
+        ("id1/maps.txt", "start"),
+        ("mod/pak.txt", ""),
+        ("secret.txt", "secret"),
+    ];
+    let folder = Folder::new(name, &files);
+    // The full game, which reads files in folders of its game folder.
+    let pop: Vec<u8> = FS_POP_TABLE
+        .iter()
+        .flat_map(|word| word.to_be_bytes())
+        .collect();
+    std::fs::create_dir_all(folder.path().join("id1/gfx")).unwrap();
+    std::fs::write(folder.path().join("id1").join(FS_POP_PATH), pop).unwrap();
+    folder
+}
+
+/// The files of the game in `folder` as `engine` finds them.
+fn system(folder: &Folder, engine: Engine) -> Host {
+    let words = ["-game".to_owned(), "mod".to_owned()];
+    let base = folder.path().to_string_lossy().into_owned();
+    let files = if quake_on(engine).starts_as_fte() {
+        Vfs::fteqw(StdFs, &words, &base)
+    } else {
+        Vfs::new(StdFs, &words, &base).unwrap()
+    };
+    Host::Given(Rc::new(GameFolder::new(Rc::new(files))))
+}
+
+/// A level of the game in `folder` on `engine`, after the level that `host` is of, whose
+/// `worldspawn` does `body`.
+fn level(folder: &Folder, engine: Engine, body: &str, host: Option<HostState>) -> Running {
+    let source = format!("{BUILTINS}void() worldspawn = {{ {body} }};\n");
+    let program = if quake_on(engine).starts_as_fte() {
+        compile_for_fteqw(&source)
+    } else {
+        compile(&source)
+    };
+    let options = LoadOptions {
+        profile: quake_on(engine),
+        system: Some(system(folder, engine)),
+        host,
+        ..LoadOptions::default()
+    };
+    running_from(&ledge(), program, "", Vec::new(), options)
+}
+
+/// The engines whose programs have files.
+const ENGINES: [Engine; 2] = [Engine::VkQuake, Engine::Fteqw];
+
+// spec BUILTIN-18.52, FTEBI-11.1: a program reads back in a later game the file that it wrote,
+// which is in the folder `data` of the game's own folder
+#[test]
+fn a_later_game_reads_the_file() {
+    for engine in ENGINES {
+        let folder = quake("later");
+        let write = "local float f; f = fopen(\"save.txt\", 2); fputs(f, \"kept\\n\"); fclose(f);";
+        drop(level(&folder, engine, write, None));
+        let on_disk = std::fs::read(folder.path().join("mod").join("data/save.txt")).unwrap();
+        assert_eq!(on_disk, b"kept\n");
+        let read =
+            "local float f; f = fopen(\"save.txt\", 0); said = strzone(fgets(f)); fclose(f);";
+        let run = level(&folder, engine, read, None);
+        assert_eq!(text(&run, "said"), "kept", "{engine:?}");
+    }
+}
+
+// spec BUILTIN-18.55: FRIK_FILE is answered, and a program can use each builtin that it has
+#[test]
+fn a_program_can_use_all_of_frik_file() {
+    let folder = quake("frik");
+    // No call stands in another's arguments: id's compiler writes both calls' to the same place.
+    let body = "local float f, last; local string word; local vector v; \
+        word = strcat(\"x1 2 \", \"3\"); \
+        f = fopen(\"v.txt\", 2); fputs(f, word); fclose(f); \
+        f = fopen(\"v.txt\", 0); word = fgets(f); said = strzone(word); fclose(f); \
+        last = strlen(said) - 1; word = substring(said, 1, last); v = stov(word); \
+        strunzone(said); \
+        if (checkextension(\"FRIK_FILE\")) answer = v_x + v_y * 10 + v_z * 100;";
+    let run = level(&folder, Engine::VkQuake, body, None);
+    assert_eq!(global_float(&run, "answer"), 321.0);
+}
+
+// spec BUILTIN-18.52, FTEBI-11.3: no name that a program gives leads out of the game's folders
+#[test]
+fn a_program_stays_in_the_games_folders() {
+    let outside = [
+        "../secret.txt",
+        "../../secret.txt",
+        "data/../../secret.txt",
+        "/secret.txt",
+        "//secret.txt",
+        "c:secret.txt",
+    ];
+    for engine in ENGINES {
+        let folder = quake("outside");
+        let absolute = folder.path().join("secret.txt");
+        let absolute = absolute.to_string_lossy().replace('\\', "/");
+        // FTEQCC's escape for a backslash, which id's compiler has none of.
+        let has_escape = quake_on(engine).starts_as_fte();
+        let backslash = has_escape.then_some("..\\\\secret.txt");
+        let names = outside.into_iter().chain([absolute.as_str()]);
+        for name in names.chain(backslash) {
+            for mode in 0..3 {
+                let body = format!(
+                    "answer = fopen(\"{name}\", {mode}); if (answer >= 0) {{ \
+                    fputs(answer, \"changed\"); fclose(answer); }}"
+                );
+                let run = level(&folder, engine, &body, None);
+                assert!(
+                    global_float(&run, "answer") < 0.0,
+                    "{engine:?} {name} {mode}"
+                );
+            }
+        }
+        let secret = std::fs::read(folder.path().join("secret.txt")).unwrap();
+        assert_eq!(secret, b"secret");
+        assert!(!folder.path().join("mod").join("data").exists());
+    }
+}
+
+// spec BUILTIN-18.53, FTEBI-11.7: a file left open is closed when the program ends, before the next
+// level's program starts
+#[test]
+fn a_file_left_open_is_closed_at_the_end() {
+    for engine in ENGINES {
+        let folder = quake("left-open");
+        let write = "fputs(fopen(\"left.txt\", 2), \"kept\");";
+        let mut first = level(&folder, engine, write, None);
+        let mut host = first.world.host_state();
+        first.world.end_program(&mut host);
+        let read = "said = strzone(fgets(fopen(\"left.txt\", 0)));";
+        let second = level(&folder, engine, read, Some(host));
+        assert_eq!(text(&second, "said"), "kept", "{engine:?}");
+    }
+}
+
+// spec FTEBI-11.7: the console says so of a file that was written, and not of one that was read
+#[test]
+fn ftes_console_tells_of_a_file_left_open() {
+    let folder = quake("told");
+    let body = "fopen(\"maps.txt\", 0); fputs(fopen(\"left.txt\", 2), \"kept\");";
+    let mut run = level(&folder, Engine::Fteqw, body, None);
+    run.world.shut_down_server();
+    let console = String::from_utf8_lossy(&run.world.server.console_out);
+    assert!(
+        console.contains("qc file data/left.txt was still open\n"),
+        "{console}"
+    );
+    assert!(!console.contains("maps.txt was"), "{console}");
+}
+
+// spec FTEBI-7.6: the table that outlives a map has in the next level what it was given in this one
+#[test]
+fn one_table_outlives_the_level() {
+    let folder = quake("lasting");
+    let hash = "void(float table, string name, string value) hash_add = #289;\n\
+        string(float table, string name) hash_get = #290;\n";
+    let on = |body: &str, host| {
+        let source = format!("{BUILTINS}{hash}void() worldspawn = {{ {body} }};\n");
+        let options = LoadOptions {
+            profile: quake_on(Engine::Fteqw),
+            system: Some(system(&folder, Engine::Fteqw)),
+            host,
+            ..LoadOptions::default()
+        };
+        let program = compile_for_fteqw(&source);
+        running_from(&ledge(), program, "", Vec::new(), options)
+    };
+    let mut first = on("hash_add(0, \"key\", \"value\");", None);
+    let mut host = first.world.host_state();
+    first.world.end_program(&mut host);
+    let second = on("said = strzone(hash_get(0, \"key\"));", Some(host));
+    assert_eq!(text(&second, "said"), "value");
+}
+
+// spec NAV-3.6: a copy to try moves in reads the game's files, and what it writes is lost
+#[test]
+fn a_copy_to_try_changes_no_file() {
+    let folder = quake("tried");
+    let source = format!(
+        "{BUILTINS}void() write = {{ local float f; f = fopen(\"maps.txt\", 0); \
+         if (f >= 0) answer = 1; fclose(f); \
+         f = fopen(\"tried.txt\", 2); fputs(f, \"x\"); fclose(f); }};\n\
+         void() ticker = {{ self.think = write; self.nextthink = time + 0.1; }};\n"
+    );
+    let options = LoadOptions {
+        profile: quake_on(Engine::VkQuake),
+        system: Some(system(&folder, Engine::VkQuake)),
+        ..LoadOptions::default()
+    };
+    let ticker = entity("ticker", "0 0 0", "");
+    let mut run = running_from(&ledge(), compile(&source), &ticker, Vec::new(), options);
+    let written = folder.path().join("mod/data/tried.txt");
+    let progs_bytes = run.progs.clone();
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut copy = run.world.copy_to_try();
+    for _ in 0..3 {
+        copy.frame(&progs, 0.1).unwrap();
+    }
+    assert!(!written.exists());
+    run.frames(3, 0.1).unwrap();
+    assert_eq!(global_float(&run, "answer"), 1.0);
+    assert!(written.exists());
+}
+
+// spec FTEBI-2.1, FTEBI-2.7: the settings start at FTE's values, those that Quake's server has too
+#[test]
+fn settings_start_at_ftes_values() {
+    let folder = quake("values");
+    let fte = level(&folder, Engine::Fteqw, "", None);
+    let id = level(&folder, Engine::VkQuake, "", None);
+    let text = |run: &Running, name: &str| run.world.setting_text(name).map(str::to_owned);
+    assert_eq!(text(&fte, "sv_maxvelocity").as_deref(), Some("10000"));
+    assert_eq!(text(&id, "sv_maxvelocity").as_deref(), Some("2000"));
+    assert_eq!(text(&fte, "fraglimit").as_deref(), Some(""));
+    assert_eq!(text(&id, "fraglimit").as_deref(), Some("0"));
+    assert_eq!(text(&fte, "pr_droptofloorunits").as_deref(), Some("256"));
+    assert_eq!(text(&id, "pr_droptofloorunits"), None);
+}
+
+// spec FTEBI-2.7: QuakeWorld's server under FTE tells its clients FTE's values
+#[test]
+fn a_quakeworld_servers_info_has_ftes_values() {
+    let fraglimit = |profile| {
+        let options = LoadOptions {
+            profile,
+            ..LoadOptions::default()
+        };
+        let host = HostState::at_start(Game::QuakeWorld, &options);
+        host.setting("fraglimit").map(str::to_owned)
+    };
+    let fte = GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap();
+    assert_eq!(fraglimit(fte).as_deref(), Some(""));
+    let own = GameProfile::own(Game::QuakeWorld);
+    assert_eq!(fraglimit(own).as_deref(), Some("0"));
+}
+
+// spec FTEBI-2.7: an empty `pm_edgefriction` is 2, and with an empty `pausable` a player may pause
+// but not in deathmatch; id's engine takes an empty setting for 0
+#[test]
+fn an_empty_setting_has_its_own_meaning() {
+    let folder = quake("empty");
+    let read = |engine, settings: &[(&str, &str)], setting: Setting| {
+        let mut run = level(&folder, engine, "", None);
+        let progs_bytes = run.progs.clone();
+        let progs = Progs::read(&progs_bytes).unwrap();
+        for (name, value) in settings {
+            assert!(run.world.cvar_set(&progs, name, value).unwrap());
+        }
+        run.world.call(&progs).setting(setting)
+    };
+    let fte = Engine::Fteqw;
+    assert_eq!(read(fte, &[], Setting::EdgeFriction), 2.0);
+    let set = [("edgefriction", "3")];
+    assert_eq!(read(fte, &set, Setting::EdgeFriction), 3.0);
+    assert_eq!(read(fte, &[], Setting::Pausable), 1.0);
+    let deathmatch = [("deathmatch", "1")];
+    assert_eq!(read(fte, &deathmatch, Setting::Pausable), 0.0);
+    assert_eq!(read(fte, &[], Setting::IdealPitchScale), 0.8);
+    let blank = [("edgefriction", ""), ("pausable", "")];
+    assert_eq!(read(Engine::VkQuake, &blank, Setting::EdgeFriction), 0.0);
+    assert_eq!(read(Engine::VkQuake, &blank, Setting::Pausable), 0.0);
+}

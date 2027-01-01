@@ -3088,6 +3088,7 @@ fn restart_asks_for_this_level_again() {
 mod clients;
 mod debug;
 mod engine;
+mod files;
 mod fte_scripts;
 pub(crate) mod hexen2;
 mod host;

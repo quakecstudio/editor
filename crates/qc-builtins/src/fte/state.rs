@@ -29,7 +29,7 @@ pub struct FteState {
 }
 
 impl FteState {
-    /// What outlives the program: the one table that does (FTEBI-7.1).
+    /// What outlives the program: the one table that does (FTEBI-7.6).
     #[must_use]
     pub fn lasting(&self) -> Self {
         let mut tables = self.tables.clone();

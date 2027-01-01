@@ -33,7 +33,6 @@ void(vector v1, vector mins, vector maxs, vector v2, float nomonsters, entity en
 string(string name) cvar_string = #448;
 void(entity e, string s) clientcommand = #440;
 float(string name) checkextension = #99;
-float(string name, float mode) fopen = #110;
 void(entity e, string key, string value) forceinfokey = #213;
 entity(entity e) nextent = #47;
 ";
@@ -113,7 +112,7 @@ fn go(run: &mut Running) {
 }
 
 /// The text of the string global `name`.
-fn text(run: &Running, name: &str) -> String {
+pub(super) fn text(run: &Running, name: &str) -> String {
     match global(run, name) {
         QcValue::String(text) => String::from_utf8(text).unwrap(),
         other => panic!("{name} is {other:?}"),
@@ -398,7 +397,7 @@ fn tracebox_hits_the_map() {
     assert!((at("nan") - 50.0).abs() < 0.1, "{}", at("nan"));
 }
 
-// spec BUILTIN-18.49: checkextension is 1 only for what the server does, by its protocol too
+// spec BUILTIN-18.55: checkextension is 1 only for what the server does, by its protocol too
 #[test]
 fn an_extension_is_answered_by_what_the_server_does() {
     let ask = |name: &str, protocol| {
@@ -415,10 +414,16 @@ fn an_extension_is_answered_by_what_the_server_does() {
         global_float(&run, "has") != 0.0
     };
     let [id, fitz, rmq] = PROTOCOLS;
-    for name in ["DP_QC_TRACEBOX", "FTE_QC_MULTICAST", "DP_SV_BOTCLIENT"] {
+    for name in [
+        "DP_QC_TRACEBOX",
+        "FTE_QC_MULTICAST",
+        "DP_SV_BOTCLIENT",
+        "DP_QC_WHICHPACK",
+        "FRIK_FILE",
+    ] {
         assert!(ask(name, id) && ask(name, rmq), "{name}");
     }
-    for name in ["FRIK_FILE", "DP_QC_GETSURFACE", "NO_SUCH"] {
+    for name in ["DP_QC_GETSURFACE", "NO_SUCH"] {
         assert!(!ask(name, rmq), "{name}");
     }
     assert_eq!(
@@ -429,21 +434,6 @@ fn an_extension_is_answered_by_what_the_server_does() {
         [id, fitz, rmq].map(|p| ask("DP_ENT_SCALE", p)),
         [false, false, true]
     );
-}
-
-// spec BUILTIN-18.49: a file builtin stops the game with its name instead of losing the file
-#[test]
-fn a_file_builtin_is_an_error() {
-    let mut run = server(
-        "fopen(\"a.txt\", 0);",
-        Spec {
-            clients: 0,
-            ..Spec::default()
-        },
-    );
-    run.set_raw_global("serverflags", 1.0_f32.to_bits().cast_signed());
-    let error = run.frames(1, FRAME).unwrap_err();
-    assert!(format!("{error:?}").contains("110"), "{error:?}");
 }
 
 // spec BUILTIN-18.50: infokey reads the player's own name and colours and the server's

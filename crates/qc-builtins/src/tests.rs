@@ -4102,11 +4102,11 @@ mod bodies {
         }
     }
 
-    // spec BUILTIN-18.36: fopen reads its name as a string and its mode as an integer; a file
+    // spec BUILTIN-18.52: fopen reads its name as a string and its mode as an integer; a file
     // to read that nothing wrote opens nothing, and one to write is made
-    // spec BUILTIN-18.37: fputs joins its strings and fgets reads the line back once the file
+    // spec BUILTIN-18.53: fputs joins its strings and fgets reads the line back once the file
     // is closed, 0 at the end
-    // spec BUILTIN-18.38: whichpack names the game directory of a written file, and 0 for none
+    // spec BUILTIN-18.54: whichpack names the game directory of a written file, and 0 for none
     #[test]
     fn files_write_and_read_back() {
         let (strings, offsets) =
@@ -4159,6 +4159,26 @@ mod bodies {
         );
         let (_, f) = call(&mut engine, 112, &[Err(1.0)]);
         assert_eq!(f.return_i(), 0);
+    }
+
+    // spec BUILTIN-18.56: stov reads a number from each of the first three words, a quote being a
+    // word, and gives 0 for a word that is no number or is missing
+    #[test]
+    fn stov_reads_three_words() {
+        for (text, expected) in [
+            ("1 -2.5 3e1 4", [1.0, -2.5, 30.0]),
+            ("  7\t8 // 9", [7.0, 8.0, 0.0]),
+            ("'1 2 3'", [0.0, 1.0, 2.0]),
+            ("x 5 6y", [0.0, 5.0, 6.0]),
+            ("", [0.0; 3]),
+        ] {
+            let (strings, offsets) = string_table(&[text]);
+            let mut f = Fixture::new(117, 1, strings, 0);
+            f.builtins.engine_mut().profile = vkquake();
+            f.set_parm_i(0, offsets[0]);
+            f.run_ok(ServerState::Active);
+            assert_eq!(f.return_v(), expected, "{text}");
+        }
     }
 
     // spec BUILTIN-18.9: strzone joins its arguments into a new string that strunzone frees,
