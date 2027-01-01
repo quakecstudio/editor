@@ -560,6 +560,16 @@ impl Server {
             })),
         }
     }
+
+    /// `ED_Free`'s part outside the program, for the entity that parameter 0 names: when the builtin
+    /// freed it, it leaves the map (WORLD-8.3) and has no alpha (NET-6.8).
+    fn unlink_freed(&mut self, context: &mut Context<'_, '_>) -> Result<(), RunError> {
+        let entity = EdictNumber::new(Vm::Builtin(context).parm_edict(PARM0)?);
+        if context.machine_view().edicts().is_free(entity) == Some(true) {
+            self.unlink(entity);
+        }
+        Ok(())
+    }
 }
 
 /// An `i32` bound as the float the model stores.
@@ -645,18 +655,6 @@ impl Builtins for Server {
 
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
         self.builtins.engine_string(value)
-    }
-}
-
-impl Server {
-    /// `ED_Free`'s part outside the program, for the entity that parameter 0 names: when the builtin
-    /// freed it, it leaves the map (WORLD-8.3) and has no alpha (NET-6.8).
-    fn unlink_freed(&mut self, context: &mut Context<'_, '_>) -> Result<(), RunError> {
-        let entity = EdictNumber::new(Vm::Builtin(context).parm_edict(PARM0)?);
-        if context.machine_view().edicts().is_free(entity) == Some(true) {
-            self.unlink(entity);
-        }
-        Ok(())
     }
 }
 
