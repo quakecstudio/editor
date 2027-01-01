@@ -44,7 +44,6 @@ bare-id	crates/qs-sim/src/collision/area.rs	Area::insert_at(entity)
 bare-id	crates/qs-sim/src/collision/area.rs	Area::link_of(entity)
 bare-id	crates/qs-sim/src/collision/area.rs	Area::unlink(entity)
 bare-id	crates/qs-sim/src/collision/hull.rs	HullSet::hull(index)
-bare-id	crates/qs-sim/src/physics.rs	Sound.entity
 bare-id	crates/qs-sim/src/spawn.rs	FieldDef.slot
 bare-id	crates/qs-wad/src/lib.rs	Wad::lump(index)
 bare-id	crates/qs-wav/src/lib.rs	Sound::sample(index)

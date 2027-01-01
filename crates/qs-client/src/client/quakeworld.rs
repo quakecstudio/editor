@@ -414,6 +414,11 @@ impl QuakeWorld {
         self.serverinfo.as_bytes()
     }
 
+    /// `cl.simvel`.
+    pub(super) const fn predicted_velocity(&self) -> Vec3 {
+        self.prediction.simvel
+    }
+
     /// `cl.playernum`, its slot on the server.
     #[must_use]
     pub const fn playernum(&self) -> PlayerNum {

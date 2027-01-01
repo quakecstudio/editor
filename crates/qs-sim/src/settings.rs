@@ -578,7 +578,7 @@ type Settings = &'static [(&'static str, &'static str)];
 /// The settings that FTE's host has whatever the game, each with FTE's first value (FTEBI-2.1,
 /// FTEBI-2.7). Its console, its choice of a program (FTEBI-53.2, FTEBI-53.6) and its builtins
 /// read some of them, and a program can ask for any.
-const FTE_SETTINGS: [(&str, &str); 119] = [
+const FTE_SETTINGS: [(&str, &str); 127] = [
     ("_pext_infoblobs", "0"),
     ("_pext_vrinputs", "0"),
     ("addon0", ""),
@@ -599,6 +599,7 @@ const FTE_SETTINGS: [(&str, &str); 119] = [
     ("addon15", ""),
     ("cl_rollangle", "2.0"),
     ("cl_rollspeed", "200"),
+    ("cl_staticsounds", "1"),
     ("cl_warncmd", "1"),
     ("cmd_gamecodelevel", "29"),
     ("com_parseutf8", "1"),
@@ -614,6 +615,7 @@ const FTE_SETTINGS: [(&str, &str); 119] = [
     ("hostname", "unnamed"),
     // FTE starts it with the computer's language.
     ("lang", ""),
+    ("mastervolume", "1"),
     ("maxpitch", ""),
     ("minpitch", ""),
     ("pausable", ""),
@@ -648,7 +650,13 @@ const FTE_SETTINGS: [(&str, &str); 119] = [
     ("pr_tempstringsize", "4096"),
     ("r_meshpitch", "-1"),
     ("r_meshroll", "1"),
+    ("s_doppler", "0"),
+    ("s_doppler_max", "2"),
+    ("s_doppler_min", "0.5"),
+    ("s_localvolume", "1"),
+    ("s_nominaldistance", "1000"),
     ("samelevel", ""),
+    ("snd_playbackrate", "1"),
     ("spawn", ""),
     ("sv_accelerate", "10"),
     ("sv_aim", "2"),
@@ -704,13 +712,19 @@ const FTE_SETTINGS: [(&str, &str); 119] = [
 
 /// The settings of FTE's server that it declares `CVAR_ARCHIVE` (FTEBI-8.4). It declares `sv_progs`
 /// so too. Ours is left out, because a game that the IDE starts is told its program each time.
-const FTE_SAVED: [&str; 8] = [
+const FTE_SAVED: [&str; 14] = [
+    "cl_staticsounds",
+    "mastervolume",
     "pr_ext_dp_qc_getsurface",
-    "savedgamecfg",
+    "s_doppler",
+    "s_doppler_max",
+    "s_doppler_min",
+    "s_localvolume",
     "saved1",
     "saved2",
     "saved3",
     "saved4",
+    "savedgamecfg",
     "sv_nqplayerphysics",
     "temp1",
 ];

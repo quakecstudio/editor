@@ -23,8 +23,9 @@ use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_units::Vec3;
 
+use crate::fteqw::{FteqwSoundSettings, Hearing, Playing, Voices};
 use crate::output::Output;
-use crate::sfx::{SamplePos, SfxId, SoundData, SoundTable, Width};
+use crate::sfx::{SamplePos, SfxId, SoundData, SoundRules, SoundTable, Width};
 
 /// The channels in the mixer (SND-1.1).
 pub const SND_MAX_CHANNELS: usize = 128;
@@ -135,6 +136,8 @@ pub struct Start {
     pub fvol: f32,
     /// The attenuation, 1 by default (SND-2.3).
     pub attenuation: f32,
+    /// What only FTEQW is told (SND-7).
+    pub playing: Playing,
 }
 
 /// A source of `rand ()` for the skip of SND-2.5.
@@ -154,6 +157,8 @@ pub struct Listener {
     pub right: Vec3,
     /// `listener_up`.
     pub up: Vec3,
+    /// How fast the listener moves, which only FTEQW asks for (SND-7.5).
+    pub velocity: Vec3,
 }
 
 /// Where a sound plays and how loud it starts, for [`Listener::volumes`] (SND-3).
@@ -207,6 +212,7 @@ impl Listener {
             forward: Vec3::from(forward),
             right: Vec3::from(right),
             up: Vec3::from(up),
+            velocity: Vec3::ZERO,
         }
     }
 
@@ -264,6 +270,7 @@ impl Default for Listener {
             forward: Vec3::new(1.0, 0.0, 0.0),
             right: Vec3::new(0.0, -1.0, 0.0),
             up: Vec3::new(0.0, 0.0, 1.0),
+            velocity: Vec3::ZERO,
         }
     }
 }
@@ -373,6 +380,8 @@ pub struct Mixer {
     raw: Vec<(i32, i32)>,
     /// `s_rawend`: the frame after the last streamed one.
     raw_end: i64,
+    /// FTEQW's channels, which play every sound under its rules (SND-7).
+    voices: Option<Voices>,
 }
 
 /// How a mixer is made.
@@ -388,6 +397,8 @@ pub struct MixerSpec {
     pub view_entity: SoundEntity,
     /// The settings.
     pub settings: Settings,
+    /// Whose rules the channels follow.
+    pub rules: SoundRules,
 }
 
 impl Default for MixerSpec {
@@ -399,6 +410,7 @@ impl Default for MixerSpec {
             buffer_frames: SND_BUFFER_FRAMES,
             view_entity: SoundEntity::new(1),
             settings: Settings::default(),
+            rules: SoundRules::Id,
         }
     }
 }
@@ -424,6 +436,39 @@ impl Mixer {
             messages: Vec::new(),
             raw: vec![(0, 0); SND_MAX_RAW_SAMPLES],
             raw_end: 0,
+            voices: match spec.rules {
+                SoundRules::Id => None,
+                SoundRules::Fteqw => Some(Voices::new(spec.speed)),
+            },
+        }
+    }
+
+    /// Who hears the sounds, and FTEQW's channels when it plays them.
+    const fn heard_by(&mut self) -> (Hearing<'_>, Option<&mut Voices>) {
+        let hearing = Hearing {
+            listener: &self.listener,
+            view_entity: self.view_entity,
+            volume: self.settings.volume,
+        };
+        (hearing, self.voices.as_mut())
+    }
+
+    /// The entity that the player looks from, whose sounds are in the player's head.
+    pub const fn set_view_entity(&mut self, entity: SoundEntity) {
+        self.view_entity = entity;
+    }
+
+    /// FTEQW's own settings of the sound; other engines have none.
+    pub const fn set_fteqw_settings(&mut self, settings: FteqwSoundSettings) {
+        if let Some(voices) = &mut self.voices {
+            voices.settings = settings;
+        }
+    }
+
+    /// The sounds that follow their entities go to where `places` says these are (SND-7.5).
+    pub fn follow(&mut self, places: &dyn Fn(SoundEntity) -> Option<Vec3>) {
+        if let Some(voices) = &mut self.voices {
+            voices.follow(places);
         }
     }
 
@@ -558,6 +603,9 @@ impl Mixer {
         for channel in &mut self.channels {
             *channel = Channel::default();
         }
+        if let Some(voices) = &mut self.voices {
+            voices.stop_all();
+        }
     }
 
     /// `SND_PickChannel`: the dynamic channel a sound of `entnum` on `entchannel` plays on,
@@ -631,6 +679,10 @@ impl Mixer {
         if self.settings.nosound {
             return None;
         }
+        let (hearing, voices) = self.heard_by();
+        if let Some(voices) = voices {
+            return voices.start(table, rand, hearing, start);
+        }
         let Start {
             entnum,
             entchannel,
@@ -638,6 +690,7 @@ impl Mixer {
             origin,
             fvol,
             attenuation,
+            playing: _,
         } = start;
         let vol = float_to_int(fvol * CHANNEL_VOLUME_SCALE);
         let index = self.pick_channel(entnum, entchannel)?;
@@ -693,6 +746,10 @@ impl Mixer {
     /// `S_StopSound (entnum, entchannel)`: the first of the channels 0 to
     /// `SND_MAX_DYNAMIC_CHANNELS - 1` started on that entity and channel stops (SND-2.6).
     pub fn stop_sound(&mut self, entnum: SoundEntity, entchannel: i32) {
+        if let Some(voices) = &mut self.voices {
+            voices.stop(entnum, entchannel);
+            return;
+        }
         for channel in self.channels.iter_mut().take(SND_MAX_DYNAMIC_CHANNELS) {
             if channel.entnum == entnum && channel.entchannel == entchannel {
                 channel.end = 0;
@@ -705,6 +762,10 @@ impl Mixer {
     /// Hexen II's `S_UpdateSoundPos (entnum, entchannel, origin)`: the first dynamic channel,
     /// from `NUM_AMBIENTS`, started on that entity and channel moves to `origin` (H2-18.14).
     pub fn update_sound_pos(&mut self, entnum: SoundEntity, entchannel: i32, origin: Vec3) {
+        if let Some(voices) = &mut self.voices {
+            voices.move_to(entnum, entchannel, origin);
+            return;
+        }
         let dynamic = self
             .channels
             .iter_mut()
@@ -734,13 +795,18 @@ impl Mixer {
                 .push(format!("S_LocalSound: can't cache {name}"));
             return None;
         };
-        let start = Start {
-            entnum: self.view_entity,
-            entchannel: -1,
-            sfx: id,
-            origin: Vec3::ZERO,
-            fvol: 1.0,
-            attenuation: 1.0,
+        let start = if self.voices.is_some() {
+            Voices::local(id, &self.listener)
+        } else {
+            Start {
+                entnum: self.view_entity,
+                entchannel: -1,
+                sfx: id,
+                origin: Vec3::ZERO,
+                fvol: 1.0,
+                attenuation: 1.0,
+                playing: Playing::default(),
+            }
         };
         self.start_sound(table, rand, start)
     }
@@ -756,6 +822,16 @@ impl Mixer {
         vol: f32,
         attenuation: f32,
     ) -> Option<usize> {
+        let (hearing, voices) = self.heard_by();
+        if let Some(voices) = voices {
+            table.load(sfx);
+            table
+                .data(sfx)
+                .filter(|_| voices.settings.map_volume >= 0.0)?;
+            let loudness = vol / CHANNEL_VOLUME_SCALE;
+            let attenuation = attenuation / SND_STATIC_ATTENUATION_DIVISOR;
+            return Some(voices.add_static(hearing, (sfx, origin), (loudness, attenuation)));
+        }
         if self.total_channels == SND_MAX_CHANNELS {
             self.messages
                 .push("total_channels == MAX_CHANNELS".to_owned());
@@ -790,6 +866,13 @@ impl Mixer {
     /// `S_UpdateAmbientSounds`: the ambient channels follow the listener's leaf (SND-4.3);
     /// `frametime` is `host_frametime`.
     fn update_ambients(&mut self, leaf: ListenerLeaf, frametime: f64) {
+        let leaf = match leaf {
+            // FTEQW lets the sounds fade there.
+            ListenerLeaf::NoWorld | ListenerLeaf::Outside if self.voices.is_some() => {
+                ListenerLeaf::In([0; SND_NUM_AMBIENTS])
+            }
+            ListenerLeaf::NoWorld | ListenerLeaf::Outside | ListenerLeaf::In(_) => leaf,
+        };
         let levels = match leaf {
             ListenerLeaf::NoWorld => return,
             ListenerLeaf::In(levels) if self.settings.ambient_level != 0.0 => levels,
@@ -844,6 +927,13 @@ impl Mixer {
     ) {
         self.listener = listener;
         self.update_ambients(leaf, frametime);
+        if self.voices.is_some() {
+            let mut sounds = [(None, 0); SND_NUM_AMBIENTS];
+            for (channel, sound) in self.channels.iter_mut().zip(&mut sounds) {
+                *sound = (channel.sfx.take(), channel.master_vol);
+            }
+            self.update_voices(sounds);
+        }
         let mut combine: Option<usize> = None;
         for i in SND_NUM_AMBIENTS..self.total_channels {
             let Some(mut channel) = self.channels.get(i).copied() else {
@@ -893,6 +983,15 @@ impl Mixer {
         let played = double_to_int(self.elapsed * f64::from(self.speed));
         self.sound_time = i64::from(played.max(0));
         self.mix(table, output);
+    }
+
+    /// FTEQW's channels for this frame, `sounds` being those of the surroundings.
+    fn update_voices(&mut self, sounds: [(Option<SfxId>, i32); SND_NUM_AMBIENTS]) {
+        let (hearing, voices) = self.heard_by();
+        if let Some(voices) = voices {
+            voices.surround(sounds, hearing);
+            voices.update(hearing);
+        }
     }
 
     /// `S_Update_`: paints from `paintedtime` to `soundtime + mixahead`, at most the buffer
@@ -992,6 +1091,10 @@ impl Mixer {
                     }
                     i = i.saturating_add(1);
                 }
+            }
+            // SND-7.4: FTEQW's channels have `volume` in them already.
+            if let Some(voices) = &mut self.voices {
+                voices.paint(table, &mut music);
             }
             // SND-5.4: `(sum * snd_vol) >> 8`, clamped to 16 bits; SND-5.10: a mono output
             // takes the left sum alone.

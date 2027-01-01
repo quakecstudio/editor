@@ -441,6 +441,8 @@ impl ServerCall<'_, '_, '_> {
         if !slot.message.is_empty() {
             slot.send_message();
         }
+        // FTEBI-25.13: what may be lost is, before the client is in the game.
+        slot.datagram.clear();
     }
 
     // ---- each frame (NET-1, NET-3, NET-4) ----

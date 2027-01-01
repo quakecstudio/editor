@@ -15,6 +15,7 @@
 //! `qc-builtins` checks the call and counts its bytes; a `mirror_` function here then writes them.
 
 use qc_builtins::engine_state::Precache;
+use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
@@ -47,7 +48,7 @@ const SOUND_SLACK: usize = 16;
 /// What `SV_StartSound` is given.
 #[derive(Clone, Debug)]
 pub(crate) struct SoundStart {
-    pub(crate) entity: usize,
+    pub(crate) entity: EdictNumber,
     pub(crate) channel: i32,
     pub(crate) sample: Vec<u8>,
     /// 0 to 255.
@@ -205,7 +206,7 @@ impl ServerCall<'_, '_, '_> {
     /// The sound that the program's call of `sound` asks for.
     pub(crate) fn called_sound(&self) -> SoundStart {
         SoundStart {
-            entity: self.edict_of(self.vm.parm_raw(PARM0)),
+            entity: EdictNumber::new(self.edict_of(self.vm.parm_raw(PARM0))),
             channel: float_to_int(self.vm.parm_float(PARM1)),
             sample: self.string_text(self.vm.parm_raw(PARM2)),
             // BUILTIN-18.41: vkQuake plays a louder sound at 255; the others refuse it.
@@ -263,6 +264,7 @@ impl ServerCall<'_, '_, '_> {
             volume,
             attenuation,
         } = *sound;
+        let ent = ent.index();
         let name = String::from_utf8_lossy(sample).into_owned();
         let Some(sound_num) = self
             .server

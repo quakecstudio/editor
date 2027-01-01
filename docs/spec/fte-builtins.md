@@ -860,6 +860,7 @@ has clients of the game's own kind only, so it writes a message once.
   Moving right takes the choice, which sets the client's `impulse`. The client does not move.
 - **FTEBI-25.13** In a program of Quake's, what `ClientConnect` and `PutClientInServer` send to the client that comes in
   reaches it, after the names, the light styles and the counts of the level. id's server drops it there (NET-2.4).
+  What may be lost (FTEBI-25.6) does not reach it.
 
 ## FTEBI-26 Sounds
 

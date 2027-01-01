@@ -21,6 +21,7 @@ use qs_sim::protocol::{
     SU_WEAPONFRAME2, SVC_SPAWNBASELINE2, SVC_SPAWNSTATIC2, SVC_SPAWNSTATICSOUND2, THIRD_SHIFT,
     U_ALPHA, U_EXTEND1, U_EXTEND2, U_FRAME2, U_LERPFINISH, U_MODEL2, U_SCALE, U_TRANS,
 };
+use qs_sound::Playing;
 use qs_units::{Axis, Vec3};
 
 use crate::client::error::ParseError;
@@ -259,8 +260,11 @@ impl Client {
                     self.set_light_style(i, r.string())?;
                 }
                 SVC_SOUND => {
-                    let sound = self.parse_sound(&mut r)?;
-                    events.push(Event::Sound(sound));
+                    let sound = match self.fteqw {
+                        Some(_) => self.read_sound(&mut r)?,
+                        None => self.parse_sound(&mut r)?,
+                    };
+                    events.push(self.started(sound));
                 }
                 SVC_STOPSOUND => {
                     let i = r.short();
@@ -831,6 +835,7 @@ impl Client {
             origin,
             volume: double_to_float(f64::from(volume) / SOUND_VOLUME_FULL),
             attenuation,
+            playing: Playing::default(),
         })
     }
 }

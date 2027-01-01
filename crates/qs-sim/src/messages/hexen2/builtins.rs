@@ -71,6 +71,7 @@ impl ServerCall<'_, '_, '_> {
             volume,
             attenuation,
         } = *sound;
+        let ent = ent.index();
         if sample.eq_ignore_ascii_case(H2_NULL_SOUND) {
             self.hexen2_channel_sound(ent, channel, ChannelSound::Stop);
             return;

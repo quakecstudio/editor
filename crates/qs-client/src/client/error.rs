@@ -20,6 +20,8 @@ pub enum ParseError {
     Version(i32),
     /// `CL_ParseStartSoundPacket: <n> > MAX_SOUNDS` (CLIENT-9.7).
     SoundNumber(i32),
+    /// `CL_ParseStaticSound: unsupported flags & <n>` of FTE's (FTEBI-26.8).
+    StaticSoundFlags(i32),
     /// `Bad maxclients (<n>) from server`.
     MaxClients(i32),
     /// `Server sent too many model precaches` or sound precaches.
@@ -82,6 +84,9 @@ impl core::fmt::Display for ParseError {
             }
             Self::Version(v) => write!(f, "Server returned version {v}, not 15 or 666 or 999"),
             Self::SoundNumber(n) => write!(f, "CL_ParseStartSoundPacket: {n} > MAX_SOUNDS"),
+            Self::StaticSoundFlags(n) => {
+                write!(f, "CL_ParseStaticSound: unsupported flags & {n:x}")
+            }
             Self::MaxClients(n) => write!(f, "Bad maxclients ({n}) from server"),
             Self::TooManyPrecaches => write!(f, "Server sent too many precaches"),
             Self::ModelNotFound(name) => write!(f, "Model {name} not found"),

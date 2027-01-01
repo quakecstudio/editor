@@ -1005,6 +1005,7 @@ impl ServerCall<'_, '_, '_> {
             volume,
             attenuation,
         } = *sound;
+        let ent = ent.index();
         let name = String::from_utf8_lossy(sample).into_owned();
         let sound_num = self
             .server

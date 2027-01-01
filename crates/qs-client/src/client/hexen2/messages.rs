@@ -44,6 +44,7 @@ use qs_sim::protocol::hexen2::{
     SVC_SKYBOX, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT, SVC_TOGGLE_STATBAR, SVC_UPDATE_INV,
     SVC_UPDATE_KINGOFHILL, SVC_UPDATECLASS,
 };
+use qs_sound::Playing;
 use qs_units::{Axis, Vec3};
 
 /// `MAX_SOUNDS_OLD`, what `SND_OVERFLOW` adds (H2-18.6).
@@ -190,7 +191,7 @@ impl Client {
                 }
                 SVC_SOUND => {
                     if let Some(sound) = self.parse_sound_hexen2(&mut r)? {
-                        events.push(Event::Sound(sound));
+                        events.push(self.started(sound));
                     }
                 }
                 SVC_SOUND_UPDATE_POS => {
@@ -634,6 +635,7 @@ impl Client {
             origin,
             volume: double_to_float(f64::from(volume) / SOUND_VOLUME_FULL),
             attenuation,
+            playing: Playing::default(),
         }))
     }
 }

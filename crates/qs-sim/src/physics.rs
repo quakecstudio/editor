@@ -847,7 +847,7 @@ impl ServerCall<'_, '_, '_> {
             return Ok(());
         }
         let start = SoundStart {
-            entity,
+            entity: EdictNumber::new(entity),
             channel: 0,
             sample: sample.into_bytes(),
             volume: DEFAULT_SOUND_PACKET_VOLUME,

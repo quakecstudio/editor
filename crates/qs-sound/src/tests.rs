@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use qs_units::Vec3;
 
 use crate::{
-    Ambient, Listener, ListenerLeaf, Loaded, LoopPaint, Mixer, MixerSpec, Random, Reader,
+    Ambient, Listener, ListenerLeaf, Loaded, LoopPaint, Mixer, MixerSpec, Playing, Random, Reader,
     SND_FIRST_STATIC, SND_MAX_CHANNELS, SND_MAX_DYNAMIC_CHANNELS, SND_MAX_NAME, SND_MAX_SFX,
     SND_NUM_AMBIENTS, SamplePos, SfxId, SoundData, SoundEntity, SoundError, SoundTable, Start,
     Width, track_files,
@@ -111,6 +111,7 @@ fn start(entnum: i32, entchannel: i32, sfx: SfxId, origin: [f32; 3]) -> Start {
         origin: Vec3::from(origin),
         fvol: 1.0,
         attenuation: 1.0,
+        playing: Playing::default(),
     }
 }
 

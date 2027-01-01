@@ -4,6 +4,7 @@
 //! What a message told the client that someone else acts on.
 
 use qc_edict::SoundEntity;
+use qs_sound::Playing;
 use qs_units::Vec3;
 
 /// A sound the client wants started, as `S_StartSound` is called (CLIENT-4.1, CLIENT-6.1).
@@ -21,6 +22,8 @@ pub struct SoundStart {
     pub volume: f32,
     /// Its attenuation.
     pub attenuation: f32,
+    /// What only FTE's server says of it (FTEBI-26.4).
+    pub playing: Playing,
 }
 
 /// Which sound a [`SoundStart`] names.

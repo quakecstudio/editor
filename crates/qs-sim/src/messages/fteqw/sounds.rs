@@ -362,7 +362,7 @@ impl ServerCall<'_, '_, '_> {
         sound: &SoundStart,
     ) -> Result<(), RunError> {
         self.sound_of_entity(Start {
-            entity: sound.entity,
+            entity: sound.entity.index(),
             channel: sound.channel,
             sample: Some(&sound.sample),
             volume: sound.volume,
