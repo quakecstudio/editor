@@ -263,7 +263,7 @@ impl ServerCall<'_, '_, '_> {
             pm.origin.map(|o| o - PMOVE_REACH),
             pm.origin.map(|o| o + PMOVE_REACH),
         );
-        self.add_links_to_pmove(0, player, reach, &mut pm.physents)
+        self.add_links_to_pmove(player, reach, &mut pm.physents)
             .map_err(|e| self.error(e))?;
         pm.player_move().map_err(|e| self.error(e))?;
         let pmove = self.server.quakeworld.pmove.after(&pm);
@@ -286,19 +286,17 @@ impl ServerCall<'_, '_, '_> {
         })
     }
 
-    /// `AddLinksToPmove` (QW-11.3): the solid entities linked in area node `node` and below
-    /// whose bounds meet `(mins, maxs)`, but the player and what it owns, as physents, up to
+    /// `AddLinksToPmove` (QW-11.3): the solid entities linked where their bounds meet
+    /// `reach`, but the player and what it owns, as physents, up to
     /// [`MAX_PHYSENTS`].
     fn add_links_to_pmove(
         &self,
-        node: usize,
         player: usize,
-        bounds: Bounds,
+        reach: Bounds,
         physents: &mut Vec<PhysEnt>,
     ) -> Result<(), CollisionError> {
-        let (mins, maxs) = (bounds.mins(), bounds.maxs());
-        let area = self.server.collision.area();
-        for &check in area.listed(node, false) {
+        let (mins, maxs) = (reach.mins(), reach.maxs());
+        for check in self.server.collision.linked_near(reach) {
             let Some(body) = self.body(check) else {
                 continue;
             };
@@ -332,15 +330,6 @@ impl ServerCall<'_, '_, '_> {
                 shape,
                 info: check,
             });
-        }
-        // "recurse down both sides"
-        if let Some((axis, dist, [front, back])) = area.split(node) {
-            if maxs.get().get(axis).is_some_and(|&m| m > dist) {
-                self.add_links_to_pmove(front, player, bounds, physents)?;
-            }
-            if mins.get().get(axis).is_some_and(|&m| m < dist) {
-                self.add_links_to_pmove(back, player, bounds, physents)?;
-            }
         }
         Ok(())
     }

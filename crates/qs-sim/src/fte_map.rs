@@ -77,10 +77,8 @@ impl ServerCall<'_, '_, '_> {
         let moved = world_move(self, line, MoveFlags::of_program(flags), mover)
             .map_err(|error| self.error(error))?;
         // `World_ClipToLinks`, for a move that only asks what it meets.
-        let mut before = 0;
-        for met in moved.chained {
+        for (met, before) in moved.chained {
             self.set_entity(met, "chain", before);
-            before = met;
         }
         self.set_impact_globals(&moved.impact);
         Ok(())

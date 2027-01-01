@@ -8,7 +8,9 @@ use qc_progs::{Engine, Progs};
 use qs_bsp::{BSP_HEADNODE_SLOTS, BspVersion, ClipNode};
 
 use super::host::on_fteqw;
-use super::{Running, compile_for_fteqw, entity, quake_on, running_from, running_on};
+use super::{
+    PLAYER_SIZE, Running, bsp_file, compile_for_fteqw, entity, quake_on, running_from, running_on,
+};
 use crate::collision::surfaces::tests::{Floor, Painted};
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, node, plane};
 use crate::{ClientId, LoadOptions, UserCmd};
@@ -151,6 +153,52 @@ fn a_player_walks_through_half_lifes_map() {
         "on the floor of the passage: {z}"
     );
     assert!(lowest >= STEP, "{lowest}");
+}
+
+// spec FTEBI-21.14: a player is as deep in a brush model that is a liquid as in the map's own,
+// and a ladder is no liquid
+#[test]
+fn a_player_swims_in_a_brush_model() {
+    // A tank 200 deep whose surface is at its origin.
+    let tank = MapSpec {
+        planes: vec![plane([0.0, 0.0, 1.0], 0.0, 2)],
+        nodes: vec![node(0, [-2, -1])],
+        clipnodes: vec![ClipNode {
+            planenum: 0,
+            children: [CONTENTS_EMPTY, CONTENTS_SOLID],
+        }],
+        ..MapSpec::default()
+    };
+    let tank = bsp_file(&tank, [-64.0, -64.0, -200.0], [64.0, 64.0, 0.0]);
+    let water = |surface: f32, skin: i32| {
+        let program = compile_for_fteqw(&format!(
+            "void() worldspawn = {{ precache_model(\"maps/b_tank.bsp\"); }};\n\
+             void() tank = {{ self.solid = 4; self.movetype = 7; self.skin = {skin}; \
+             setmodel(self, \"maps/b_tank.bsp\"); setorigin(self, self.origin); }};\n\
+             void() PutClientInServer = {{ self.health = 100; self.solid = 3; self.movetype = 3; \
+             self.view_ofs = '0 0 22'; {PLAYER_SIZE} setorigin(self, '0 0 100'); }};\n"
+        ));
+        let options = LoadOptions {
+            profile: quake_on(Engine::Fteqw),
+            ..LoadOptions::default()
+        };
+        let files = vec![("maps/b_tank.bsp".to_owned(), tank.clone())];
+        let entities = entity("tank", &format!("0 0 {surface}"), "");
+        let mut run = running_from(&MapSpec::default(), program, &entities, files, options);
+        run.connect();
+        run.world.set_command(ClientId::FIRST, UserCmd::default());
+        run.frames(1, 0.01).unwrap();
+        ["waterlevel", "watertype"].map(|field| run.world.float(1, field))
+    };
+    // The feet are at 76, the waist at 104 and the eyes at 122.
+    for (surface, level) in [(70.0, 0.0), (90.0, 1.0), (113.0, 2.0), (140.0, 3.0)] {
+        let kind = if level > 0.0 { -3.0 } else { -1.0 };
+        assert_eq!(water(surface, -3), [level, kind], "{surface}");
+    }
+    assert_eq!(water(140.0, -4), [3.0, -4.0]);
+    assert_eq!(water(140.0, -5), [3.0, -5.0]);
+    assert_eq!(water(140.0, -6), [3.0, -6.0]);
+    assert_eq!(water(140.0, -16), [0.0, -1.0]);
 }
 
 /// A level of `version` that FTE runs, whose `ticker` runs `calls`.

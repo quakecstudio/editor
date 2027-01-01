@@ -27,7 +27,7 @@ use qc_vm::{ErrorKind, RunError};
 use qs_units::{Axis, Vec3};
 
 use self::motion::STEP_HEIGHT;
-use crate::collision::{CONTENTS_WATER, MoveKind, Solid, Trace, test_entity_position};
+use crate::collision::{MoveKind, Solid, Trace, liquid_at, test_entity_position};
 use crate::physics::rules::Flight;
 use crate::physics::{BLOCKED_STUCK, BLOCKED_WALL, FLOOR_NORMAL, MoveType};
 use crate::protocol::Protocol;
@@ -660,20 +660,16 @@ impl ServerCall<'_, '_, '_> {
         let maxs = self.vector(ent, "maxs");
         self.set_float(ent, "waterlevel", 0.0);
         self.set_float(ent, "watertype", -1.0);
-        let contents = |call: &Self, h: f32| {
-            call.server
-                .collision
-                .point_contents(Vec3::new(x, y, z + h))
-                .map_err(|e| call.error(e))
+        let liquid = |call: &Self, h: f32| {
+            liquid_at(call, Vec3::new(x, y, z + h)).map_err(|e| call.error(e))
         };
-        let feet = contents(self, mins.z() + 1.0)?;
-        if feet <= CONTENTS_WATER {
+        if let Some(feet) = liquid(self, mins.z() + 1.0)? {
             self.set_float(ent, "watertype", int_to_float(feet));
             self.set_float(ent, "waterlevel", WATER_TO_FEET);
-            if contents(self, (mins.z() + maxs.z()) * HALF)? <= CONTENTS_WATER {
+            if liquid(self, (mins.z() + maxs.z()) * HALF)?.is_some() {
                 self.set_float(ent, "waterlevel", WATER_TO_WAIST);
                 let eyes = self.vector(ent, "view_ofs").z();
-                if contents(self, eyes)? <= CONTENTS_WATER {
+                if liquid(self, eyes)?.is_some() {
                     self.set_float(ent, "waterlevel", WATER_TO_EYES);
                 }
             }

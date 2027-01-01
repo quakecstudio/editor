@@ -37,7 +37,7 @@ pub use area::{
     link_edict, sv_move, test_entity_position,
 };
 pub use fte_move::FteBody;
-pub(crate) use fte_move::{MoveFlags, all_contents, world_move};
+pub(crate) use fte_move::{MoveFlags, all_contents, liquid_at, world_move};
 pub(crate) use fte_trace::Impact;
 pub use hull::{
     BoxHull, BrushModel, CONTENTS_CURRENT_0, CONTENTS_CURRENT_DOWN, CONTENTS_EMPTY, CONTENTS_SOLID,
@@ -473,6 +473,15 @@ impl Collision {
         match &mut self.fte {
             Some(fte) => fte.grid.unlink(n),
             None => self.area.unlink(n),
+        }
+    }
+
+    /// The entities linked where `reach` may meet them, in the order that the engine looks at
+    /// them: id's area nodes (WORLD-5.2), or FTE's grid (FTEBI-21.6).
+    pub(crate) fn linked_near(&self, reach: Bounds) -> Vec<usize> {
+        match &self.fte {
+            Some(fte) => fte.grid.near(reach),
+            None => self.area.solids_near(0, reach),
         }
     }
 

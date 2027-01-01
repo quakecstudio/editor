@@ -224,6 +224,21 @@ impl Area {
         items.get(at.saturating_add(1)).copied()
     }
 
+    /// The solids listed in `node` and below it on each side that `reach` goes past, the front
+    /// first.
+    pub(super) fn solids_near(&self, node: usize, reach: Bounds) -> Vec<usize> {
+        let mut found = self.listed(node, false).to_vec();
+        if let Some((axis, dist, [front, back])) = self.nodes.get(node).and_then(|n| n.split) {
+            if axis.of(reach.maxs()) > dist {
+                found.extend(self.solids_near(front, reach));
+            }
+            if axis.of(reach.mins()) < dist {
+                found.extend(self.solids_near(back, reach));
+            }
+        }
+        found
+    }
+
     fn contains(&self, node: usize, list: List, entity: usize) -> bool {
         self.listed(node, list == List::Triggers).contains(&entity)
     }

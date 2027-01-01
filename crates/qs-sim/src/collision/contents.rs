@@ -149,6 +149,18 @@ impl Contents {
             .fold(0, |bits, (place, _)| bits | (1 << place))
     }
 
+    /// What a player in it swims in, by id's number (FTEBI-21.14).
+    pub(crate) fn liquid(self) -> Option<i32> {
+        let liquids = [
+            (Self::LAVA, CONTENTS_LAVA),
+            (Self::SLIME, CONTENTS_SLIME),
+            (Self::WATER, CONTENTS_WATER),
+            (Self::SKY, CONTENTS_SKY),
+        ];
+        let found = liquids.into_iter().find(|(part, _)| self.meets(*part));
+        found.map(|(_, number)| number)
+    }
+
     /// The one number a program of Quake's knows the contents by, as `PF_pointcontents` gives it.
     pub(crate) fn quake(self) -> i32 {
         let known = [

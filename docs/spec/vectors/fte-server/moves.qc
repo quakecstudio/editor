@@ -202,6 +202,16 @@ void() shapes =
 .float impulse, hull;
 .entity chain;
 
+// What a move meets, in a chain.
+void(vector a, vector b) chained =
+{
+	local entity e;
+	box.chain = other_box.chain = world;
+	line(a, b, 128, world);
+	for (e = trace_ent; e; e = e.chain)
+		print(who(e), "\n");
+};
+
 void() kinds =
 {
 	local entity e;
@@ -231,9 +241,9 @@ void() kinds =
 	// spec FTEBI-21.10: the map alone
 	line('100 100 24', '600 100 24', 3, world);
 	// spec FTEBI-21.13: what a move meets, in a chain
-	line('100 100 24', '400 100 24', 128, world);
-	for (e = trace_ent; e; e = e.chain)
-		print(who(e), "\n");
+	chained('100 100 24', '400 100 24'); chained('400 100 24', '100 100 24');
+	// spec FTEBI-21.13: and one that starts in something, which is chained to though it has no chain
+	chained('200 100 24', '400 100 24'); chained('260 100 24', '100 100 24');
 	// spec FTEBI-21.9: the contents that stop a mover
 	e = spawn(); e.hitcontentsmaski = 32;
 	line('64 450 100', '64 450 -100', 0, e); line('100 100 24', '600 100 24', 0, e);

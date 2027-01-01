@@ -24,7 +24,7 @@ use super::fte_trace::{Hole, Impact, Movement, Obstacle, Place};
 use super::grid::{Grid, GridList};
 use super::solids::{MoverShape, Solids};
 use super::surfaces::{Shape, Surfaces};
-use super::{Body, CollisionError, Host, Solid, Trace, whole};
+use super::{Body, CONTENTS_WATER, CollisionError, Host, Solid, Trace, whole};
 
 /// `FL_FINDABLE_NONSOLID`: what may be found though it is not solid.
 const FL_FINDABLE_NONSOLID: i32 = 1 << 14;
@@ -225,9 +225,9 @@ impl From<MoveKind> for MoveFlags {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Moved {
     pub(crate) impact: Impact,
-    /// The entities that it met, for a move that only asks for them. Each one's `chain` is to name
-    /// the one before it.
-    pub(crate) chained: Vec<usize>,
+    /// Each entity that it met and the one that its `chain` is to name, for a move that only asks
+    /// for them.
+    pub(crate) chained: Vec<(usize, usize)>,
 }
 
 /// An entity that may stop a move, or the one that moves.
@@ -671,7 +671,7 @@ impl<H: Host + ?Sized> MoveClip<'_, H> {
         let before = impact.trace;
         if met.trace.fraction < before.fraction {
             if self.flags.has(MoveFlags::CHAIN) {
-                self.moved.chained.push(number);
+                self.moved.chained.push((number, before.ent.unwrap_or(0)));
                 impact.trace.ent = Some(number);
                 return;
             }
@@ -724,4 +724,18 @@ pub(crate) fn all_contents<H: Host + ?Sized>(
         }
     }
     Ok(contents)
+}
+
+/// What a player swims in at `point`: the map's liquid, a brush model's too for FTE, or nothing
+/// (PHYS-8.4, FTEBI-21.14).
+pub(crate) fn liquid_at<H: Host + ?Sized>(
+    host: &H,
+    point: Vec3,
+) -> Result<Option<i32>, CollisionError> {
+    let collision = host.collision();
+    if collision.fte.is_some() {
+        return Ok(all_contents(host, point)?.liquid());
+    }
+    let contents = collision.point_contents(point)?;
+    Ok((contents <= CONTENTS_WATER).then_some(contents))
 }
