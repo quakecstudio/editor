@@ -28,7 +28,7 @@ use crate::system::{
 use crate::{
     Allocation, EDICT_FREED_NEXTTHINK, EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EDICT_SYS_FIELDS_END,
     EDICT_SYS_GLOBALS_END, EdictError, EdictEvent, EdictLayout, EdictStore, LayoutError,
-    QW_EDICT_MAX_FIELDS,
+    Protection, QW_EDICT_MAX_FIELDS,
 };
 use qc_progs::{Definitions, Engine, Game, GameProfile, H2_MAX_TEMP_EDICTS};
 
@@ -1895,4 +1895,86 @@ fn fte_numbers_entities_and_addresses_fields() {
             "{other}"
         );
     }
+}
+
+// ---- FTEBI-15: how FTE takes an entity ----
+
+/// A store of [`LIMIT_MAX_EDICTS`] edicts of an FTE program, `used` of them taken.
+fn fte_store(used: usize) -> EdictStore {
+    let mut store = EdictStore::new(fte_layout(), 0).unwrap();
+    while store.num_edicts() < used {
+        _ = store.alloc_fteqw(0.0).unwrap();
+    }
+    store
+}
+
+// spec FTEBI-15.1: a new entity takes the first number that is free, when it was freed in the first 2
+// seconds or more than half a second ago, and else the next number
+#[test]
+fn fte_takes_the_first_number_free_for_long_enough() {
+    let taken = |freed: f64, now: f64| {
+        let mut store = fte_store(6);
+        store
+            .set_field(EdictNumber::new(3), 1, Slot::from_i32(7))
+            .unwrap();
+        store.free(EdictNumber::new(3), freed);
+        store.free(EdictNumber::new(4), 0.0);
+        let first = store.alloc_fteqw(now).unwrap();
+        assert_eq!(store.field(first, 1), Some(Slot::ZERO));
+        assert_eq!(store.is_free(first), Some(false));
+        first.index()
+    };
+    assert_eq!(taken(1.0, 1.0), 3);
+    assert_eq!(taken(10.0, 10.5), 4);
+    assert_eq!(taken(10.0, 10.75), 3);
+    let mut store = fte_store(6);
+    store.free(EdictNumber::new(3), 10.0);
+    assert_eq!(store.alloc_fteqw(10.0), Some(EdictNumber::new(6)));
+    assert_eq!(store.num_edicts(), 7);
+}
+
+// spec FTEBI-15.1: when only the last number of all is left, it takes any that is free, and then none
+#[test]
+fn fte_leaves_the_last_number() {
+    let mut store = fte_store(LIMIT_MAX_EDICTS - 1);
+    store.free(EdictNumber::new(5), 10.0);
+    assert_eq!(store.alloc_fteqw(10.0), Some(EdictNumber::new(5)));
+    assert_eq!(store.alloc_fteqw(10.0), None);
+    assert_eq!(store.num_edicts(), LIMIT_MAX_EDICTS - 1);
+}
+
+// spec FTEBI-15.7: an entity of a number is made new, and the numbers below it that were never used
+// become free
+#[test]
+fn fte_takes_an_entity_by_its_number() {
+    let mut store = fte_store(3);
+    let (third, fifth) = (EdictNumber::new(3), EdictNumber::new(5));
+    assert_eq!(store.alloc_index(fifth), Some(fifth));
+    assert_eq!(store.num_edicts(), 6);
+    assert_eq!(store.is_free(third), Some(true));
+    assert_eq!(store.is_free(fifth), Some(false));
+    store.set_field(fifth, 1, Slot::from_i32(7)).unwrap();
+    assert_eq!(store.alloc_index(fifth), Some(fifth));
+    assert_eq!(store.field(fifth, 1), Some(Slot::ZERO));
+    assert_eq!(store.num_edicts(), 6);
+    let last = EdictNumber::new(LIMIT_MAX_EDICTS - 1);
+    assert_eq!(store.alloc_index(last), Some(last));
+    assert_eq!(store.alloc_index(EdictNumber::new(LIMIT_MAX_EDICTS)), None);
+    assert_eq!(store.alloc_index(EdictNumber::new(usize::MAX)), None);
+}
+
+// spec FTEBI-15.8: an entity is protected or open once a program has said so, and it stays so when it is
+// freed and taken again
+#[test]
+fn an_entity_stays_protected() {
+    let mut store = fte_store(3);
+    let one = EdictNumber::new(1);
+    assert_eq!(store.protection(one), None);
+    store.protect(one, Protection::ReadOnly);
+    store.free(one, 0.0);
+    assert_eq!(store.alloc_fteqw(1.0), Some(one));
+    assert_eq!(store.protection(one), Some(Protection::ReadOnly));
+    assert_eq!(store.clone().protection(one), Some(Protection::ReadOnly));
+    store.protect(one, Protection::Open);
+    assert_eq!(store.protection(one), Some(Protection::Open));
 }

@@ -20,8 +20,8 @@ mod edict;
 mod error;
 
 pub use allocate::Allocation;
-pub use edict::Clearings;
 use edict::Edict;
+pub use edict::{Clearings, Protection};
 pub use error::EdictError;
 
 use qc_progs::Game;
@@ -250,6 +250,7 @@ impl EdictStore {
                 freetime: edict.freetime,
                 alloctime: edict.alloctime,
                 clearings: edict.clearings,
+                protection: edict.protection,
                 fields: if edict.fields.is_empty() {
                     Box::default()
                 } else {
@@ -351,6 +352,22 @@ impl EdictStore {
     #[must_use]
     pub fn clearings(&self, number: EdictNumber) -> Option<Clearings> {
         self.edicts.get(number.index()).map(|edict| edict.clearings)
+    }
+
+    /// Whether the programs of FTEQW may write to edict `number`, `None` until
+    /// [`Self::protect`] says so (FTEBI-15.8).
+    #[must_use]
+    pub fn protection(&self, number: EdictNumber) -> Option<Protection> {
+        self.edicts.get(number.index())?.protection
+    }
+
+    /// Says whether the programs of FTEQW may write to edict `number` (FTEBI-15.8). An edict that
+    /// is freed and taken again stays as it is.
+    pub fn protect(&mut self, number: EdictNumber, protection: Protection) {
+        if let Some(edict) = self.edicts.get_mut(number.index()) {
+            edict.protection = Some(protection);
+            edict.changed = true;
+        }
     }
 
     /// The server time edict `number` was last freed, id's `edict_t.freetime` (EDICT-1.2).

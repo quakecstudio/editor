@@ -41,7 +41,7 @@ pub use layout::{EdictLayout, LayoutError};
 pub use new_string::ed_new_string;
 pub use number::{EdictNumber, SoundEntity};
 pub use store::{
-    Allocation, Clearings, EdictCapacity, EdictError, EdictEvent, EdictStore, Tracking,
+    Allocation, Clearings, EdictCapacity, EdictError, EdictEvent, EdictStore, Protection, Tracking,
 };
 
 /// Bytes of engine state at the start of every edict, before its field slots.
