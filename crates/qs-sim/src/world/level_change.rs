@@ -24,7 +24,7 @@ use qc_types::Slot;
 use super::hub::Hub;
 use super::quakeworld::{Cheats, KeptClients};
 use super::{LoadOptions, World, WorldError};
-use crate::clients::{ClientId, NUM_SPAWN_PARMS};
+use crate::clients::{ClientId, ClientParms, NUM_SPAWN_PARMS};
 use crate::console::LocalConsole;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::protocol::ProtocolVersion;
@@ -142,7 +142,7 @@ pub struct OpenProgram {
 pub struct SpawnParms {
     pub(super) serverflags: Slot,
     /// Each slot's parms, `None` for a slot that was not active.
-    pub(super) clients: Vec<Option<[Slot; NUM_SPAWN_PARMS]>>,
+    pub(super) clients: Vec<Option<ClientParms>>,
     /// What the game's server keeps beside the parms (QW-22.4).
     pub(super) kept: KeptLevel,
 }
@@ -191,12 +191,12 @@ impl SpawnParms {
     /// Client `id`'s `parm1` to `parm16` as floats, `None` when it was not active.
     #[must_use]
     pub fn client_parms(&self, id: ClientId) -> Option<[f32; NUM_SPAWN_PARMS]> {
-        self.slots(id).map(|parms| parms.map(Slot::as_f32))
+        self.of_client(id).map(ClientParms::floats)
     }
 
-    /// Client `id`'s parms as the progs keeps them.
-    pub(super) fn slots(&self, id: ClientId) -> Option<[Slot; NUM_SPAWN_PARMS]> {
-        self.clients.get(id.slot()).copied().flatten()
+    /// What client `id` carries.
+    pub(super) fn of_client(&self, id: ClientId) -> Option<&ClientParms> {
+        self.clients.get(id.slot())?.as_ref()
     }
 
     /// `serverflags` as a float.
@@ -314,26 +314,7 @@ impl World {
                 clients.push(None);
                 continue;
             }
-            // H2-13.3: Hexen II's runs no `SetChangeParms`, so each client keeps its parms.
-            let parms: [Slot; NUM_SPAWN_PARMS] = match call.game() {
-                Game::Hexen2 => call
-                    .server
-                    .clients
-                    .get(id)
-                    .map_or([Slot::from_i32(0); NUM_SPAWN_PARMS], |slot| {
-                        slot.spawn_parms
-                    }),
-                Game::Quake | Game::QuakeWorld => {
-                    let value = call.value_of(id.edict());
-                    call.set_global("self", Slot::from_i32(value));
-                    let change = call.global("SetChangeParms").as_i32();
-                    call.run(change).map_err(WorldError::Frame)?;
-                    core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))))
-                }
-            };
-            if let Some(slot) = call.server.clients.get_mut(id) {
-                slot.spawn_parms = parms;
-            }
+            let parms = call.changed_parms(id).map_err(WorldError::Frame)?;
             clients.push(Some(parms));
         }
         Ok(SpawnParms {

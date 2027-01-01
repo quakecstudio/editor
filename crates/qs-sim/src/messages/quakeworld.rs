@@ -1173,7 +1173,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Slot `slot`'s userinfo, empty for a slot the world does not have.
-    pub(super) fn userinfo(&self, slot: InfoSlot) -> &InfoString {
+    pub(crate) fn userinfo(&self, slot: InfoSlot) -> &InfoString {
         self.server
             .builtins
             .engine()

@@ -20,7 +20,7 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use crate::World;
 use crate::clients::connection::{Msg, NetAdr, Phase};
 use crate::clients::{
-    ClientId, ClientSlot, Connection, Lifecycle, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
+    ClientId, ClientSlot, Connection, Lifecycle, QuakeWorldClient, Role, SlotKind,
 };
 use crate::messages::{FteClient, PRINT_HIGH};
 use crate::protocol::quakeworld::{SVC_DISCONNECT, SVC_SETINFO};
@@ -223,11 +223,8 @@ impl World {
         self.sync_client_name(id);
         self.extract_from_userinfo(progs, id)?;
         let mut call = self.call(progs);
-        let new_parms = call.global("SetNewParms").as_i32();
-        call.run(new_parms).map_err(WorldError::Frame)?;
         // `newcl->spawn_parms[i] = (&pr_global_struct->parm1)[i];`
-        let parms: [Slot; NUM_SPAWN_PARMS] =
-            core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))));
+        let parms = call.new_parms().map_err(WorldError::Frame)?;
         if let Some(client) = call.server.clients.get_mut(id) {
             client.spawn_parms = parms;
         }
@@ -788,7 +785,7 @@ impl World {
 impl ServerCall<'_, '_, '_> {
     /// `SV_SpawnSpectator` (QW-9.8): the spectator's edict at the origin with a `view_ofs` of
     /// 22 up, then at the first `info_player_start` from edict `MAX_CLIENTS - 1` on.
-    pub(super) fn spawn_spectator(&mut self, ent: usize) {
+    pub(crate) fn spawn_spectator(&mut self, ent: usize) {
         self.set_vector(ent, "origin", Vec3::ZERO);
         self.set_vector(ent, "view_ofs", Vec3::new(0.0, 0.0, SPECTATOR_VIEW_HEIGHT));
         let first = QW_LIMIT_MAX_CLIENTS.saturating_sub(1);

@@ -215,8 +215,8 @@ impl World {
         let parms = if self.server.loaded {
             ConnectParms::Saved
         } else {
-            match self.carried.as_ref().and_then(|c| c.slots(id)) {
-                Some(carried) => ConnectParms::Carried(carried),
+            match self.carried.as_ref().and_then(|c| c.of_client(id)) {
+                Some(carried) => ConnectParms::Carried(carried.clone()),
                 None => ConnectParms::New,
             }
         };
@@ -235,9 +235,10 @@ impl World {
         let Some(slot) = self.server.clients.get(id) else {
             return Ok(());
         };
-        let (name, colors, parms) = (slot.name.clone(), slot.colors, slot.spawn_parms);
+        let (name, colors, parms) = (slot.name.clone(), slot.colors, slot.spawn_parms.clone());
         let name = self.make_string(name);
         let loaded = self.server.loaded;
+        let is_ftes = self.profile().starts_as_fte();
         let mut call = self.call(progs);
         // H2-29.4: Hexen II clears the message before the entrance script, so what it writes
         // to the client is sent; Quake's spawn message clears it after (NET-2.4).
@@ -249,6 +250,9 @@ impl World {
         }
         // PHYS-10.5: a saved game's world is "fully inited allready": no spawn functions.
         if loaded {
+            if is_ftes {
+                call.restore_fte_client(id).map_err(WorldError::Frame)?;
+            }
             return call.spawn_message(id).map_err(WorldError::Frame);
         }
         let ent = id.edict();
@@ -271,10 +275,13 @@ impl World {
         if restored {
             return call.spawn_message(id).map_err(WorldError::Frame);
         }
-        call.clear_client_edict(id, name, colors);
-        for (n, parm) in (1..).zip(parms) {
-            call.set_global(&format!("parm{n}"), parm);
+        if is_ftes {
+            call.set_up_fte_client(id, name);
+            call.bring_in_fte_client(id).map_err(WorldError::Frame)?;
+            return call.spawn_message(id).map_err(WorldError::Frame);
         }
+        call.clear_client_edict(id, name, colors);
+        call.give_parms(&parms);
         call.set_time(call.clock());
         let value = call.value_of(ent);
         call.set_global("self", Slot::from_i32(value));

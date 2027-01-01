@@ -13,10 +13,9 @@ use std::collections::BTreeMap;
 
 use qc_builtins::info::InfoString;
 use qc_progs::Progs;
-use qc_types::Slot;
 
 use super::{World, WorldError};
-use crate::clients::{ClientId, ClientSlot, Lifecycle, NUM_SPAWN_PARMS};
+use crate::clients::{ClientId, ClientSlot, Lifecycle};
 use crate::console::Flow;
 use crate::user_commands::Words;
 use crate::world::{HostCommand, KeptLevel, SpawnParms};
@@ -111,15 +110,7 @@ impl World {
                 continue;
             };
             state.connection.reconnect();
-            let value = call.value_of(id.edict());
-            call.set_global("self", Slot::from_i32(value));
-            let change = call.global("SetChangeParms").as_i32();
-            call.run(change).map_err(WorldError::Frame)?;
-            let parms: [Slot; NUM_SPAWN_PARMS] =
-                core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))));
-            if let Some(slot) = call.server.clients.get_mut(id) {
-                slot.spawn_parms = parms;
-            }
+            let parms = call.changed_parms(id).map_err(WorldError::Frame)?;
             clients.push(Some(parms));
         }
         let kept = KeptClients {

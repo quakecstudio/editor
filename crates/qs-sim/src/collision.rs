@@ -492,6 +492,11 @@ impl Collision {
             .map_or(size, |map| map.hull_extent(size, asked))
     }
 
+    /// The box of the map's hull for players.
+    pub(crate) fn player_hull(&self) -> Option<Bounds> {
+        self.brushwork(1.0)?.set.hull_size(PLAYER_HULL)
+    }
+
     /// What the map has at `p`, as FTE reads it (FTEBI-21.14).
     pub(crate) fn map_contents(&self, p: Vec3) -> Result<Contents, CollisionError> {
         let Some(map) = self.brushwork(1.0) else {

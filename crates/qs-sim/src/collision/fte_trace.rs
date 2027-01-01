@@ -133,7 +133,7 @@ pub(super) fn between(from: Vec3, fraction: f32, to: Vec3) -> Vec3 {
 impl HullSet {
     /// The box that hull `index` is for; `None` for the first, which is a point's, and for one that
     /// the map does not have.
-    fn hull_size(&self, index: usize) -> Option<Bounds> {
+    pub(super) fn hull_size(&self, index: usize) -> Option<Bounds> {
         let (mins, maxs) = match (self.format(), self.version()) {
             (BspFormat::Quake, BspVersion::Valve) => {
                 let half = Vec3::from(*HALF_LIFE_HULLS.get(index.checked_sub(1)?)?);

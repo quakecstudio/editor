@@ -20,7 +20,7 @@ use qs_units::Vec3;
 use super::{World, WorldError};
 use crate::clients::connection::{Msg, NetAdr, Pace, Shown};
 use crate::clients::{
-    ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
+    ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, Phase, Role, SlotKind,
 };
 use crate::messages::PRINT_HIGH;
 use crate::player::CommandTimes;
@@ -929,13 +929,18 @@ impl World {
             .engine_mut()
             .strings
             .pr_set_string(SetString::Static(StaticBuffer::ClientName(id.info_slot())));
+        let is_ftes = self.profile().starts_as_fte();
         let mut call = self.call(progs);
-        call.clear_client_edict(id, name, 0);
-        let ent = id.edict();
-        // `val = GetEdictFieldValue(ent, "gravity"); if (val) val->_float = 1.0;`
-        call.set_progs_field(ent, "gravity", Slot::from_f32(1.0));
         let maxspeed = call.setting(Setting::MaxSpeed);
-        call.set_progs_field(ent, "maxspeed", Slot::from_f32(maxspeed));
+        if is_ftes {
+            call.set_up_fte_client(id, name);
+        } else {
+            call.clear_client_edict(id, name, 0);
+            let ent = id.edict();
+            // `val = GetEdictFieldValue(ent, "gravity"); if (val) val->_float = 1.0;`
+            call.set_progs_field(ent, "gravity", Slot::from_f32(1.0));
+            call.set_progs_field(ent, "maxspeed", Slot::from_f32(maxspeed));
+        }
         // `host_client->entgravity = 1.0;`, `host_client->maxspeed = sv_maxspeed.value;`.
         if let Some(state) =
             call.server
@@ -967,7 +972,7 @@ impl World {
         if slot.is_spawned() {
             return Ok(());
         }
-        let parms = slot.spawn_parms;
+        let parms = slot.spawn_parms.clone();
         let Some(state) = (match slot.lifecycle_mut() {
             Lifecycle::QuakeWorld(client) => Some(&mut **client),
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
@@ -982,6 +987,12 @@ impl World {
             return self.signon_reply(progs, |call| {
                 call.con_printf(b"SV_Begin_f from different level\n")
             });
+        }
+        if self.profile().starts_as_fte() {
+            let mut call = self.call(progs);
+            call.bring_in_fte_client(id).map_err(WorldError::Frame)?;
+            let models = self.look_up_model_checks(id);
+            return self.signon_reply(progs, |call| call.begin_reply(id, models));
         }
         let ent = id.edict();
         let mut call = self.call(progs);
@@ -1002,9 +1013,7 @@ impl World {
             }
         };
         if !entries.is_empty() {
-            for (n, parm) in (1..=NUM_SPAWN_PARMS).zip(parms) {
-                call.set_global(&format!("parm{n}"), parm);
-            }
+            call.give_parms(&parms);
         }
         for function in entries {
             call.set_time(call.clock());
