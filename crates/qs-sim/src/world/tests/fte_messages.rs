@@ -815,7 +815,7 @@ fn a_piece_of_a_puzzle_has_a_model() {
     let number = f32::from(u16::try_from(number.unwrap()).unwrap());
     let given = (1..run.num_edicts())
         .filter_map(|n| usize::try_from(n).ok())
-        .filter(|n| run.world.float(*n, "modelindex") == number);
+        .filter(|n| run.world.float(*n, "modelindex").to_bits() == number.to_bits());
     assert_eq!(given.count(), 1);
     let out = String::from_utf8_lossy(&run.world.server.console_out);
     assert!(!out.contains("not precached"), "{out}");

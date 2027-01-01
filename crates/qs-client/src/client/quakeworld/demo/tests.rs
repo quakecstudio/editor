@@ -14,13 +14,15 @@ use qs_sim::protocol::quakeworld::{
 };
 use qs_sim::{Files, MemoryFiles};
 
-use super::super::download::tests::printed;
-use super::super::tests::{AnyModel, Msg, NoRand, QPORT, list, packet, qw, read, signed_on};
 use super::{
     DEM_CMD, DEM_READ, DEM_SET, QuakeWorldDemo, RecordedState, USERCMD_BYTES, WORD,
     with_default_extension,
 };
 use crate::client::quakeworld::Stage;
+use crate::client::quakeworld::download::tests::printed;
+use crate::client::quakeworld::tests::{
+    AnyModel, Msg, NoRand, QPORT, list, packet, qw, read, signed_on,
+};
 use crate::client::{Client, DemoPace, Event, MissionPacks, ParseError};
 
 /// Where the tests' recordings are written: `com_gamedir` under the base directory `base`.
