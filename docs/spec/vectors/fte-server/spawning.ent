@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+{
+"classname" "worldspawn"
+"message" "Other entities"
+"angles" "0 45 0"
+"_color" "1 1 1"
+"sky" "dusk"
+}
+{ "classname" "info_player_start" "origin" "64 64 24" }
+{
+// a comment
+"classname" "seen"
+"origin" "1 2 3"
+"angle" "90"
+"light" "200"
+"number " "7.5"
+/* and another */
+"count" "0x1f"
+}
+{
+"classname" "seen"
+"number" " 4 junk"
+"count" "010 junk"
+"origin" "5 6"
+"target" "a \"b\" \\ c"
+"light" "300"
+"light_lev" "20"
+}
+{
+"classname" "seen"
+"number" "none"
+"origin" "1 x 3"
+"think1" "helper"
+"think2" "nowhere"
+"place" "health"
+"owner" "3"
+"_hidden" "1"
+{
+"classname" "inner"
+"number" "9"
+}
+"unheard" "of"
+}
+{
+"classname" "both"
+"number" "1"
+}
+{
+"classname" "asking"
+"number" "2"
+}
+{
+"classname" "seen"
+"number" "10"
+"spawnflags" "256"
+}
+{
+"classname" "seen"
+"number" "11"
+"spawnflags" "512"
+}
+{
+"classname" "seen"
+"number" "12"
+"spawnflags" "1024"
+}
+{
+"classname" "seen"
+"number" "13"
+"spawnflags" "2048"
+}
+{
+"classname" "nobody"
+}
+{
+"classname" "nobody"
+"number" "14"
+}
+{
+"number" "15"
+}
+{
+"classname" "func_detail"
+"model" "*1"
+}
+{
+"classname" "func_group"
+"mdl" "*1"
+}
+{
+"classname" "func_detail_fence"
+}
+{
+"classname" "removed"
+}
+{
+"classname" "seen"
+"number" "16"
+}
+Version 3
+{
+}
+{
+"classname" "seen"
+"origin" "'1 2 3'"
+"number" "17"
+}

@@ -21,6 +21,7 @@ use super::hash::Tables;
 use super::loaded::HeldSettings;
 use super::search::Searches;
 use crate::engine_state::EngineState;
+use crate::music::MusicKey;
 
 /// What the builtins of a program that FTEQW runs keep between calls.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,6 +44,27 @@ pub struct FteState {
     pub(crate) held: HeldSettings,
     /// How many entities have had each number (FTEBI-15.2).
     pub versions: Versions,
+    /// The music that the world's text names, until the server reads it (FTEBI-49.5).
+    pub map_music: Vec<MapMusic>,
+}
+
+/// Music of the world's, which its text may name where no field does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapMusic {
+    /// The name.
+    pub key: MusicKey,
+    /// The value as the text has it.
+    pub text: Vec<u8>,
+}
+
+impl MapMusic {
+    /// `SV_BadField`: what `key` of `entity` means to the server, when it is music.
+    pub(crate) fn named(entity: EdictNumber, key: &[u8]) -> Option<MusicKey> {
+        if entity != EdictNumber::WORLD {
+            return None;
+        }
+        MusicKey::named(key.strip_prefix(b"_").unwrap_or(key))
+    }
 }
 
 impl FteState {

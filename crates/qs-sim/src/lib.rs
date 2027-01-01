@@ -10,6 +10,7 @@ mod clients;
 pub mod collision;
 mod console;
 pub mod debug;
+mod engine_fields;
 #[cfg(test)]
 mod fixtures;
 mod fte_map;
@@ -47,6 +48,7 @@ pub use clients::{
     ADDBOT_NO_ROOM, ClientId, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, MaxPlayers, SlotKind,
 };
 pub use console::{CommandLine, ConsoleName, command_words, next_line};
+pub use engine_fields::add_engine_fields;
 pub use fte_start::FteStart;
 pub use game_folder::GameFolder;
 pub use messages::{

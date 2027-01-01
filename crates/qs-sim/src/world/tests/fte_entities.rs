@@ -92,8 +92,9 @@ fn a_new_entity_has_ftes_values() {
     let text = printed(
         "local entity e = respawnedict(100); eprint(e); remove(e); e = respawnedict(100); eprint(e);",
     );
-    let first = "Entity 100:\n{\n\"drawflags\" \"96\"\n\"Version\" \"1\"\n\
-        \"dimension_see\" \"255\"\n}\n\n";
+    let first = "Entity 100:\n{\n\"dimension_solid\" \"255\"\n\"dimension_hit\" \"255\"\n\
+        \"drawflags\" \"96\"\n\"dimension_see\" \"255\"\n\"dimension_seen\" \"255\"\n\
+        \"Version\" \"1\"\n\"uniquespawnid\" \"1\"\n}\n\n";
     assert!(text.contains(first), "{text}");
     assert!(text.contains(&first.replace("\"1\"", "\"2\"")), "{text}");
 }

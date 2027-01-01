@@ -343,9 +343,9 @@ impl ServerCall<'_, '_, '_> {
         let model = self.string_text(self.entity_raw(ent, "model"));
         let modelindex = self.model_index(&model)?;
         let frame = float_to_int(self.float(ent, "frame"));
+        let alpha = self.kept_alpha(ent);
         let messages = &self.server.messages;
         let protocol = messages.protocol;
-        let alpha = messages.alpha(ent);
         let mut bits = 0;
         // "don't send invisible static entities": id's 15 has no alpha.
         if !protocol.is_netquake() && alpha.is_zero() {

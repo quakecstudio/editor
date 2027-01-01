@@ -19,6 +19,7 @@ use std::borrow::Cow;
 use qc_builtins::FatalError;
 use qc_builtins::engine_state::{MessageDest, PlayedProtocol, PlayedServer, Precache};
 use qc_progs::Game;
+use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins as _, ErrorKind, RunError};
 use qs_bsp::Bsp;
@@ -359,6 +360,15 @@ impl ServerCall<'_, '_, '_> {
             .map_or(EntScale::DEFAULT, |value| EntScale::encode(value.as_f32()))
     }
 
+    /// The items past the first ones, `items2`, `None` for a program that has none (NET-4.5). FTE
+    /// gives every program the field, and asks for it among the names that the program declares
+    /// (FTEBI-16.9).
+    pub(crate) fn second_items(&self, ent: usize) -> Option<Slot> {
+        let is_declared = !self.server.builtins.engine().profile.runs_fte_vm()
+            || self.vm.progs().ed_find_global(b"items2").is_some();
+        is_declared.then(|| self.progs_field(ent, "items2"))?
+    }
+
     /// `ent->alpha` as `SV_WriteEntitiesToClient` makes it when the progs has an `alpha`
     /// field, `pr_alpha_supported`; else the byte the edict holds (NET-6.8).
     fn alpha_of(&mut self, ent: usize) -> EntAlpha {
@@ -366,6 +376,15 @@ impl ServerCall<'_, '_, '_> {
             self.server
                 .messages
                 .set_alpha(ent, EntAlpha::encode(value.as_f32()));
+        }
+        self.server.messages.alpha(ent)
+    }
+
+    /// `ent->alpha` outside an entity's update: QuakeSpasm's byte as the last update left it, and
+    /// FTE's field, which every program has (FTEBI-16.9).
+    fn kept_alpha(&mut self, ent: usize) -> EntAlpha {
+        if self.server.builtins.engine().profile.runs_fte_vm() {
+            return self.alpha_of(ent);
         }
         self.server.messages.alpha(ent)
     }

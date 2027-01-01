@@ -33,11 +33,12 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// The kind of game `world` plays, from its `deathmatch` and `teamplay` settings (BOT-3.1).
+    /// The kind of game `world` plays, from its `coop`, `deathmatch` and `teamplay` settings (BOT-3.1).
     #[must_use]
     pub fn of(world: &World) -> Self {
         let on = |name| world.setting(name).is_some_and(|value| value != 0.0);
-        if !on("deathmatch") {
+        // FTE leaves `deathmatch` on for a coop level, and plays coop (FTEBI-49.2).
+        if on("coop") || !on("deathmatch") {
             Self::Coop
         } else if on("teamplay") {
             Self::Teamplay

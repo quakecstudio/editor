@@ -8,6 +8,7 @@ use std::rc::Rc;
 use qc_builtins::system::Host;
 use qc_progs::{Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader, BspVersion, ConsolePrint};
+use qs_bytes::crc::crc_block;
 use qs_client::MissionPacks;
 use qs_sim::debug::{Debugger, locate};
 use qs_sim::hexen2_strings::HostStrings;
@@ -15,6 +16,7 @@ use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
 use qs_sim::{
     Arrival, FteStart, GameFolder, HostState, LoadOptions, SaveGame, SavedLevel, World, WorldError,
+    add_engine_fields,
 };
 use qs_vfs::{Element, FteqwGame, StdFs, Vfs};
 
@@ -60,6 +62,12 @@ pub(super) fn kept_level(
 }
 
 impl Args {
+    /// The program `bytes`, whose file is `name`, for the game that the host plays.
+    fn program<'b>(&self, bytes: &'b [u8], name: &str) -> Result<Progs<'b>, Error> {
+        Progs::read_with(bytes, ReadOptions::of(self.profile.game()))
+            .map_err(|e| Error::Load(format!("{name}: {e}")))
+    }
+
     /// Starts the server of the level `request` asks for, whose map is `bsp`, read from
     /// `bsp_bytes`. In order: read the progs, make the world, spawn its entities, bring the
     /// player in, and tell the console and the IDE how it went.
@@ -93,12 +101,13 @@ impl Args {
 
         let progs_name = search_path.server_progs(*self.profile, map, named_program.as_deref());
         let mut progs_bytes = required(search_path, &progs_name)?;
+        let file_crc = crc_block(&progs_bytes);
         // RRE-4.1: QuakeSpasm gives the rerelease's named functions their builtins as it loads
         // the progs.
         let builtins = patch_builtins(&mut progs_bytes, *self.profile);
-        let progs = Progs::read_with(&progs_bytes, ReadOptions::of(self.profile.game()))
-            .map_err(|e| Error::Load(format!("{progs_name}: {e}")))?;
-        let lines = statement_lines(search_path, &progs);
+        let lines = statement_lines(search_path, &self.program(&progs_bytes, &progs_name)?);
+        let progs_bytes = add_engine_fields(progs_bytes, *self.profile);
+        let progs = self.program(&progs_bytes, &progs_name)?;
 
         let bsp_name = format!("maps/{map}.bsp");
         let entities =
@@ -109,6 +118,7 @@ impl Args {
             external_entities: entities.text,
             localization,
             builtins,
+            program_crc: Some(file_crc),
             carried: request.carried,
             startup,
             startspot: request.spot,

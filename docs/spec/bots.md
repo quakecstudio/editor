@@ -210,6 +210,8 @@ opens them.
   - in Quake and Hexen II, the same `team` above 0, as `PF_aim` tells them (WORLD-8.8);
   - in QuakeWorld, the same `team` in their userinfo, not empty, as the scoreboard does (QW-16.8).
 
+  A level is coop when `coop` is set or `deathmatch` is 0. FTE leaves both settings as the player made
+  them, and plays coop when both are set (FTEBI-49.2).
   In coop its foes are every edict that is a monster (`flags & FL_MONSTER`), alive and can be hurt
   (`takedamage` not 0). Its friends, in coop, are the other clients that are alive.
 - **BOT-3.2** **Withdrawn** 2026-12-29: a bot fought on with a foe farther off while a nearer one

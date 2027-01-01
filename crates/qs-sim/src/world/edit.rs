@@ -10,10 +10,11 @@ use qc_types::{Etype, Slot, ValueType};
 use qc_vm::ServerState;
 use qs_units::{Axis, Vec3};
 
+use super::spawner::Spawning;
 use super::{CLIENT_EDICT, SpawnWatch, Spawner, World};
 use crate::clients::ClientId;
 use crate::collision::{MoveKind, test_entity_position};
-use crate::spawn::{EdictPlace, SpawnHost, apply_key};
+use crate::spawn::{EdictPlace, SpawnError, SpawnHost, apply_key};
 use crate::world::QcValue;
 
 use crate::POINT;
@@ -192,7 +193,7 @@ impl World {
     /// [`EditError::Spawn`] for no free edict, a pair that does not parse, no `classname` or
     /// one naming no function, or a spawn function that fails; [`EditError::NotPrecached`]
     /// when the function precached a name the map had not. Each frees the edict and leaves
-    /// the precache lists as they were.
+    /// the precache lists and the messages to the clients as they were.
     pub fn spawn_entity(
         &mut self,
         progs: &Progs<'_>,
@@ -200,12 +201,8 @@ impl World {
     ) -> Result<usize, EditError> {
         let engine = self.server.builtins.engine();
         let lists = (engine.model_precache.len(), engine.sound_precache.len());
-        let mut spawner = Spawner {
-            world: self,
-            progs,
-            state: ServerState::Loading,
-            watch: SpawnWatch::Unwatched,
-        };
+        let sent = (engine.buffers, self.server.messages.clone());
+        let mut spawner = Spawner::new(self, progs, ServerState::Loading, SpawnWatch::Unwatched);
         let n = spawner
             .allocate(EdictPlace::Allocated)
             .map_err(|e| EditError::Spawn(e.to_string()))?;
@@ -223,13 +220,12 @@ impl World {
             (Ok(()), Some(name)) => Err(EditError::NotPrecached(name)),
             (Ok(()), None) => return Ok(n.index()),
         };
-        Spawner {
-            world: self,
-            progs,
-            state: ServerState::Active,
-            watch: SpawnWatch::Unwatched,
-        }
-        .free(n);
+        Spawner::new(self, progs, ServerState::Active, SpawnWatch::Unwatched).free(n);
+        // What the function told the clients speaks of an entity, or of a model, that is not there.
+        (
+            self.server.builtins.engine_mut().buffers,
+            self.server.messages,
+        ) = sent;
         result
     }
 
@@ -247,21 +243,10 @@ impl World {
         if !self.in_use(n) {
             return Err(EditError::NoSuchEdict(n));
         }
-        let mut spawner = Spawner {
-            world: self,
-            progs,
-            state: ServerState::Active,
-            watch: SpawnWatch::Unwatched,
-        };
-        for (key, value) in pairs {
-            apply_key(
-                &mut spawner,
-                EdictNumber::new(n),
-                key.as_bytes(),
-                value.as_bytes(),
-            )
+        let mut spawner = Spawner::new(self, progs, ServerState::Active, SpawnWatch::Unwatched);
+        spawner
+            .apply_pairs(EdictNumber::new(n), pairs)
             .map_err(|e| EditError::BadValue(e.to_string()))?;
-        }
         self.relink(progs, n)
     }
 
@@ -277,13 +262,8 @@ impl World {
         if n == 0 || n == CLIENT_EDICT {
             return Err(EditError::Kept(n));
         }
-        Spawner {
-            world: self,
-            progs,
-            state: ServerState::Active,
-            watch: SpawnWatch::Unwatched,
-        }
-        .free(EdictNumber::new(n));
+        Spawner::new(self, progs, ServerState::Active, SpawnWatch::Unwatched)
+            .free(EdictNumber::new(n));
         Ok(())
     }
 
@@ -444,22 +424,95 @@ impl World {
 }
 
 impl Spawner<'_, '_> {
+    /// Applies `pairs` to edict `n`, as the engine reads them at a level's load.
+    fn apply_pairs(
+        &mut self,
+        n: EdictNumber,
+        pairs: &[(String, String)],
+    ) -> Result<(), SpawnError> {
+        // An entity of no pairs is a free one to FTE, and an edit frees nothing.
+        if pairs.is_empty() {
+            return Ok(());
+        }
+        if self.world.profile().runs_fte_vm() {
+            let _length = self.read_entity(n, pairs_text(pairs).as_bytes());
+            return Ok(());
+        }
+        for (key, value) in pairs {
+            apply_key(self, n, key.as_bytes(), value.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// Has the entity of `pairs`, which edict `n` holds, enter the level as FTE's do (FTEBI-49.7).
+    fn enter_pairs(&mut self, n: EdictNumber, pairs: &[(String, String)]) -> Result<(), EditError> {
+        let inhibit = self
+            .world
+            .fte_inhibit(self.progs)
+            .map_err(|e| EditError::Spawn(e.to_string()))?;
+        let text = format!("{{\n{}", pairs_text(pairs));
+        let spawning = self
+            .enter_level(n, text.as_bytes(), inhibit)
+            .map_err(|e| EditError::Spawn(e.to_string()))?;
+        match spawning {
+            Spawning::Known => Ok(()),
+            Spawning::Unknown => Err(no_spawn_function(classname_of(pairs))),
+        }
+    }
+
     /// Applies `pairs` to edict `n` and runs the function its `classname` names (EDICT-8.6).
     fn spawn_pairs(&mut self, n: EdictNumber, pairs: &[(String, String)]) -> Result<(), EditError> {
-        for (key, value) in pairs {
-            apply_key(self, n, key.as_bytes(), value.as_bytes())
-                .map_err(|e| EditError::Spawn(e.to_string()))?;
+        self.apply_pairs(n, pairs)
+            .map_err(|e| EditError::Spawn(e.to_string()))?;
+        if self.world.profile().runs_fte_vm() {
+            return self.enter_pairs(n, pairs);
         }
-        let classname = pairs
-            .iter()
-            .find(|(key, _)| key == "classname")
-            .map_or_default(|(_, value)| value.as_str());
+        let classname = classname_of(pairs);
         let function = self
             .find_function(classname.as_bytes())
-            .ok_or_else(|| EditError::Spawn(format!("no spawn function {classname:?}")))?;
+            .ok_or_else(|| no_spawn_function(classname))?;
         self.spawn(n, function)
             .map_err(|e| EditError::Spawn(e.to_string()))
     }
+}
+
+/// The class that `pairs` name, empty for none.
+fn classname_of(pairs: &[(String, String)]) -> &str {
+    pairs
+        .iter()
+        .find(|(key, _)| key == "classname")
+        .map_or_default(|(_, value)| value.as_str())
+}
+
+fn no_spawn_function(classname: &str) -> EditError {
+    EditError::Spawn(format!("no spawn function {classname:?}"))
+}
+
+/// `text`, which a map has between quotes, as it stands there. A map's text has its escapes as they
+/// are written. Only a `"` that would end it, and a last `\` that would keep it from ending, get a
+/// `\` of their own.
+fn quoted(text: &str) -> String {
+    let mut out = String::new();
+    let mut letters = text.chars();
+    while let Some(letter) = letters.next() {
+        match letter {
+            '"' => out.push_str("\\\""),
+            '\\' => {
+                out.push('\\');
+                out.push(letters.next().unwrap_or('\\'));
+            }
+            letter => out.push(letter),
+        }
+    }
+    out
+}
+
+/// `pairs` as the lines of an entity in a map, up to its `}`.
+fn pairs_text(pairs: &[(String, String)]) -> String {
+    let lines = pairs
+        .iter()
+        .map(|(key, value)| format!("\"{}\" \"{}\"\n", quoted(key), quoted(value)));
+    lines.chain(["}".to_owned()]).collect()
 }
 
 /// What a line traced through the world hits, for the bridge's `pick` (BRIDGE-4.9).

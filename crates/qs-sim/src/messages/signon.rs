@@ -103,7 +103,7 @@ impl ServerCall<'_, '_, '_> {
                     | ProtocolVersion::FitzQuake
                     | ProtocolVersion::Hexen2 => EntScale::DEFAULT,
                 };
-                (self.server.messages.alpha(n), scale)
+                (self.kept_alpha(n), scale)
             };
             let mut baseline = Baseline {
                 origin: self.vector(n, "origin").get(),

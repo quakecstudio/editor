@@ -19,7 +19,9 @@ use qs_bytes::cursor::Cursor;
 use qs_bytes::integer::{strtoll, strtoull};
 use qs_bytes::stdio::format_f;
 
+use super::state::MapMusic;
 use crate::engine_state::EngineState;
+use crate::music::MusicKey;
 use crate::printf::convert::general;
 use crate::userinfo::atoi;
 
@@ -685,7 +687,7 @@ impl Values<'_, '_> {
 
     /// `ED_ParseEdict`: sets the fields of entity `number` from the pairs of names and values at
     /// the start of `text`, after its `{` (FTEBI-16.6).
-    pub(crate) fn read_pairs(&mut self, number: EdictNumber, text: &[u8]) -> Pairs {
+    fn read_pairs(&mut self, number: EdictNumber, text: &[u8]) -> Pairs {
         let mut words = Cursor { text, at: 0 };
         let mut has_pair = false;
         let mut nest: u32 = 1;
@@ -734,7 +736,11 @@ impl Values<'_, '_> {
 
     /// Sets the field that `key` names to the value `text`.
     fn read_pair(&mut self, number: EdictNumber, key: &[u8], mut text: Vec<u8>) {
+        let music = MapMusic::named(number, key);
         if key.starts_with(b"_") {
+            if let Some(key) = music {
+                self.name_music(key, text);
+            }
             return;
         }
         let mut field = None;
@@ -750,7 +756,9 @@ impl Values<'_, '_> {
                 .flatten()
         });
         let Some(field) = field else {
-            if !matches!(key, b"sky" | b"fog") {
+            if let Some(key) = music {
+                self.name_music(key, text);
+            } else if !matches!(key, b"sky" | b"fog") {
                 let message = [b"'", key, b"' is not a field\n"].concat();
                 self.engine.print_for_developer(message);
             }
@@ -761,11 +769,43 @@ impl Values<'_, '_> {
             self.set_field(number, field, value);
         }
     }
+
+    fn name_music(&mut self, key: MusicKey, text: Vec<u8>) {
+        self.engine.fte.map_music.push(MapMusic { key, text });
+    }
+}
+
+impl EngineState {
+    /// `ED_ParseEdict`: sets `entity` from the text after its `{`, and gives the length up to the
+    /// `}` and with it, `None` when there is no `}` (FTEBI-16.6). An entity without a pair is a free
+    /// one.
+    pub fn read_entity(
+        &mut self,
+        machine: &mut Machine,
+        progs: &Progs<'_>,
+        entity: EdictNumber,
+        text: &[u8],
+    ) -> Option<usize> {
+        let mut values = Values {
+            machine: &mut *machine,
+            progs,
+            engine: self,
+        };
+        match values.read_pairs(entity, text) {
+            Pairs::Unfinished => None,
+            Pairs::Read { length, has_pair } => {
+                if !has_pair {
+                    machine.edicts_mut().mark_free(entity);
+                }
+                Some(length)
+            }
+        }
+    }
 }
 
 /// What [`Values::read_pairs`] found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Pairs {
+enum Pairs {
     /// The text ended before the `}`.
     Unfinished,
     Read {
@@ -810,7 +850,7 @@ fn vector_text(vector: [f32; 3]) -> String {
 }
 
 /// The words of a text of entities.
-pub(crate) trait EntityWords {
+pub trait EntityWords {
     /// `QCC_COM_Parse`: the next word, `None` at the end of the text.
     fn next_word(&mut self) -> Option<Vec<u8>>;
     /// A word between quotes, the first of which has been read. A new line ends it when the byte

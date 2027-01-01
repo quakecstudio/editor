@@ -20,6 +20,7 @@ qc-trace.workspace = true
 qc-types.workspace = true
 qc-vm.workspace = true
 qs-bsp.workspace = true
+qs-bytes.workspace = true
 qs-diff.workspace = true
 qs-map.workspace = true
 qs-map-bsp.workspace = true

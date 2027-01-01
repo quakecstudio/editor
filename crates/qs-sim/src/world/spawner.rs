@@ -15,7 +15,15 @@ use qc_vm::{NoObserver, Observer, RunError, ServerState};
 use super::World;
 use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::protocol::EntAlpha;
-use crate::spawn::{EdictPlace, FieldDef, MusicKey, SpawnError, SpawnHost};
+use crate::spawn::{
+    EdictPlace, FieldDef, Inhibit, LoadError, LoadedEntity, MusicKey, ParseRules, Parser,
+    SpawnError, SpawnHost,
+};
+
+mod fteqw;
+
+use fteqw::Entering;
+pub(super) use fteqw::Spawning;
 
 /// A [`World`] and its program, as `spawn.rs` asks for them while it spawns entities.
 pub(super) struct Spawner<'a, 'p> {
@@ -28,6 +36,8 @@ pub(super) struct Spawner<'a, 'p> {
     /// Whether the debugger watches the spawn functions: the level's load's, not an entity
     /// spawned in play or read from a save (WORLD-9.6).
     pub(super) watch: SpawnWatch,
+    /// What FTE knows of the program's entities, once the first one enters the level.
+    entering: Option<Entering>,
 }
 
 /// Whether a [`Spawner`]'s spawn functions run watched by the debugger (WORLD-9.6).
@@ -39,7 +49,74 @@ pub(super) enum SpawnWatch {
     Unwatched,
 }
 
+impl<'a, 'p> Spawner<'a, 'p> {
+    /// What spawns entities of `progs` into `world` while the server is in `state`.
+    pub(super) fn new(
+        world: &'a mut World,
+        progs: &'a Progs<'p>,
+        state: ServerState,
+        watch: SpawnWatch,
+    ) -> Self {
+        Self {
+            world,
+            progs,
+            state,
+            watch,
+            entering: None,
+        }
+    }
+
+    /// Runs `function` of the program while the level loads.
+    pub(super) fn run(&mut self, function: i32) -> Result<(), RunError> {
+        // FTEBI-51.3: a setting that changed since the last run is in the program's global.
+        let engine = self.world.server.builtins.engine_mut();
+        engine.follow_settings(&mut self.world.machine, self.progs);
+        // WORLD-9.6: the level's spawn functions run watched by the debugger, lent so the
+        // builtins and it are not borrowed twice; an entity spawned in play runs without it.
+        let mut debugger = match self.watch {
+            SpawnWatch::Debugger => self.world.server.debugger.take(),
+            SpawnWatch::Unwatched => None,
+        };
+        let observer: &mut dyn Observer = match debugger.as_mut() {
+            Some(debugger) => debugger,
+            None => &mut NoObserver,
+        };
+        let outcome = self.world.machine.execute_program(
+            self.progs,
+            self.state,
+            &mut self.world.server,
+            observer,
+            function,
+        );
+        if debugger.is_some() {
+            self.world.server.debugger = debugger;
+        }
+        outcome
+    }
+}
+
 impl SpawnHost for Spawner<'_, '_> {
+    fn parse_rules(&self) -> ParseRules {
+        if self.world.profile().runs_fte_vm() {
+            ParseRules::Fteqw
+        } else {
+            ParseRules::of(self.game())
+        }
+    }
+
+    fn load_entity(
+        &mut self,
+        parser: &mut Parser<'_>,
+        edict: EdictNumber,
+        inhibit: Inhibit,
+    ) -> Result<LoadedEntity, LoadError> {
+        if self.world.profile().runs_fte_vm() {
+            self.load_fte_entity(parser, edict, inhibit)
+        } else {
+            parser.load_entity(self, edict, inhibit)
+        }
+    }
+
     fn allocate(&mut self, place: EdictPlace) -> Result<EdictNumber, SpawnError> {
         if place == EdictPlace::World {
             // EDICT-4.2: the map's first entity goes into edict 0 without clearing it.
@@ -119,27 +196,7 @@ impl SpawnHost for Spawner<'_, '_> {
         // EDICT-8.6: set self to the entity and call the function.
         let value = self.world.entity_value(edict.index());
         self.world.set_global("self", Slot::from_i32(value));
-        // WORLD-9.6: the level's spawn functions run watched by the debugger, lent so the
-        // builtins and it are not borrowed twice; an entity spawned in play runs without it.
-        let mut debugger = match self.watch {
-            SpawnWatch::Debugger => self.world.server.debugger.take(),
-            SpawnWatch::Unwatched => None,
-        };
-        let observer: &mut dyn Observer = match debugger.as_mut() {
-            Some(debugger) => debugger,
-            None => &mut NoObserver,
-        };
-        let outcome = self.world.machine.execute_program(
-            self.progs,
-            self.state,
-            &mut self.world.server,
-            observer,
-            function,
-        );
-        if debugger.is_some() {
-            self.world.server.debugger = debugger;
-        }
-        outcome
+        self.run(function)
     }
 
     fn flush_signon(&mut self) -> Result<(), SpawnError> {

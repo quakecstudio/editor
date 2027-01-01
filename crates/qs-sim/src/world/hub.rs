@@ -717,12 +717,7 @@ impl World {
         if n != 0 {
             self.machine.edicts_mut().clear_edict(edict);
         }
-        let mut spawner = Spawner {
-            world: self,
-            progs,
-            state: ServerState::Loading,
-            watch: SpawnWatch::Unwatched,
-        };
+        let mut spawner = Spawner::new(self, progs, ServerState::Loading, SpawnWatch::Unwatched);
         let init = parser
             .parse_saved_edict(&mut spawner, edict)
             .map_err(SaveError::Parse)?;

@@ -133,6 +133,7 @@ fn run(
         // H2-6.1: only Hexen II loads strings.txt.
         host_strings: HostStrings::default(),
         builtins,
+        program_crc: None,
         carried: None,
         edition,
         host: None,

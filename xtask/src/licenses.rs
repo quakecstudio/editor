@@ -41,11 +41,12 @@ const SOURCE_NAMES: [&str; 2] = ["Makefile", "postinstall"];
 // (docs/spec/scenario.md).
 // `desktop`, `plist`, `spec`, `wxs`, `xml`, `vdf`, `acf` and a deb's `control` are the release
 // packages' own files and Steam's (packaging/); `fgd` is an entity definition file, the golden
-// files of `cargo xtask entity-corpus`; `map` is a map's source, the map editor's fixtures.
-const TEXT_EXTENSIONS: [&str; 25] = [
+// files of `cargo xtask entity-corpus`; `map` is a map's source, the map editor's fixtures; `ent` is
+// the entities that a map has in place of its own (docs/spec/vectors/fte-server/).
+const TEXT_EXTENSIONS: [&str; 26] = [
     "md", "toml", "yaml", "yml", "json", "jsonl", "lock", "html", "txt", "tsv", "csv", "hex",
     "src", "route", "signon", "scenario", "desktop", "plist", "spec", "wxs", "xml", "vdf", "acf",
-    "fgd", "map",
+    "fgd", "map", "ent",
 ];
 const TEXT_NAMES: [&str; 4] = [LICENSE_FILE, ".gitignore", ".gitattributes", "control"];
 const COMMENT_OPENERS: [&str; 6] = ["//", "#", "<!--", "/*", "*", "--"];

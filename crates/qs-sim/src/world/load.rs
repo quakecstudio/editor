@@ -107,6 +107,10 @@ pub struct LoadOptions {
     /// The client slots, `svs.maxclients` (NET-7.1); one by default, single player.
     pub maxplayers: MaxPlayers,
     /// The game's files the search path finds first in a pack, lowercase, for which
+    /// The checksum of the program's file (PROGS-6.1), for a host that changed the program after
+    /// it read the file, as [`crate::add_engine_fields`] does; `None` for a program that is the
+    /// file's bytes.
+    pub program_crc: Option<u16>,
     /// QuakeWorld's `COM_FOpenFile` sets `file_from_pak` and `download` refuses a map
     /// (QW-13.12); none by default.
     pub packed_files: BTreeSet<String>,
@@ -176,18 +180,19 @@ pub struct Room {
 pub(super) struct PendingSpawn {
     /// The entity lump's text.
     pub(super) entities: Vec<u8>,
-    /// What the spawn frees by the settings (EDICT-8.4, QW-7.2).
-    inhibit: Inhibit,
+    /// What the spawn frees by the settings (EDICT-8.4, QW-7.2); `None` for FTE's, which reads
+    /// them as the entities spawn (FTEBI-49.6).
+    inhibit: Option<Inhibit>,
 }
 
 /// The kind of game a level is played as, from the settings (EDICT-11.4).
-struct GameRules {
-    /// Which of the map's entities are left out.
-    inhibit: Inhibit,
+pub(super) struct GameRules {
+    /// Which of the map's entities are left out; `None` for what the settings say later.
+    pub(super) inhibit: Option<Inhibit>,
     /// The program's `deathmatch` global.
-    deathmatch: f32,
+    pub(super) deathmatch: f32,
     /// The program's `coop` global.
-    coop: f32,
+    pub(super) coop: f32,
 }
 
 impl World {
@@ -237,15 +242,21 @@ impl World {
             cvars.set(name, value);
         }
         world.number_builtins(progs);
-        let rules = world.game_rules(objectives);
+        let rules = world.game_rules(progs, objectives);
         world.make_room(options.room, options.game_names);
         // H2-13.6: whether the Demoness may be chosen.
         world.server.messages.hexen2.mission_pack = options.edition.mission_pack();
-        world.map_text = world.entity_text(bsp, options.external_entities.as_deref());
+        world.map_text = if options.profile.runs_fte_vm() {
+            world
+                .fte_entity_file()
+                .unwrap_or_else(|| bsp.entities().to_vec())
+        } else {
+            world.entity_text(bsp, options.external_entities.as_deref())
+        };
         world.set_world_fields();
-        world.set_level_globals(&rules);
+        world.set_level_globals(progs, &rules);
         match game {
-            Game::QuakeWorld => world.start_quakeworld_level(progs, bsp, quakeworld, model_checks),
+            Game::QuakeWorld => world.start_quakeworld_level(bsp, quakeworld, model_checks),
             Game::Quake | Game::Hexen2 => {}
         }
         if options.profile.starts_as_fte() {
@@ -292,7 +303,9 @@ impl World {
         }
         let crc = ProgsCrc {
             header: progs.header().crc,
-            file: crc_block(progs.bytes()),
+            file: options
+                .program_crc
+                .unwrap_or_else(|| crc_block(progs.bytes())),
         };
         let clients = Clients::new(options.maxplayers, game);
         let messages = ServerMessages::new(bsp, crc, game);
@@ -353,7 +366,10 @@ impl World {
 
     /// The kind of game the settings ask for. The settings that contradict it are put right, as
     /// the server does. `objectives` are Hexen II's, kept from the last level.
-    fn game_rules(&mut self, objectives: Option<[u32; 2]>) -> GameRules {
+    fn game_rules(&mut self, progs: &Progs<'_>, objectives: Option<[u32; 2]>) -> GameRules {
+        if self.profile().runs_fte_vm() {
+            return self.fte_game_rules(progs, objectives);
+        }
         let game = self.game();
         let engine = self.server.builtins.engine_mut();
         let setting = |name: &str| engine.cvars.value(name).unwrap_or(0.0);
@@ -397,7 +413,7 @@ impl World {
                     (0.0, coop)
                 };
                 GameRules {
-                    inhibit: Inhibit::Hexen2 { play, skill },
+                    inhibit: Some(Inhibit::Hexen2 { play, skill }),
                     deathmatch,
                     coop,
                 }
@@ -421,14 +437,14 @@ impl World {
                     skill,
                 };
                 GameRules {
-                    inhibit,
+                    inhibit: Some(inhibit),
                     deathmatch,
                     coop,
                 }
             }
             // QW-7.1: QuakeWorld's server has no skill or coop and sets no such globals.
             Game::QuakeWorld => GameRules {
-                inhibit: Inhibit::QuakeWorld,
+                inhibit: Some(Inhibit::QuakeWorld),
                 deathmatch: 0.0,
                 coop: 0.0,
             },
@@ -485,7 +501,7 @@ impl World {
     }
 
     /// The globals the program reads of the level (EDICT-11.4).
-    fn set_level_globals(&mut self, rules: &GameRules) {
+    fn set_level_globals(&mut self, progs: &Progs<'_>, rules: &GameRules) {
         let mapname = self.make_string(self.map.clone().into_bytes());
         self.set_global("mapname", Slot::from_i32(mapname));
         // PHYS-10.4: `pr_global_struct->serverflags = svs.serverflags`, 0 for a new game.
@@ -507,11 +523,16 @@ impl World {
                 // cl_playerclass.value;`", for a progs that has the global.
                 let playerclass = self.setting("_cl_playerclass").unwrap_or(0.0);
                 self.set_global("cl_playerclass", Slot::from_f32(playerclass));
+                // FTEBI-49.9: FTE names the spot once the level has started.
+                if self.profile().runs_fte_vm() {
+                    return;
+                }
                 // H2-16.1: `*sv_globals.startspot = PR_SetEngineString(sv.startspot);`.
                 let startspot = self.make_string(self.startspot.clone().into_bytes());
                 self.set_global("startspot", Slot::from_i32(startspot));
             }
-            Game::Quake | Game::QuakeWorld => {}
+            Game::Quake => {}
+            Game::QuakeWorld => self.tell_fte_play(progs, rules),
         }
     }
 
@@ -519,7 +540,6 @@ impl World {
     /// (QW-7.1, QW-22.4).
     fn start_quakeworld_level(
         &mut self,
-        progs: &Progs<'_>,
         bsp: &Bsp<'_>,
         last: QuakeWorldServer,
         model_checks: ModelChecks,
@@ -543,7 +563,7 @@ impl World {
         }
         // QW-9.4: `PR_LoadProgs`'s `sprintf (num, "%i", CRC_Block ((byte *)progs,
         // com_filesize));`, the progs file's CRC in the serverinfo's `*progs`.
-        let crc = crc_block(progs.bytes()).to_string();
+        let crc = self.server.messages.crc.file.to_string();
         let engine = self.server.builtins.engine_mut();
         let high = engine.cvars.high_chars();
         let _refused = engine.cvars.info_mut().set_value_for_star_key(
@@ -602,6 +622,10 @@ impl World {
         // QW-9.4: `sv.state = ss_loading;`, from which a serverinfo setting's change is sent.
         self.server.builtins.engine_mut().level = LevelState::Begun;
         // QW-7.1: QuakeWorld's server runs `StartFrame` before the entities spawn.
+        if self.profile().runs_fte_vm() {
+            self.start_fte_program(progs)
+                .map_err(|error| WorldError::Spawn(LoadError::Run(error)))?;
+        }
         match self.game() {
             Game::QuakeWorld => {
                 self.call(progs)
@@ -610,14 +634,18 @@ impl World {
             }
             Game::Quake | Game::Hexen2 => {}
         }
-        let mut spawner = Spawner {
-            world: self,
-            progs,
-            state: ServerState::Loading,
-            watch: SpawnWatch::Debugger,
+        let inhibit = match pending.inhibit {
+            Some(inhibit) => inhibit,
+            None => self
+                .fte_inhibit(progs)
+                .map_err(|error| WorldError::Spawn(LoadError::Run(error)))?,
         };
-        let spawned = spawn::load_from_file(&mut spawner, &pending.entities, pending.inhibit)
+        let mut spawner = Spawner::new(self, progs, ServerState::Loading, SpawnWatch::Debugger);
+        let spawned = spawn::load_from_file(&mut spawner, &pending.entities, inhibit)
             .map_err(WorldError::Spawn)?;
+        if spawner.world.profile().runs_fte_vm() {
+            spawner.finish_world();
+        }
         self.map_entities = map_entities::MapEntities::loaded(self, &spawned);
         self.server.builtins.engine_mut().server_active = true;
         Ok(())
@@ -668,6 +696,9 @@ impl World {
                 high,
             );
             engine.sync_info_buffers();
+        }
+        if self.profile().runs_fte_vm() {
+            self.fte_level_started(progs);
         }
         // QW-22.5: `SV_Map_f`'s `SV_BroadcastCommand ("reconnect\n");` once the level spawned.
         if core::mem::take(&mut self.reconnect) == Reconnect::Due {

@@ -15,7 +15,7 @@
 use qc_builtins::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache,
 };
-use qc_builtins::fte::Function;
+use qc_builtins::fte::{Function, MapMusic};
 use qc_builtins::info::InfoTable;
 use qc_builtins::math;
 use qc_builtins::table::{
@@ -49,7 +49,7 @@ use crate::{HALF, POINT};
 /// `setorigin`.
 const SETORIGIN: u32 = 2;
 /// `setmodel`.
-const SETMODEL: u32 = 3;
+pub(crate) const SETMODEL: u32 = 3;
 /// `setsize`.
 const SETSIZE: u32 = 4;
 /// `spawn`.
@@ -67,7 +67,7 @@ const DAMAGE_AIM: f32 = 2.0;
 /// Hexen II's `DAMAGE_YES`, what its `aim` aims at (H2-14.8).
 const H2_DAMAGE_YES: f32 = 1.0;
 /// `precache_model`.
-const PRECACHE_MODEL: u32 = 20;
+pub(crate) const PRECACHE_MODEL: u32 = 20;
 /// `walkmove`.
 const WALKMOVE: u32 = 32;
 /// `droptofloor`.
@@ -79,7 +79,7 @@ const POINTCONTENTS: u32 = 41;
 /// `movetogoal`.
 const MOVETOGOAL: u32 = 67;
 /// `makestatic`.
-const MAKESTATIC: u32 = 69;
+pub(crate) const MAKESTATIC: u32 = 69;
 /// `sound` (BUILTIN-12.1).
 pub(crate) const SOUND: u32 = 8;
 /// `stuffcmd` (BUILTIN-11.4).
@@ -134,12 +134,24 @@ impl Server {
         self.quakeworld.log.echo(&self.quakeworld.files, text);
     }
 
+    /// `SV_BadField`: takes the music that the world's text names (FTEBI-49.5).
+    pub(crate) fn take_map_music(&mut self) {
+        for MapMusic { key, text } in core::mem::take(&mut self.builtins.engine_mut().fte.map_music)
+        {
+            self.messages.hexen2.music.set(key, &text);
+        }
+    }
+
     /// Answers builtin `number` of the program's own game.
     #[expect(
         clippy::too_many_lines,
         reason = "one match over the builtins the world intercepts reads best whole"
     )]
-    fn game_builtin(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
+    pub(crate) fn game_builtin(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), RunError> {
         // QW-3.9: QuakeWorld's message builtins write to its own buffers and clients, which
         // Quake's message mirrors do not model: `qc-builtins` checks and counts them, and what they
         // send each client is sized after (QW-13.3, QW-13.4).
@@ -640,6 +652,7 @@ impl Builtins for Server {
             Ok(None) => Ok(()),
             Err(error) => Err(error),
         };
+        self.take_map_music();
         let (machine, progs) = context.program();
         self.builtins.engine_mut().follow_settings(machine, progs);
         let printed = core::mem::take(&mut self.builtins.engine_mut().console);

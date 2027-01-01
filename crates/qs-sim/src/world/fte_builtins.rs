@@ -54,7 +54,12 @@ impl World {
             engine.fte_numbers = Some(numbers);
         }
         engine.program_loaded(&mut self.machine, progs);
-        let printed = core::mem::take(&mut engine.console);
+        self.print_engine_text();
+    }
+
+    /// Prints what the engine said between the runs of the program.
+    pub(super) fn print_engine_text(&mut self) {
+        let printed = core::mem::take(&mut self.server.builtins.engine_mut().console);
         self.print(printed);
     }
 }

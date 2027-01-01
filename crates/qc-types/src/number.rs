@@ -175,6 +175,16 @@ pub enum ValueType {
 }
 
 impl ValueType {
+    /// The type's number in a program's definitions.
+    #[must_use]
+    pub const fn number(self) -> u16 {
+        match self {
+            Self::Id(etype) => etype.number(),
+            Self::Number(kind) => kind.number(),
+            Self::Other(number) => number,
+        }
+    }
+
     /// Slots a value of this type occupies, 1 for a type whose size is not known.
     #[must_use]
     pub const fn slot_count(self) -> usize {

@@ -18,7 +18,7 @@ use super::{Call, Outcome};
 use crate::error::BuiltinError;
 use crate::fte::Function;
 use crate::fte::files::clean_path;
-use crate::fte::value::{EntityWords, FteType, MOST_PROGRAMS, Pairs, Reading};
+use crate::fte::value::{EntityWords, FteType, MOST_PROGRAMS, Reading};
 use qs_bytes::cursor::Cursor;
 
 /// `sizeof(buffer)` of `PF_generateentitydata` and `PF_writetofile`. `PF_eprint` has more, which the
@@ -175,24 +175,13 @@ impl Call<'_, '_, '_> {
         };
         let start = words.at;
         let rest = text.get(start..).unwrap_or_default();
-        Ok(match self.read_entity(entity, rest) {
-            Some(length) => Restored::To(start.saturating_add(length)),
-            None => Restored::Unfinished,
-        })
-    }
-
-    /// `ED_ParseEdict`: sets `entity` from the text after its `{`, and gives the length up to the
-    /// `}` and with it, `None` when there is no `}`. An entity without a pair is a free one.
-    fn read_entity(&mut self, entity: EdictNumber, text: &[u8]) -> Option<usize> {
-        match self.values().read_pairs(entity, text) {
-            Pairs::Unfinished => None,
-            Pairs::Read { length, has_pair } => {
-                if !has_pair {
-                    self.context.machine().edicts_mut().mark_free(entity);
-                }
-                Some(length)
-            }
-        }
+        let (machine, progs) = self.context.program();
+        Ok(
+            match self.engine.read_entity(machine, progs, entity, rest) {
+                Some(length) => Restored::To(start.saturating_add(length)),
+                None => Restored::Unfinished,
+            },
+        )
     }
 
     /// Makes an entity of each one in `text`.
