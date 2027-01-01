@@ -44,26 +44,44 @@ pub struct FteState {
     pub(crate) held: HeldSettings,
     /// How many entities have had each number (FTEBI-15.2).
     pub versions: Versions,
-    /// The music that the world's text names, until the server reads it (FTEBI-49.5).
-    pub map_music: Vec<MapMusic>,
+    /// What entities' texts name that the server reads itself, until it does (FTEBI-49.5).
+    pub map_words: Vec<MapWord>,
 }
 
-/// Music of the world's, which its text may name where no field does.
+/// A name that means something to the server where no field has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapKey {
+    /// The world's music.
+    Music(MusicKey),
+    /// `traileffect`: the effect that the entity leaves behind it.
+    TrailEffect,
+    /// `emiteffect`: the effect that is always at the entity.
+    EmitEffect,
+}
+
+/// What the text of an entity says for such a name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MapMusic {
+pub struct MapWord {
+    /// The entity.
+    pub entity: EdictNumber,
     /// The name.
-    pub key: MusicKey,
+    pub key: MapKey,
     /// The value as the text has it.
     pub text: Vec<u8>,
 }
 
-impl MapMusic {
-    /// `SV_BadField`: what `key` of `entity` means to the server, when it is music.
-    pub(crate) fn named(entity: EdictNumber, key: &[u8]) -> Option<MusicKey> {
+impl MapKey {
+    /// `SV_BadField`: what `name` of `entity` means to the server.
+    pub(crate) fn named(entity: EdictNumber, name: &[u8]) -> Option<Self> {
+        match name {
+            b"traileffect" => return Some(Self::TrailEffect),
+            b"emiteffect" => return Some(Self::EmitEffect),
+            _ => {}
+        }
         if entity != EdictNumber::WORLD {
             return None;
         }
-        MusicKey::named(key.strip_prefix(b"_").unwrap_or(key))
+        MusicKey::named(name.strip_prefix(b"_").unwrap_or(name)).map(Self::Music)
     }
 }
 

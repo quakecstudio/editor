@@ -15,7 +15,7 @@
 use qc_builtins::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache,
 };
-use qc_builtins::fte::{Function, MapMusic};
+use qc_builtins::fte::Function;
 use qc_builtins::info::InfoTable;
 use qc_builtins::math;
 use qc_builtins::table::{
@@ -134,14 +134,6 @@ impl Server {
     pub(crate) fn echo(&mut self, text: &[u8]) {
         self.console_out.extend_from_slice(text);
         self.quakeworld.log.echo(&self.quakeworld.files, text);
-    }
-
-    /// `SV_BadField`: takes the music that the world's text names (FTEBI-49.5).
-    pub(crate) fn take_map_music(&mut self) {
-        for MapMusic { key, text } in core::mem::take(&mut self.builtins.engine_mut().fte.map_music)
-        {
-            self.messages.hexen2.music.set(key, &text);
-        }
     }
 
     /// Answers builtin `number` of the program's own game.
@@ -654,7 +646,8 @@ impl Builtins for Server {
             Ok(None) => Ok(()),
             Err(error) => Err(error),
         };
-        self.take_map_music();
+        let taken = ServerCall::in_builtin(context, self).take_map_words();
+        let answered = answered.and(taken);
         let (machine, progs) = context.program();
         self.builtins.engine_mut().follow_settings(machine, progs);
         let printed = core::mem::take(&mut self.builtins.engine_mut().console);

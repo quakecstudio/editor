@@ -1023,7 +1023,7 @@ impl World {
 impl ServerCall<'_, '_, '_> {
     /// Writes field `name` of the progs, not of the system set, when the progs has one:
     /// `GetEdictFieldValue`'s `if (val) val->_float = ...` (QW-8.2).
-    fn set_progs_field(&mut self, n: usize, name: &str, value: Slot) {
+    pub(crate) fn set_progs_field(&mut self, n: usize, name: &str, value: Slot) {
         let Some(slot) = self
             .vm
             .progs()

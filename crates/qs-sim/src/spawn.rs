@@ -1125,6 +1125,17 @@ pub enum LoadError {
     Run(qc_vm::RunError),
 }
 
+impl core::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Spawn(error) => error.fmt(f),
+            Self::Run(error) => error.fmt(f),
+        }
+    }
+}
+
+impl core::error::Error for LoadError {}
+
 /// C `atoi` of `text`: leading whitespace, an optional sign and a run of digits, stopping at
 /// the first non-digit (EDICT-8.2). No digits is 0.
 #[must_use]

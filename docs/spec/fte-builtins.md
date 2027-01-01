@@ -1136,6 +1136,7 @@ FTE keeps those in a tree that stops a mover of any size.
   - Spaces at the end of a name are cut in every game.
   - `light` is `light_lev` only when there is no field `light`.
 - **FTEBI-49.5** Some names mean something to the server where no field has them.
+  - `traileffect` and `emiteffect` name an effect. Its number goes into `traileffectnum` or `emiteffectnum`.
   - `MIDI` and `CD` on the world are its music, in any case of letters. They may start with `_`.
   - `sky` and `fog` are the client's.
 

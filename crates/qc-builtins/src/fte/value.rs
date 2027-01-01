@@ -22,10 +22,9 @@ use qs_bytes::integer::{strtoll, strtoull};
 use qs_bytes::stdio::format_f;
 
 use super::FteError;
-use super::state::MapMusic;
+use super::state::{MapKey, MapWord};
 use crate::engine_state::EngineState;
 use crate::error::RuntimeError;
-use crate::music::MusicKey;
 use crate::printf::convert::general;
 use crate::userinfo::atoi;
 
@@ -775,10 +774,10 @@ impl Values<'_, '_> {
 
     /// Sets the field that `key` names to the value `text`.
     fn read_pair(&mut self, number: EdictNumber, key: &[u8], mut text: Vec<u8>) {
-        let music = MapMusic::named(number, key);
+        let known = MapKey::named(number, key);
         if key.starts_with(b"_") {
-            if let Some(key) = music {
-                self.name_music(key, text);
+            if let Some(key) = known {
+                self.tell_server(number, key, text);
             }
             return;
         }
@@ -795,8 +794,8 @@ impl Values<'_, '_> {
                 .flatten()
         });
         let Some(field) = field else {
-            if let Some(key) = music {
-                self.name_music(key, text);
+            if let Some(key) = known {
+                self.tell_server(number, key, text);
             } else if !matches!(key, b"sky" | b"fog") {
                 let message = [b"'", key, b"' is not a field\n"].concat();
                 self.engine.print_for_developer(message);
@@ -809,8 +808,9 @@ impl Values<'_, '_> {
         }
     }
 
-    fn name_music(&mut self, key: MusicKey, text: Vec<u8>) {
-        self.engine.fte.map_music.push(MapMusic { key, text });
+    fn tell_server(&mut self, entity: EdictNumber, key: MapKey, text: Vec<u8>) {
+        let words = &mut self.engine.fte.map_words;
+        words.push(MapWord { entity, key, text });
     }
 }
 

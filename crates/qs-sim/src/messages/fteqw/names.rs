@@ -12,7 +12,8 @@
 
 use qc_builtins::BaseBuiltins;
 use qc_builtins::engine_state::Precache;
-use qc_builtins::fte::{FteError, Function};
+use qc_builtins::fte::{FteError, Function, MapKey, MapWord};
+use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
 
@@ -309,6 +310,25 @@ impl ServerCall<'_, '_, '_> {
         let names = DARKPLACES_EFFECTS.into_iter().map(str::as_bytes);
         for name in names.chain(effects_of(&file)) {
             self.effect_number(name)?;
+        }
+        Ok(())
+    }
+
+    /// `SV_BadField`: takes what the texts of entities name that is the server's (FTEBI-49.5).
+    pub(crate) fn take_map_words(&mut self) -> Result<(), RunError> {
+        let words = core::mem::take(&mut self.server.builtins.engine_mut().fte.map_words);
+        for MapWord { entity, key, text } in words {
+            let field = match key {
+                MapKey::Music(key) => {
+                    self.server.messages.hexen2.music.set(key, &text);
+                    continue;
+                }
+                MapKey::TrailEffect => "traileffectnum",
+                MapKey::EmitEffect => "emiteffectnum",
+            };
+            let number = self.effect_number(&text)?.unwrap_or(0);
+            let number = f32::from(u16::try_from(number).unwrap_or(0));
+            self.set_progs_field(entity.index(), field, Slot::from_f32(number));
         }
         Ok(())
     }
