@@ -27,6 +27,7 @@ use super::{LoadOptions, World, WorldError};
 use crate::UserCmd;
 use crate::collision::CONTENTS_WATER;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, bsp, node, plane};
+use crate::protocol::EntAlpha;
 use crate::server::{self, ServerCall};
 use qc_edict::system::SystemDefs;
 use qs_vfs::Hexen2Edition;
@@ -1766,6 +1767,25 @@ fn client_slots_and_none() {
     let w = &run.world;
     assert_eq!(w.vector(2, "origin"), [0.0, 0.0, 50.0]);
     assert!(w.float(2, "frags") >= 3.0);
+}
+
+// spec WORLD-8.3: an entity that `remove` frees leaves the map
+// spec NET-6.8: and leaves no alpha to the next entity of its number
+#[test]
+fn a_removed_entity_leaves_the_map_and_no_alpha() {
+    let source = "entity kept;\n\
+        void() gone = { remove(kept); };\n\
+        void() ticker = { kept = spawn(); kept.solid = 2; setorigin(kept, '0 0 100'); \
+        self.think = gone; self.nextthink = time + 0.5; };\n";
+    let mut run = run_on(&ledge(), source, &entity("ticker", "0 0 0", ""));
+    let server = &mut run.world.server;
+    assert!(server.collision.area().link_of(3).is_some());
+    let half = EntAlpha::encode(0.5);
+    server.messages.set_alpha(3, half);
+    run.frames(10, 0.1).unwrap();
+    let server = &run.world.server;
+    assert_eq!(server.collision.area().link_of(3), None);
+    assert_eq!(server.messages.alpha(3), EntAlpha::DEFAULT);
 }
 
 /// A connected player on `spec`: `PutClientInServer` makes a walking, living player of the
