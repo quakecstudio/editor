@@ -509,6 +509,7 @@ fn a_light_style_is_told_with_its_color() {
             "colored_(3, \"abc\", '1 0.5 0');",
             b"\x39\x03\x87\0\x04\0\x02\0\0abc\0",
         ),
+        ("lightstyle(255, \"abc\");", b"\x0c\xffabc\0"),
         ("lightstyle(300, \"abc\");", b"\x39\x2c\x47\x01abc\0"),
         ("lightstylestatic(3, 40);", b"\x0c\x03y\0"),
     ] {
@@ -580,6 +581,24 @@ fn a_style_is_as_bright_as_its_letter() {
     ] {
         let calls = format!("{style} print(ftos(getlightstylergb(5) == '{bright}));");
         assert_eq!(calling(&calls).printed(), "1", "{style}");
+    }
+}
+
+// spec FTEBI-32.4: a style's text has ten letters a second
+#[test]
+fn a_style_goes_through_its_letters() {
+    let calls = "vector light; lightstyle(5, \"abcdefghijklmnopqrstuvwxyz\"); \
+                 light = getlightstylergb(5); print(ftos(light_x * 256), \" \", ftos(time), \";\");";
+    let mut told = calling(calls).played();
+    for _ in 0..3 {
+        told.go();
+        told.run.frames(13, TIC).unwrap();
+    }
+    for shown in told.printed().split_terminator(';') {
+        let (letter, time) = shown.split_once(' ').unwrap();
+        let (letter, time): (f32, f32) = (letter.parse().unwrap(), time.parse().unwrap());
+        // The server's own clock is a double, so the letter may change a frame earlier or later.
+        assert!((letter - time * 10.0).abs() <= 1.0, "{shown}");
     }
 }
 

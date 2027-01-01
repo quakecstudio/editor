@@ -106,7 +106,8 @@ void() styles =
 	print(vtos(getlightstylergb(40)), "\n");
 	lightstyle(40, "m", '1 0.5 0'); print(vtos(getlightstylergb(40)), "\n");
 	lightstyle(40, "=0.5"); print(vtos(getlightstylergb(40)), "\n");
-	print(vtos(getlightstylergb(41)), "\n");
+	// Past the end of its list FTE reads what is in the memory there.
+	print(vtos(getlightstylergb(39)), "\n");
 	// spec FTEBI-32.6: a number for a letter
 	lightstylestatic(42, 12); print(getlightstyle(42), "\n");
 	lightstylestatic(42, 99); print(getlightstyle(42), "\n");
