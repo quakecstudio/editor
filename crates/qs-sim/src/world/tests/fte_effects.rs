@@ -307,6 +307,41 @@ fn a_program_makes_effects_of_its_own() {
     );
 }
 
+// spec FTEBI-28.2: once for each effect, however often the program makes it
+#[test]
+fn an_effect_made_often_is_told_once() {
+    let more = "float(float style, string name, ...) RegisterTempEnt = #0;\n\
+        void() worldspawn = { local float n; n = 0; \
+        while (n < 5000) { RegisterTempEnt(0, \"often\"); n = n + 1; } \
+        RegisterTempEnt(1, \"often\"); };\n";
+    let mut told = with(more, "").loaded();
+    told.enter();
+    for sent in told.sent() {
+        let times = |bytes: &[u8]| sent.windows(bytes.len()).filter(|at| *at == bytes).count();
+        assert_eq!(times(b"often\0"), 1);
+        assert_eq!(times(&joined(&[&[67, 255, 0, 1], b"often\0"])), 1);
+    }
+}
+
+// spec FTEBI-28.2: and before the effect is shown, by which the client reads what shows it
+#[test]
+fn an_effect_is_told_before_it_is_shown() {
+    let mut told = with(
+        CUSTOM,
+        "CustomTempEnt(beam, '8 16 24', '32 40 48', 7, '1 2 3');",
+    )
+    .loaded();
+    told.run.connect();
+    told.run.connect();
+    let looks = joined(&[&[67, 255, 1, 161], b"beam\0"]);
+    let shown = joined(&[&[67, 1], &at([8, 16, 24])]);
+    for sent in told.go() {
+        let place = |bytes: &[u8]| sent.windows(bytes.len()).position(|at| at == bytes);
+        let (looks, shown) = (place(&looks).unwrap(), place(&shown).unwrap());
+        assert!(looks < shown, "{looks} {shown}");
+    }
+}
+
 // spec FTEBI-28.3: an effect has the parameters that its style says
 // spec FTEBI-28.4: one that stays is told by its entity, and goes away without a place
 #[test]

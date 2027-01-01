@@ -258,7 +258,7 @@ pub(super) fn state(host: &mut Host, radius: Option<f64>) -> Value {
     let asked = qs_bridge::Host::call(&mut host.world.level.game, &id, "state", &params);
     assert!(matches!(asked, qs_bridge::Answer::Later));
     for _ in 0..4 {
-        host.world.answer_play();
+        host.world.answer_play(None);
         let responses = host.world.level.game.take_responses();
         if let Some((_, outcome)) = responses.into_iter().find(|(answered, _)| *answered == id) {
             let digest = outcome.unwrap();
@@ -315,7 +315,7 @@ fn a_map_with_no_areas_has_no_view() {
         let id = qs_bridge::Id::Number(8001);
         let asked = qs_bridge::Host::call(&mut host.world.level.game, &id, "state", &json!({}));
         assert!(matches!(asked, qs_bridge::Answer::Later));
-        host.world.answer_play();
+        host.world.answer_play(None);
         let responses = host.world.level.game.take_responses();
         assert!(
             responses.iter().any(|(answered, _)| *answered == id),
@@ -868,7 +868,7 @@ fn an_answer_is_pending_until_a_frame_answers_the_state() {
         assert!(matches!(asked, qs_bridge::Answer::Later));
         assert!(host.world.level.game.answer_pending(), "{:?}", spec.game);
         for _ in 0..4 {
-            host.world.answer_play();
+            host.world.answer_play(None);
         }
         assert!(!host.world.level.game.answer_pending(), "{:?}", spec.game);
         let answered = host.world.level.game.take_responses();

@@ -9,7 +9,6 @@
 
 //! The effects that a program makes itself (FTEBI-28).
 
-use qc_builtins::engine_state::MessageDest;
 use qc_builtins::fte::{FteError, Function};
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
@@ -18,6 +17,7 @@ use qs_units::Vec3;
 
 use super::Delivery;
 use super::sending::{Audience, Reach};
+use super::waiting::Subject;
 use crate::builtins::{PARM0, PARM1, PARM2};
 use crate::messages::Message;
 use crate::protocol::fteqw::{EFFECT_GONE, EFFECT_LOOKS, EffectStyle, SVC_CUSTOM_EFFECT};
@@ -38,6 +38,8 @@ const FADE_SCALE: f32 = 64.0;
 pub(super) struct CustomEffect {
     name: Vec<u8>,
     style: EffectStyle,
+    /// The bytes of its stain, glow and fade.
+    looks: Vec<i32>,
 }
 
 /// The parameters of a call, read in their order.
@@ -105,10 +107,10 @@ impl ServerCall<'_, '_, '_> {
         let effects = &self.server.fte.custom_effects;
         let known = effects.iter().position(|effect| effect.name == name);
         let number = known.unwrap_or(effects.len());
-        let Some(short) = u8::try_from(number).ok().filter(|_| number < MOST_EFFECTS) else {
+        if number >= MOST_EFFECTS {
             self.con_printf(b"Too many custom effects\n")?;
             return self.set_return(-1.0);
-        };
+        }
         let mut parameters = Parameters {
             call: self,
             next: PARM2,
@@ -117,24 +119,28 @@ impl ServerCall<'_, '_, '_> {
         let read = parameters.next;
         self.check_argc(read, b"Bad argument count\n")?;
         // Each client is told of it as it comes in (FTEBI-28.2).
-        let message = self.message_of(|message| {
-            message.write_byte(SVC_CUSTOM_EFFECT);
-            message.write_byte(EFFECT_LOOKS);
-            message.write_bytes(&[short]);
-            message.write_byte(style.bits());
-            message.write_string(&name);
-            for look in &looks {
-                message.write_byte(*look);
-            }
-        });
-        self.share(MessageDest::Init, &message)?;
-        let effect = CustomEffect { name, style };
+        let effect = CustomEffect { name, style, looks };
         let effects = &mut self.server.fte.custom_effects;
         match effects.get_mut(number) {
             Some(slot) => *slot = effect,
             None => effects.push(effect),
         }
-        self.set_return(f32::from(short))
+        self.set_return(u16::try_from(number).unwrap_or(0).into())
+    }
+
+    /// What tells a client of effect `number`.
+    pub(super) fn looks_message(&self, number: usize) -> Option<Vec<u8>> {
+        let effect = self.server.fte.custom_effects.get(number)?;
+        Some(self.message_of(|message| {
+            message.write_byte(SVC_CUSTOM_EFFECT);
+            message.write_byte(EFFECT_LOOKS);
+            message.write_byte(i32::try_from(number).unwrap_or(0));
+            message.write_byte(effect.style.bits());
+            message.write_string(&effect.name);
+            for look in &effect.looks {
+                message.write_byte(*look);
+            }
+        }))
     }
 
     /// The bytes of an effect's stain, glow and fade.
@@ -188,7 +194,11 @@ impl ServerCall<'_, '_, '_> {
                     message.write_byte(number);
                     message.write_short(n | EFFECT_GONE);
                 });
-                return self.send_custom_effect(Reach::All, Delivery::Reliable, &message);
+                return self.send_custom_effect(
+                    place_of,
+                    (Reach::All, Delivery::Reliable),
+                    &message,
+                );
             }
         }
         let mut parameters = Parameters { call: self, next };
@@ -222,15 +232,22 @@ impl ServerCall<'_, '_, '_> {
             }
         });
         match kept {
-            Some(_) => self.send_custom_effect(Reach::All, Delivery::Reliable, &message),
-            None => self.send_custom_effect(Reach::Seen(place), Delivery::Datagram, &message),
+            Some(_) => {
+                self.send_custom_effect(place_of, (Reach::All, Delivery::Reliable), &message)
+            }
+            None => self.send_custom_effect(
+                place_of,
+                (Reach::Seen(place), Delivery::Datagram),
+                &message,
+            ),
         }
     }
 
+    /// Sends a message about effect `number`.
     fn send_custom_effect(
         &mut self,
-        reach: Reach,
-        delivery: Delivery,
+        number: usize,
+        (reach, delivery): (Reach, Delivery),
         message: &[u8],
     ) -> Result<(), RunError> {
         let audience = Audience {
@@ -238,6 +255,19 @@ impl ServerCall<'_, '_, '_> {
             delivery,
             dimensions: self.sent_dimensions(),
         };
-        self.send_to(&audience, message)
+        let looks = Subject::CustomEffect(number);
+        for id in self.clients_of(&audience) {
+            // A client reads the message by the looks of the effect. One that has not been told
+            // them yet is told them first, and what may be lost would come before them.
+            let slot = self.server.clients.get(id);
+            let delivery = if slot.is_some_and(|slot| slot.fte.waiting.contains(&looks)) {
+                Delivery::Reliable
+            } else {
+                delivery
+            };
+            self.tell_now(id, looks)?;
+            self.send(id, delivery, message)?;
+        }
+        Ok(())
     }
 }

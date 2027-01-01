@@ -29,6 +29,8 @@ pub(super) enum Subject {
     Sound(usize),
     /// A particle effect, of which the first is number 1.
     Effect(usize),
+    /// An effect that the program has made, by its number.
+    CustomEffect(usize),
     LightStyle(usize),
 }
 
@@ -43,9 +45,12 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Has client `id`, which comes in, told of the effects, and of the light styles that id's
-    /// messages to it do not have (FTEBI-30.7, FTEBI-32.2).
+    /// messages to it do not have (FTEBI-28.2, FTEBI-30.7, FTEBI-32.2).
     pub(in crate::messages) fn tell_entering(&mut self, id: ClientId) {
-        let effects = (1..=self.server.fte.effects.len()).map(Subject::Effect);
+        let fte = &self.server.fte;
+        let effects = (1..=fte.effects.len()).map(Subject::Effect);
+        let custom = (0..fte.custom_effects.len()).map(Subject::CustomEffect);
+        let effects = effects.chain(custom);
         let styles = self.server.builtins.engine().lightstyles.iter().enumerate();
         let styles = styles
             .skip(LIMIT_MAX_LIGHTSTYLES)
@@ -116,6 +121,7 @@ impl ServerCall<'_, '_, '_> {
                 let name = self.server.fte.effects.get(number.checked_sub(1)?)?;
                 (number | PRECACHE_EFFECT, name.as_slice())
             }
+            Subject::CustomEffect(number) => return self.looks_message(number),
             Subject::LightStyle(style) => return Some(self.style_message(style)),
         };
         // `svcfte_precache` (FTEBI-30.3).

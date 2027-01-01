@@ -383,6 +383,7 @@ impl Viewer {
         // bridge sends.
         self.answer_play();
         self.read_seats(frametime, client_seconds);
+        self.show_pictures();
         if let Some(benchmark) = &mut self.benchmark {
             // A slow turn, so the whole view around the start is drawn.
             self.level
@@ -540,6 +541,7 @@ impl Viewer {
                         self.change_level(loaded);
                         // AGPLAY-3.3: the frame that loaded a level is checked as it ends.
                         self.answer_play();
+                        self.show_pictures();
                         if to_game {
                             self.dest = KeyDest::Game;
                         }
@@ -587,19 +589,25 @@ impl Viewer {
     /// Each other local player's client reads what its own slot was sent (L-86).
     fn read_seats(&mut self, frametime: f64, client_seconds: f64) {
         let realtime = self.started.elapsed().as_secs_f64();
-        let mut is_stale = false;
         for view in &mut self.seats {
-            let events = view.read(
+            view.read(
                 &mut self.level.game,
                 (frametime_f32(frametime), client_seconds),
                 (&mut self.level.files, &mut self.level.rand),
                 realtime,
             );
-            // A picture may be for one player alone (FTEBI-29.2).
-            is_stale |= self
-                .level
+        }
+    }
+
+    /// Reads the pictures on the players' screens, and draws with them. One may be for one player
+    /// alone (FTEBI-29.2).
+    fn show_pictures(&mut self) {
+        let mut is_stale = self.level.load_pictures();
+        for view in &self.seats {
+            let level = &mut self.level;
+            is_stale |= level
                 .files
-                .load_pictures(&mut self.level.play, &events);
+                .load_pictures(&mut level.play, view.seat().client());
         }
         if is_stale {
             self.install_renderer();

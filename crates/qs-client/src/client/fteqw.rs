@@ -172,7 +172,7 @@ impl Client {
         if let Some(read) = self.read_effect(cmd, r, rand, events) {
             return read.map(|()| None);
         }
-        if self.read_picture(cmd, r, events).is_some() {
+        if self.read_picture(cmd, r).is_some() {
             return Ok(None);
         }
         let body = r.rest();

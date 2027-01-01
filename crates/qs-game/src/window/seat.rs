@@ -115,25 +115,21 @@ impl SeatView {
 
     /// Its client's frame of `frametime` seconds, or for a QuakeWorld client of the host's
     /// `seconds` (QW-14.9), what the server printed to it put on its notify lines at
-    /// `realtime`. What the server sent.
+    /// `realtime`.
     pub(super) fn read(
         &mut self,
         game: &mut Game,
         times: (f32, f64),
         readers: (&mut dyn Models, &mut dyn Random),
         realtime: f64,
-    ) -> Vec<Event> {
+    ) {
         match self.seat.read(game.world_mut(), times, readers) {
             Ok(events) => {
                 // QW-18.1: the server's `cmd snap`.
                 self.remote_shot.ask_for(&events);
                 self.print(&events, realtime);
-                events
             }
-            Err(error) => {
-                tracing::warn!(%error, player = self.seat.player().number, "client");
-                Vec::new()
-            }
+            Err(error) => tracing::warn!(%error, player = self.seat.player().number, "client"),
         }
     }
 

@@ -294,7 +294,16 @@ fn a_picture_that_a_program_shows() {
         // One that is there is not read again.
         assert!(!play.add_picture(path, &read), "{path}");
     }
-    assert!(!play.add_picture("gfx/none.lmp", &read));
+    let looked = core::cell::Cell::new(0);
+    let counted = |name: &str| {
+        looked.update(|times| times + 1);
+        read(name)
+    };
+    assert!(!play.add_picture("gfx/none.lmp", &counted));
+    let once = looked.take();
+    assert!(once > 0);
+    assert!(!play.add_picture("gfx/none.lmp", &counted));
+    assert_eq!(looked.take(), 0);
     assert!(!play.add_picture("gfx/late.v2", &read));
 }
 

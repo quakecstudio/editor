@@ -319,7 +319,6 @@ impl Seat {
     }
 
     /// Its client.
-    #[cfg(test)]
     pub(crate) const fn client(&self) -> &Client {
         &self.client
     }

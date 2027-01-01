@@ -10,7 +10,7 @@ use qs_sim::Message;
 use crate::client::fteqw::tests::{QUAKE, hear, in_a_level};
 use crate::fitz_tests::{msg, serverinfo};
 use crate::hud::{Anchor, HudItem};
-use crate::{Client, Event, KeyDest};
+use crate::{Client, KeyDest};
 
 const SHOW: i32 = 69;
 const HIDE: i32 = 70;
@@ -32,14 +32,14 @@ fn shown(client: &mut Client) -> Vec<(String, i32, i32)> {
     pictures.collect()
 }
 
-fn tell(client: &mut Client, write: impl FnOnce(&mut Message)) -> Vec<Event> {
+fn tell(client: &mut Client, write: impl FnOnce(&mut Message)) {
     let mut message = msg(QUAKE);
     write(&mut message);
-    hear(client, message.take()).unwrap()
+    hear(client, message.take()).unwrap();
 }
 
 /// Shows the picture `path` in `slot`.
-fn show(client: &mut Client, slot: &str, path: &str, (zone, x, y): (i32, i32, i32)) -> Vec<Event> {
+fn show(client: &mut Client, slot: &str, path: &str, (zone, x, y): (i32, i32, i32)) {
     tell(client, |message| {
         message.write_byte(SHOW);
         message.write_byte(zone);
@@ -55,13 +55,12 @@ fn show(client: &mut Client, slot: &str, path: &str, (zone, x, y): (i32, i32, i3
 fn a_picture_by_its_slot() {
     let mut client = in_a_level();
     let picture = |path: &str, x: i32, y: i32| (path.to_owned(), x, y);
-    let events = show(&mut client, "a", "gfx/a", (0, 1, 2));
-    assert_eq!(events, [Event::Picture("gfx/a".to_owned())]);
+    show(&mut client, "a", "gfx/a", (0, 1, 2));
     show(&mut client, "b", "gfx/b", (0, 3, 4));
     let both = [picture("gfx/a", 1, 2), picture("gfx/b", 3, 4)];
     assert_eq!(shown(&mut client), both);
 
-    let events = tell(&mut client, |message| {
+    tell(&mut client, |message| {
         message.write_byte(UPDATE);
         message.write_string(b"a");
         message.write_string(b"gfx/c");
@@ -71,7 +70,6 @@ fn a_picture_by_its_slot() {
         message.write_short(5);
         message.write_short(6);
     });
-    assert_eq!(events, [Event::Picture("gfx/c".to_owned())]);
     let changed = [picture("gfx/c", 1, 2), picture("gfx/b", 5, 474)];
     assert_eq!(shown(&mut client), changed);
 
@@ -96,6 +94,8 @@ fn a_picture_by_its_slot() {
         message.write_short(8);
     });
     assert_eq!(shown(&mut client), [picture("gfx/b", 5, 474)]);
+    let files: Vec<String> = client.picture_files().collect();
+    assert_eq!(files, ["gfx/b"]);
     tell(&mut client, |message| {
         message.write_byte(UPDATE);
         message.write_string(b"late");

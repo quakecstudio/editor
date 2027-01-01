@@ -316,8 +316,7 @@ impl PlayedLevel {
         true
     }
 
-    /// Reads the models and the pictures that the server names in `events`; whether the map needs a
-    /// new renderer.
+    /// Reads the models that the server names in `events`; whether the map needs a new renderer.
     pub(crate) fn load_named(&mut self, events: &[Event]) -> bool {
         // QW-14.2: a QuakeWorld client's models arrive after its level loaded, and FTE's server
         // names more while it goes on (FTEBI-30.3).
@@ -327,8 +326,14 @@ impl PlayedLevel {
         if has_models {
             self.load_models();
         }
-        let has_pictures = self.files.load_pictures(&mut self.play, events);
-        has_models || has_pictures
+        has_models
+    }
+
+    /// Reads the pictures on the player's screen that the play has not; whether the map needs a new
+    /// renderer. What the client shows decides, and not the message that came: a level's first
+    /// messages come before its play is there, and a checkpoint brings back an earlier client.
+    pub(crate) fn load_pictures(&mut self) -> bool {
+        self.files.load_pictures(&mut self.play, &self.client)
     }
 
     /// Reads the models the client precached into the play, as a QuakeWorld client's list

@@ -11,7 +11,7 @@ use qs_sim::protocol::fteqw::{SVC_HIDEPIC, SVC_MOVEPIC, SVC_SHOWPIC, SVC_UPDATEP
 use qs_sim::{Message, Overflow};
 
 use super::{Subject, Told};
-use crate::client::{Client, Event};
+use crate::client::Client;
 use crate::hud::{Anchor, HudItem, Placed};
 use crate::message::Reader;
 
@@ -71,11 +71,6 @@ impl Picture {
         String::from_utf8_lossy(&self.file).into_owned()
     }
 
-    /// The host is to have the picture's file.
-    fn load(&self) -> Event {
-        Event::Picture(self.path())
-    }
-
     fn message(&self) -> Vec<u8> {
         let mut message = Message::new(MESSAGE_ROOM, Overflow::Allowed);
         message.write_byte(self.zone.0);
@@ -108,12 +103,7 @@ impl Told {
 
 impl Client {
     /// Reads message `cmd` when it is one about a picture.
-    pub(super) fn read_picture(
-        &mut self,
-        cmd: i32,
-        r: &mut Reader<'_>,
-        events: &mut Vec<Event>,
-    ) -> Option<()> {
+    pub(super) fn read_picture(&mut self, cmd: i32, r: &mut Reader<'_>) -> Option<()> {
         let told = self.fteqw.as_mut()?;
         match cmd {
             SVC_SHOWPIC => {
@@ -121,7 +111,6 @@ impl Client {
                 let picture = told.picture(r.string());
                 picture.file = r.string();
                 (picture.zone, picture.x, picture.y) = (zone, r.short(), r.short());
-                events.push(picture.load());
             }
             SVC_HIDEPIC => {
                 let slot = r.string();
@@ -135,7 +124,6 @@ impl Client {
             SVC_UPDATEPIC => {
                 let picture = told.picture(r.string());
                 picture.file = r.string();
-                events.push(picture.load());
             }
             _ => return None,
         }
@@ -148,11 +136,21 @@ impl Client {
         Some(())
     }
 
+    /// The pictures that the server has put on the screen.
+    fn sent_pictures(&self) -> impl Iterator<Item = &Picture> {
+        let pictures = self.fteqw.iter().flat_map(|told| &told.pictures);
+        pictures.filter(|picture| !picture.file.is_empty())
+    }
+
+    /// The files of the pictures that the server has put on the screen, which the host reads
+    /// (FTEBI-29.3).
+    pub fn picture_files(&self) -> impl Iterator<Item = String> {
+        self.sent_pictures().map(Picture::path)
+    }
+
     /// `SCR_ShowPics_Draw`: the pictures on a screen of this size.
     pub(in crate::client) fn placed_pictures(&self, screen: [i32; 2]) -> Vec<Placed> {
-        let pictures = self.fteqw.iter().flat_map(|told| &told.pictures);
-        pictures
-            .filter(|picture| !picture.file.is_empty())
+        self.sent_pictures()
             .map(|picture| {
                 let (x, y) = picture.zone.place((picture.x, picture.y), screen);
                 Placed {
