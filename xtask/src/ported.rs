@@ -489,11 +489,11 @@ mod tests {
         let counts: Vec<usize> = upstreams.iter().map(|u| u.copyrights.len()).collect();
         // QuakeSpasm's row lists its three common lines and bgmusic.c's two, ericw-tools' its
         // two common lines and the two of its light's files (docs/porting.md).
-        // FTEQW's rows for `engine/server/` and for `engine/common/` and `engine/client/` list id's
-        // line and its own, and its row for `iqm/` Lee Salzman's line and its own (ADR-0030). uHexen2's lists id's, Raven's and O.Sezer's, and
+        // FTEQW's rows for `engine/server/`, for `engine/common/` and `engine/client/`, and for
+        // `engine/gl/` list id's line and its own, and its row for `iqm/` Lee Salzman's line and its own (ADR-0030). uHexen2's lists id's, Raven's and O.Sezer's, and
         // the two of `snd_dma.c`.
-        assert_eq!(counts, [1, 1, 1, 2, 2, 2, 5, 5, 6, 1, 4, 5, 1, 1]);
-        assert!(upstreams[7].copyrights.contains(&SPIKE.to_owned()));
+        assert_eq!(counts, [1, 1, 1, 2, 2, 2, 2, 5, 5, 6, 1, 4, 5, 1, 1]);
+        assert!(upstreams[8].copyrights.contains(&SPIKE.to_owned()));
         assert!(super::upstreams("## Upstreams\n| `a/b` | `not a copyright` |\n").is_err());
         assert!(super::upstreams("# no table\n").is_err());
         let elsewhere = "## Other\n| `a/b` | `Copyright (C) x` |\n## Upstreams\n\
