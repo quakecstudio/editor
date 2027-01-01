@@ -253,7 +253,17 @@ fn at_most(turned: f32, speed: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axes, MeshSigns, perpendicular};
+    use super::{Axes, MeshSigns, perpendicular, vector_angles};
+
+    // spec FTEBI-5.3: a model that faces up has a pitch above 0, unless the settings say otherwise
+    #[test]
+    fn a_models_pitch_goes_up() {
+        for (setting, expected) in [(None, 45.0), (Some(-1.0), 45.0), (Some(1.0), 315.0)] {
+            let signs = MeshSigns::from_settings(setting, None);
+            let [pitch, ..] = vector_angles([1.0, 0.0, 1.0], None, signs);
+            assert!((pitch - expected).abs() < 0.001, "{setting:?}: {pitch}");
+        }
+    }
 
     // spec FTEBI-5.6: half a turn is made the way it is counted, and a speed below 0 turns away
     #[test]
