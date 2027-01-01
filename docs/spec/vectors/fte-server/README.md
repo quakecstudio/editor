@@ -10,6 +10,10 @@ those lines by hand.
 | [`text.qc`](text.qc) | Texts: their characters, encodings, colours, comparisons and info strings |
 | [`numbers.qc`](numbers.qc) | Numbers, vectors and angles, and entities that turn |
 | [`words.qc`](words.qc) | Texts cut into words, and `sprintf` |
+| [`stores.qc`](stores.qc) | String buffers and hash tables |
+| [`settings.qc`](settings.qc) | Settings that a program reads, sets and makes |
+| [`memory.qc`](memory.qc) | Memory that a program takes, and pointers |
+| [`files.qc`](files.qc) | Files that a program reads and writes, and searches for files |
 | [`server.qc`](server.qc) | The builtins that FTE has by id's numbers: numbers, vectors, contents, traces, entities and settings |
 
 `cargo test -p qs-differential` runs every program in our server and compares it with the recording.
@@ -22,5 +26,7 @@ and checks the recordings. With `--record` it writes them.
   `crates/qs-differential` has both.
 - It names a builtin that FTEQCC works out itself `call_` and the name, such as `call_min`. Otherwise a
   call with constants never reaches the server (FTEF-32.32).
-- It prints with `dprint`. Both servers run with `developer` 1.
+- It prints with `dprint`, or with `print` when it sets `developer` to 0. Both servers start with
+  `developer` 1, and a program sets that again at its end, because the entry points use `dprint`.
+- It may read the few files that `fte_server.rs` puts in the game's folder, and write its own.
 - It avoids what differs from one computer to another, such as the time and the last bits of `sin`.

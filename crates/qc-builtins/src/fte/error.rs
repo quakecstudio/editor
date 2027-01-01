@@ -68,6 +68,19 @@ pub enum FteError {
 /// The numbers that MVDSV gives builtins, `binum >= 83 && binum < 105`.
 const MVDSV_NUMBERS: core::ops::Range<u32> = 83..105;
 
+/// A number as C's `%#x` writes it: 0 has no `0x`.
+struct Hexadecimal(i32);
+
+impl fmt::Display for Hexadecimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0 == 0 {
+            f.write_str("0")
+        } else {
+            write!(f, "{:#x}", self.0)
+        }
+    }
+}
+
 impl fmt::Display for FteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -100,10 +113,10 @@ impl fmt::Display for FteError {
                 pointer,
                 first,
                 last,
-            } => writeln!(
-                f,
-                "PF_memcpy: invalid {end} ({pointer:#x}[{first:#x}...{last:#x}]"
-            ),
+            } => {
+                let [pointer, first, last] = [pointer, first, last].map(|n| Hexadecimal(*n));
+                writeln!(f, "PF_memcpy: invalid {end} ({pointer}[{first}...{last}]")
+            }
             Self::WordAddress { builtin } => writeln!(f, "{builtin}: invalid dest"),
             // `PF_max` names `PF_min` too.
             Self::TooFewNumbers => f.write_str("PF_min: must supply at least 2 floats\n"),

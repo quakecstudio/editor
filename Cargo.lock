@@ -3965,6 +3965,7 @@ dependencies = [
  "qs-map",
  "qs-map-bsp",
  "qs-sim",
+ "qs-vfs",
 ]
 
 [[package]]

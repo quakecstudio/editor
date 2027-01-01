@@ -24,6 +24,7 @@ qs-diff.workspace = true
 qs-map.workspace = true
 qs-map-bsp.workspace = true
 qs-sim.workspace = true
+qs-vfs.workspace = true
 
 [dev-dependencies]
 qc-syntax.workspace = true
