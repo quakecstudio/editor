@@ -11,11 +11,12 @@ use qc_progs::{Op, OpcodeTarget};
 use qc_sema::tree::{Expr, Kind, Node};
 use qc_sema::{DefId, Etype, SimpleType, Type};
 
+use super::call_value::CallValue;
 use super::constants::float_immediate;
 use super::element::IndexWord;
 use super::gap::{Gap, Lowered};
 use super::sizes::{PAIR_WORDS, VECTOR_WORDS};
-use super::{Fteqcc, SETTER_VALUE_SLOT, ValueUse};
+use super::{Fteqcc, SETTER_VALUE_SLOT};
 use crate::Internal;
 use crate::ir::{BodyStatement, Effect, Name};
 
@@ -45,12 +46,11 @@ pub(super) enum ArrayOf {
 }
 
 impl ArrayOf {
-    /// The words of an element.
-    pub(super) const fn words(self) -> u32 {
+    /// The basic type of what its `ArrayGet*` returns.
+    const fn returned(self) -> Etype {
         match self {
-            Self::Words => 1,
-            Self::Vectors => VECTOR_WORDS,
-            Self::Wide(words) => words,
+            Self::Words => Etype::Float,
+            Self::Vectors | Self::Wide(_) => Etype::Vector,
         }
     }
 
@@ -338,7 +338,7 @@ impl<'t> Fteqcc<'t, '_> {
                 ..BodyStatement::bare(Op::Call1)
             });
         }
-        self.live = Some(of.words());
+        self.returns(Some(CallValue::of(of.returned())));
         Name::Return
     }
 
@@ -427,13 +427,12 @@ impl<'t> Fteqcc<'t, '_> {
     /// index, a vector array's divided back by 3, stored to the setter's first parameter
     /// unless it folds, the value, converted to `to` when the assignment `node` converts it, to
     /// its second by its size `store`, then the call of `ArraySet*`. The assignment's value is
-    /// the value stored; one still in `RETURN` that is `used` is copied before the call
-    /// (FTE-18.13).
+    /// the value stored; one still in `RETURN` is copied before the call (FTE-18.13).
     pub(super) fn array_set(
         &mut self,
         (node, target): (&Node, &Node),
         value: &Node,
-        (store, used): (Op, ValueUse),
+        store: Op,
         to: Option<Etype>,
     ) -> Lowered<Name> {
         let gap = Gap::Store;
@@ -467,10 +466,13 @@ impl<'t> Fteqcc<'t, '_> {
             Some(to) => self.converted(node, value, stored, to, gap)?.0,
             None => stored,
         };
-        let returned = at == Name::Return;
         let mut at = self.renamed(at, mark);
         if of == ArrayOf::Vectors {
             at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
+        }
+        // An index that is still a call's value is read where it is.
+        if at == Name::Return {
+            self.live = None;
         }
         // FTEF-31.35: with `OP_CALL1H` the index and the value are the call's own operands, a
         // value still in `RETURN` copied out of it first (`QCC_ClobberDef`) and the copy read.
@@ -490,11 +492,6 @@ impl<'t> Fteqcc<'t, '_> {
             made.c = Some(Name::Parameter(0));
         } else {
             self.store(at, Name::Parameter(0));
-            // An index that was a call's value is read, even from its copy, and the value
-            // stored after it is no longer copied before the call.
-            if returned {
-                self.live = None;
-            }
         }
         // FTEF-32.27: the value is the setter's second argument, stored by its size.
         let by_size = if store == Op::StoreV {
@@ -503,12 +500,7 @@ impl<'t> Fteqcc<'t, '_> {
             of.store()
         };
         // FTE-18.13: the stored value is the assignment's, still live, which the call copies.
-        let live = match (used, stored) {
-            (ValueUse::Read, Name::Return) => {
-                Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 })
-            }
-            _ => self.live,
-        };
+        let live = self.live;
         self.push(BodyStatement {
             a: Some(stored),
             b: Some(Name::Parameter(1)),

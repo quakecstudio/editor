@@ -1712,9 +1712,23 @@ groups:
           - COMP-8
         summary: |
           Our compiler does not write four things that FTEQCC does: `alloca`, an array whose size is known only when the program runs, and an assignment to one part of a vector in an array, such as `array[i].vec_z += x`. The fourth is a group of updates of doubles and 64-bit integers: `d += x` of a `__double`, `*p += x` through a pointer, `f++` of a field, `&` and `|` of a double, and `c ? a : b` whose two values have different types. The virtual machine already runs what FTEQCC writes for them.
+
+          **Found with P9-25** (2027-01-01), by compiling about 30 forms of expression over each type with FTEQCC and with ours. Ours says "not compiled yet" for these:
+
+          - `if`, `!`, `&&`, `||` and `~` of a `__double`, an `__int64` or a `__uint64`.
+          - Reading or updating an element of an array of one of those types.
+          - `c ? a : b` of two pointers, `if` of an accessor type of a float, and an `__int8` or `__int16` as an argument.
+          - On a target with no 64-bit opcodes: `==`, `?:` and `switch` of an `__int64`.
+
+          Ours compiles these, but not to FTEQCC's statements:
+
+          - The result of a call that returns an `__int8` or `__int16` is not cut to its width. FTEQCC writes an `OP_BITEXTEND_U` and an `OP_BITEXTEND_I`.
+          - An operator on a value of type `variant` takes another opcode.
+          - A program that returns a struct of four words compiles, but FTEQCC refuses it for a target below `fte_6614`, and passes such a struct by `OP_PUSH` above it.
+          - Under `-Tid`, FTEQCC copies the vector that an array's getter returned with one `OP_STORE_F`, and so loses two of its words. Ours keeps the three. It needs a statement of DIFF-14.
         depends: []
         deliverable:
-          - 'crates/qc-codegen/src/ and crates/qc-sema/src/: the four'
+          - 'crates/qc-codegen/src/ and crates/qc-sema/src/: the four, and the differences found with P9-25'
           - 'docs/spec/: a statement for each, which names FTEQCC''s function'
         acceptance:
           - A program with each gives what FTEQCC's gives, in the compiler differential

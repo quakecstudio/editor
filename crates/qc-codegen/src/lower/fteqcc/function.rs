@@ -95,6 +95,7 @@ impl<'i> Function<'i> {
             tree,
             function: self,
             body: Body::default(),
+            returned: None,
             live: None,
             unfreed: None,
             not_of_return: None,

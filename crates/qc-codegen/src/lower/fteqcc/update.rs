@@ -18,7 +18,6 @@ use super::opcodes::{
     array_load_op, definition_store, field_load_op, global_load_op, global_store_op,
     small_store_op, stored_by,
 };
-use super::sizes::VECTOR_WORDS;
 use super::{Fteqcc, ValueUse};
 use crate::Internal;
 use crate::ir::{BodyStatement, Name};
@@ -126,7 +125,7 @@ impl Fteqcc<'_, '_> {
         // call that reads the element overwrites it.
         let operand_mark = self.copies.len();
         if let Some((Name::Return, _)) = first {
-            self.live = Some(if by == Etype::Vector { VECTOR_WORDS } else { 1 });
+            self.live = self.returned;
         }
         if let Some((operand, _)) = first
             && IN_PLACE.contains(&op)

@@ -12,7 +12,8 @@
 //! (`layers.toml`). Each pair adds a row to `target/compiler-diff/<id>/summary.md`
 //! (DIFF-12.30).
 //!
-//! - `cargo xtask compiler-diff` and `--fast`: the CI subset, id 1.01, fewer rounds of calls.
+//! - `cargo xtask compiler-diff` and `--fast`: the CI subset, id 1.01, fewer rounds of calls,
+//!   then the statements that copy a call's value (DIFF-14.15, `call_values.rs`).
 //! - `cargo xtask compiler-diff --full <codebase>`: the nightly run's 128 rounds over one
 //!   codebase, id 1.01, a rerelease codebase or a corpus mod, which the nightly workflow runs
 //!   as one job per codebase; `--full` may also name a corpus mod not yet at the bar.
@@ -35,6 +36,7 @@ use crate::oracles::codegen::Profile;
 use crate::oracles::{self, Oracles, codegen, id101, rerelease};
 use crate::shard::Shard;
 
+mod call_values;
 mod functions;
 
 /// The vanilla corpus codebases, the ones id's `qcc` compiles (`corpus/manifest.toml`).
@@ -136,6 +138,9 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         let summary = work.join("summary.md");
         write(&summary, SUMMARY_HEADER.as_bytes())?;
         ok &= run_suite(root, mode, id, &progs, &summary)?;
+    }
+    if mode == Mode::Fast {
+        ok &= call_values::check(root, &oracles, &out.join("call-values"))?;
     }
     Ok(ok)
 }

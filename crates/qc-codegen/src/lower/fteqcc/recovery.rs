@@ -5,6 +5,7 @@
 use qc_sema::tree::Node;
 
 use super::Fteqcc;
+use super::call_value::CallValue;
 use super::function::RetLocal;
 use super::gap::Lowered;
 use crate::lower::{BodyMark, Recovery};
@@ -14,9 +15,10 @@ use crate::lower::{BodyMark, Recovery};
 struct Mark {
     body: BodyMark,
     copies: usize,
-    live: Option<u32>,
-    unfreed: Option<u32>,
-    not_of_return: Option<u32>,
+    returned: Option<CallValue>,
+    live: Option<CallValue>,
+    unfreed: Option<CallValue>,
+    not_of_return: Option<CallValue>,
     /// The loops' `break`s and `continue`s, each loop's.
     loops: Vec<(usize, usize)>,
     /// The `case`s of each `switch`.
@@ -45,6 +47,7 @@ impl Fteqcc<'_, '_> {
         Mark {
             body: self.body.mark(),
             copies: self.copies.len(),
+            returned: self.returned,
             live: self.live,
             unfreed: self.unfreed,
             not_of_return: self.not_of_return,
@@ -62,6 +65,7 @@ impl Fteqcc<'_, '_> {
     fn rewind(&mut self, mark: Mark) {
         self.body.rewind(mark.body);
         self.copies.truncate(mark.copies);
+        self.returned = mark.returned;
         self.live = mark.live;
         self.unfreed = mark.unfreed;
         self.not_of_return = mark.not_of_return;

@@ -5,6 +5,7 @@
 mod bots;
 mod bridge_schema;
 mod builtins;
+mod call_values;
 mod classes;
 mod command_surfaces;
 mod compile_profile;
