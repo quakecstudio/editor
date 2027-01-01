@@ -307,11 +307,17 @@ impl MockBuiltins {
     }
 }
 
+impl FteHost for MockBuiltins {
+    fn base(&mut self) -> &mut BaseBuiltins {
+        &mut self.base
+    }
+}
+
 impl Builtins for MockBuiltins {
     fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
         // No host takes what the builtins print.
         self.base.engine.console.clear();
-        let Some(number) = self.base.answer_fte(number, context)? else {
+        let Some(number) = self.answer_fte(number, context)? else {
             return Ok(());
         };
         match self.mocked(number, context) {
@@ -330,6 +336,10 @@ impl Builtins for MockBuiltins {
 
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
         self.base.engine_string(value)
+    }
+
+    fn watched(&mut self, machine: &mut Machine, progs: &Progs<'_>, change: &WatchChange) {
+        self.base.watched(machine, progs, change);
     }
 
     fn rand(&mut self) -> Option<u32> {

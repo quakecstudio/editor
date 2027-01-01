@@ -1112,13 +1112,13 @@ mod engine_state {
         let mut engine = EngineState::new(GameProfile::default(), "start", 0, 1);
         engine.append_command(b"quit\n");
         assert_eq!(engine.command_buffer, b"quit\n");
-        // A text that would reach BUILTIN_CMD_TEXT_SIZE overflows and changes nothing.
+        // A text that would reach the size overflows and changes nothing.
         let big = vec![b'x'; 8192];
         engine.append_command(&big);
         assert_eq!(engine.console, b"Cbuf_AddText: overflow\n");
         assert_eq!(engine.command_buffer, b"quit\n");
-        // Exactly BUILTIN_CMD_TEXT_SIZE bytes into a fresh buffer reaches the size, so it is
-        // dropped (the bound is strictly less-than); pins the `< BUILTIN_CMD_TEXT_SIZE` test.
+        // Exactly 8192 bytes into a fresh buffer reaches the size, so it is
+        // dropped (the bound is strictly less-than); pins the `<` of the size.
         let mut fresh = EngineState::new(GameProfile::default(), "start", 0, 1);
         let exact = vec![b'y'; 8192];
         fresh.append_command(&exact);
@@ -1340,6 +1340,8 @@ mod bodies {
         EngineState, MessageDest, Overflow, PlayedProtocol, PlayedServer, Precache, Unimplemented,
     };
     use crate::fte::parse::Words;
+    use crate::system::tests::Given;
+    use crate::system::{Host, MemorySystem};
     use crate::tokenize::TokenIndex;
     use crate::userinfo::{ClientInfo, ClientSlot};
     use crate::{BaseBuiltins, MockBuiltins, math};
@@ -1350,7 +1352,10 @@ mod bodies {
     use qc_types::{
         DefType, Etype, PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot, ValueType,
     };
-    use qc_vm::{Builtins as _, ErrorKind, Machine, NoObserver, RunError, ServerState};
+    use qc_vm::{
+        Builtins as _, ErrorKind, Machine, NoObserver, RunError, ServerState, WatchChange,
+        WatchType, WatchedBy,
+    };
 
     /// A global slot holding the function value the entry's `CALL` calls: the first slot past
     /// the system globals (EDICT-2.1), so no builtin that writes one, such as `makevectors`
@@ -1699,20 +1704,6 @@ mod bodies {
         assert!(least > 10.0 && least < 11.0 && most > 19.0 && most < 20.0);
     }
 
-    // spec BUILTIN-16.5: `coredump` prints every edict, though one print is cut (FTEBI-2.6)
-    #[test]
-    fn ftes_coredump_prints_every_edict() {
-        const EDICTS: usize = 400;
-        let mut f = Fixture::under(super::fteqw(), 28, 0, vec![0], 0);
-        for _ in 0..EDICTS {
-            _ = f.machine.edicts_mut().alloc(1.0).unwrap();
-        }
-        f.run_ok(ServerState::Active);
-        let printed = f.printed();
-        assert!(printed.len() > 4094);
-        assert_eq!(printed.matches("EDICT ").count(), EDICTS + 1);
-    }
-
     // spec FTEBI-4.7: one number is the most that `random` goes to
     #[test]
     fn ftes_random_goes_up_to_a_number() {
@@ -1728,8 +1719,13 @@ mod bodies {
 
     /// FTE's builtin that a program names `name`.
     fn named(name: &str, argc: u16, strings: Vec<u8>) -> Fixture {
+        named_for(name, argc, strings, 0)
+    }
+
+    /// [`named`] in a game of `maxclients` players.
+    fn named_for(name: &str, argc: u16, strings: Vec<u8>, maxclients: usize) -> Fixture {
         const NUMBER: u32 = 900;
-        let mut f = Fixture::under(super::fteqw(), NUMBER, argc, strings, 0);
+        let mut f = Fixture::under(super::fteqw(), NUMBER, argc, strings, maxclients);
         let numbers = f.builtins.engine_mut().fte_numbers.as_mut().unwrap();
         assert!(numbers.remap(i32::try_from(NUMBER).unwrap(), name.as_bytes()));
         f
@@ -1744,6 +1740,60 @@ mod bodies {
             f.run_ok(ServerState::Active);
             assert!(super::same_bits(f.return_f(), angle));
         }
+    }
+
+    // spec FTEBI-14.1: the time of the player's place, or UTC
+    // spec FTEBI-14.2: clock 1 is the host's, in thousandths of a second
+    #[test]
+    fn a_program_reads_the_hosts_clocks() {
+        let host = || Host::Given(std::rc::Rc::new(Given(MemorySystem::new(b"mod", &[]))));
+        // 2001-09-09 01:46:40 UTC, in a place that is an hour ahead.
+        for (is_local, time) in [(0.0, "01:46"), (1.0, "02:46")] {
+            let mut f = named("strftime", 2, b"\0%H:%M\0".to_vec());
+            f.builtins.engine_mut().host = host();
+            f.set_parm_f(0, is_local);
+            f.set_parm_i(1, 1);
+            f.run_ok(ServerState::Active);
+            let text = f.engine().strings.text(f.return_i());
+            assert_eq!(text, Some(time.as_bytes()));
+        }
+        let mut f = named("gettime", 1, vec![0]);
+        f.builtins.engine_mut().host = host();
+        f.set_parm_f(0, 1.0);
+        f.run_ok(ServerState::Active);
+        assert!(super::same_bits(f.return_f(), 2.5));
+    }
+
+    // spec FTEBI-36.2: with no map, each client reads messages
+    #[test]
+    fn a_client_of_no_map_reads_messages() {
+        let strings = b"\0DP_ENT_ALPHA\0".to_vec();
+        let mut f = named_for("checkextension", 2, strings, 1);
+        let client = Slot::from(f.machine.edicts().edict_num(1).unwrap());
+        f.set_parm_i(0, 1);
+        f.set_parm(1, client);
+        f.run_ok(ServerState::Active);
+        assert!(super::same_bits(f.return_f(), 1.0));
+    }
+
+    // spec FTEVM-22.2: with no map, a change of a watched word is a line on the console too
+    #[test]
+    fn a_change_is_told_of_with_no_map() {
+        let mut f = named("setwatchpoint", 3, vec![0]);
+        let progs = Progs::read(&f.progs_bytes).unwrap();
+        let change = WatchChange {
+            name: b"score".to_vec(),
+            is: WatchType::Float,
+            from: Slot::from_f32(1.0),
+            to: Slot::from_f32(2.0),
+            by: WatchedBy::Engine,
+        };
+        f.builtins.watched(&mut f.machine, &progs, &change);
+        let console = String::from_utf8_lossy(&f.builtins.engine().console).into_owned();
+        assert!(
+            console.contains("\"score\" changed by engine from 1 to 2."),
+            "{console}"
+        );
     }
 
     // spec FTEBI-10.3: an empty separator is never found, and the others are

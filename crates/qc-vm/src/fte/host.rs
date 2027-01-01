@@ -10,7 +10,7 @@
 use core::ops::Range;
 
 use qc_edict::EdictNumber;
-use qc_progs::Progs;
+use qc_progs::{Def, Progs};
 use qc_types::Slot;
 
 use super::heap::{BLOCK_HEADER, HeapError};
@@ -32,6 +32,22 @@ impl Machine {
                 fte.named.insert(number, builtin);
             }
         }
+    }
+
+    /// The builtin that the program's function `function` is, with the number it got by its name;
+    /// `None` for a function of statements and for a number that is no function's.
+    #[must_use]
+    pub fn builtin_of(&self, progs: &Progs<'_>, function: i32) -> Option<u32> {
+        let function = self.fte_function(progs, function)?;
+        u32::try_from(function.builtin_number()?).ok()
+    }
+
+    /// The address of the global `def`; `None` for a program that does not run on FTE's opcodes.
+    #[must_use]
+    pub fn global_address(&self, def: Def) -> Option<u32> {
+        let globals = self.edicts.layout().fte_memory()?.globals();
+        let slot_bytes = u32::try_from(size_of::<Slot>()).ok()?;
+        globals.checked_add(def.ofs.checked_mul(slot_bytes)?)
     }
 
     /// `PR_memalloc`: the address of `size` new bytes of 0 (FTEVM-25.1); `None` when memory is

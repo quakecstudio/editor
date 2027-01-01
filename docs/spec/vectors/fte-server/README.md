@@ -14,6 +14,10 @@ those lines by hand.
 | [`settings.qc`](settings.qc) | Settings that a program reads, sets and makes |
 | [`memory.qc`](memory.qc) | Memory that a program takes, and pointers |
 | [`files.qc`](files.qc) | Files that a program reads and writes, and searches for files |
+| [`engine.qc`](engine.qc) | The time, functions that a name runs, requests, and errors |
+| [`entities.qc`](entities.qc) | Entities: found, made, copied, removed, and written as text |
+| [`programs.qc`](programs.qc) | The program's own functions and globals by name, and words that are watched |
+| [`extensions.qc`](extensions.qc) | Every extension that FTE has, and builtins that get numbers |
 | [`server.qc`](server.qc) | The builtins that FTE has by id's numbers: numbers, vectors, contents, traces, entities and settings |
 
 `cargo test -p qs-differential` runs every program in our server and compares it with the recording.

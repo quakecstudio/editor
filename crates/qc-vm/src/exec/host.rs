@@ -3,10 +3,13 @@
 //! What the VM asks of the program that runs it: the engine's functions, and an observer to tell of each
 //! instruction.
 
+use qc_progs::Progs;
+
 use super::context::Context;
 use crate::error::RunError;
 #[cfg(test)]
 use crate::error::{Divergence, ErrorKind};
+use crate::fte::WatchChange;
 use crate::machine::Machine;
 
 /// Whether the server is active or loading, which `ADDRESS` on the world checks (VM-12.2).
@@ -87,6 +90,10 @@ pub trait Builtins {
     /// carries on after a mistake says so (FTEVM-17.2). A host with no console drops it, which
     /// is the default.
     fn warn(&mut self, _message: &str) {}
+
+    /// The word the program watches has changed (FTEVM-22.2). A host with no console drops it,
+    /// which is the default.
+    fn watched(&mut self, _machine: &mut Machine, _progs: &Progs<'_>, _change: &WatchChange) {}
 }
 
 /// A [`Builtins`] that has no builtins: every call fails as `Bad builtin call number` would be

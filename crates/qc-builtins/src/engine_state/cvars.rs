@@ -34,6 +34,8 @@ pub struct Cvars {
     /// QuakeWorld's info strings (QW-9.1), which `Cvar_Set` writes the serverinfo of; empty
     /// for Quake's server, which has none.
     info: QuakeWorldInfo,
+    /// How many times any setting has been set.
+    all_sets: u64,
 }
 
 /// The settings of FTE's that `cvarreset` leaves alone, `CVAR_NORESET`.
@@ -164,6 +166,7 @@ impl Default for Cvars {
             saved: Vec::new(),
             info_names: Vec::new(),
             info: QuakeWorldInfo::default(),
+            all_sets: 0,
         }
     }
 }
@@ -258,6 +261,7 @@ impl Cvars {
         };
         value.clone_into(&mut setting.text);
         setting.sets = setting.sets.wrapping_add(1);
+        self.all_sets = self.all_sets.wrapping_add(1);
         if let Some(name) = self.server_info_name(name).map(str::to_owned) {
             let high = self.high_chars();
             // A refusal is only printed.
@@ -305,6 +309,12 @@ impl Cvars {
     #[must_use]
     pub fn sets(&self, name: &str) -> Option<u32> {
         self.setting(name).map(|setting| setting.sets)
+    }
+
+    /// How many times any setting has been set: with the same count, each has the text it had.
+    #[must_use]
+    pub const fn all_sets(&self) -> u64 {
+        self.all_sets
     }
 
     /// QuakeWorld's info strings (QW-9.1).

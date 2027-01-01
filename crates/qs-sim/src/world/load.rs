@@ -91,6 +91,9 @@ pub struct LoadOptions {
     /// Console text a new host runs before the map's settings are read, as QuakeSpasm's
     /// `Host_Init` runs `exec quake.rc` before the first map (INPUT-3.7); empty for none.
     pub startup: Vec<u8>,
+    /// The name of the file that the progs is from, such as `progs.dat`. FTE finds the program's
+    /// translated texts by it (FTEBI-51.4).
+    pub program_file: String,
     /// Console text that FTE runs after each `default.cfg`: its manifest's commands for it
     /// (FTEBI-53.2); empty for none.
     pub after_defaults: Vec<u8>,
@@ -302,6 +305,7 @@ impl World {
             local_consoles: host.local_consoles,
             client_commands: Vec::new(),
             aliases: host.aliases,
+            program_file: core::mem::take(&mut options.program_file),
             after_defaults: core::mem::take(&mut options.after_defaults),
             command_line: core::mem::take(&mut options.command_line),
             search_path: core::mem::take(&mut options.search_path),
@@ -599,6 +603,7 @@ impl World {
         let mut call = self.call(progs);
         for _ in 0..2 {
             // QW-7.3: QuakeWorld's physics take their time from its clock.
+            call.server.builtins.engine_mut().fte.realtime += SETTLE_FRAMETIME;
             call.physics(SETTLE_FRAMETIME, &clients)
                 .map_err(WorldError::Frame)?;
         }

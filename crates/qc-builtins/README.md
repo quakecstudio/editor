@@ -9,7 +9,7 @@ ones that vkQuake adds. It also has FTEQW's table, which finds a program's built
   [`rerelease.md`](../../docs/spec/engine/rerelease.md), DIFF-6 and DIFF-7 of
   [`differential.md`](../../docs/spec/differential.md), QW-3 and QW-9 of
   [`quakeworld.md`](../../docs/spec/quakeworld.md), H2-4, H2-6, H2-7 and H2-15 of
-  [`hexen2.md`](../../docs/spec/hexen2.md), FTEBI-1 to FTEBI-12 of
+  [`hexen2.md`](../../docs/spec/hexen2.md), FTEBI-1 to FTEBI-12, FTEBI-14 to FTEBI-16, FTEBI-19, FTEBI-36 and FTEBI-51 of
   [`fte-builtins.md`](../../docs/spec/fte-builtins.md), and FTEVM-20 of [`fte-vm.md`](../../docs/spec/fte-vm.md).
 
 ## The three types
@@ -42,8 +42,8 @@ and the game does not use those rules.
 | `dispatch/quakeworld.rs`, `dispatch/hexen2.rs`, `dispatch/vkquake.rs` | The table of each of these engines, with a folder for its functions where there are many |
 | `fte.rs` | `Numbers`: which of FTEQW's builtins each number of a program is. `fte/table.rs` is FTE's own list, which `cargo xtask engines` writes, so do not edit it |
 | `dispatch/fte.rs` | What FTEQW does with a call: one of the game's builtins, one of its own, or an error |
-| `dispatch/fte/` | FTEQW's own functions: `text`, `numbers`, `words`, `memory`, `settings`, `stores`, `files` and `search` |
-| `fte/` | What those functions work out: `funstring` reads the marks of a text's colours and links, `text` compares and changes texts, `info` changes an info string, `parse` cuts a text into words, and `vectors` turns vectors and angles. `state.rs` is what a program has open: its `buffers`, its tables (`hash`), its `files` and each `search` |
+| `dispatch/fte/` | FTEQW's own functions: `text`, `numbers`, `words`, `memory`, `settings`, `stores`, `files`, `search`, `entities`, `entity_text`, `engine`, `programs` and `extensions`. `FteHost` is what the host does for them: it links an entity into the map, and it says whether a client reads messages |
+| `fte/` | What those functions work out: `funstring` reads the marks of a text's colours and links, `text` compares and changes texts, `info` changes an info string, `parse` cuts a text into words, `value` turns a value into text and back, `loaded` keeps the settings that a program's globals hold, `translation` reads the files with a program's texts in another language, `extensions` says what each extension needs, and `vectors` turns vectors and angles. `state.rs` is what a program has open: its `buffers`, its tables (`hash`), its `files` and each `search` |
 | `system.rs` | `System`: the files that a program reads and writes, and the time zone. The host gives the real one, and `MemorySystem` is one for tests |
 | `dispatch/mock.rs` | `MockBuiltins` |
 | `engine_state.rs` | `EngineState`. Its folder has the parts: `cvars`, `message`, `precache`, `profile`, `rng`, `strings` and `temp_strings` |

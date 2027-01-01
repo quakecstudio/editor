@@ -382,3 +382,16 @@ fn a_setting_enables_a_builtin() {
     assert_eq!(numbers.enable_extension("makevectors", Taken::Kept), -1);
     assert_eq!(numbers.enable_extension("nothing", Taken::Kept), 0);
 }
+
+// spec FTEBI-36.4: a program may choose the number of a builtin, but none that the engine has not
+#[test]
+fn a_program_chooses_a_number_that_the_engine_has() {
+    let mut numbers = numbers(Game::Quake, Rules::default());
+    let past = numbers.functions.len();
+    for (number, is_given) in [(past - 1, true), (past, false), (past + 1, false)] {
+        let number = i32::try_from(number).unwrap();
+        let given = numbers.enable_at(b"memalloc", number, Taken::Replaced);
+        assert_eq!(given, is_given, "{number}");
+    }
+    assert!(!numbers.enable_at(b"memalloc", -1, Taken::Replaced));
+}

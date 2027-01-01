@@ -4,7 +4,8 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_Fixme
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_memalloc, PF_memrealloc, PF_memcpy, PF_min, PF_max
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_memalloc, PF_memrealloc, PF_memcpy, PF_min, PF_max, PF_externcall, PF_error
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, ED_Alloc, ED_AllocIndex
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/initlib.c, PF_memgetval, PF_memsetval
 
 //! The errors of FTE's builtins, each with FTE's message.
@@ -43,6 +44,22 @@ pub enum FteError {
     },
     /// `min` or `max` of fewer than two numbers (FTEBI-4.8).
     TooFewNumbers,
+    /// `ED_Alloc` has no entity left (FTEBI-15.1).
+    NoFreeEntity {
+        /// The most entities there are.
+        most: usize,
+    },
+    /// `ED_AllocIndex` of a number that no entity has (FTEBI-15.7).
+    EntityNumber {
+        /// The number.
+        number: i32,
+        /// The most entities there are.
+        most: usize,
+    },
+    /// `externcall` of a function that the program has not (FTEBI-19.4).
+    NoFunction(String),
+    /// `error`, with the program's own text (FTEBI-14.6).
+    Program(String),
     /// A builtin refused what it was given, with this message.
     Refused(&'static str),
     /// `memcpy` of fewer than 0 bytes (FTEBI-9.4).
@@ -106,6 +123,16 @@ impl fmt::Display for FteError {
                 function.name()
             ),
             Self::NoMemory { builtin, size } => writeln!(f, "{builtin}: failure (size {size})"),
+            Self::NoFreeEntity { most } => {
+                write!(f, "ED_Alloc: no free edicts (max is {most})")
+            }
+            Self::EntityNumber { number, most } => write!(
+                f,
+                "ED_AllocIndex: index {} exceeds limit of {most}",
+                number.cast_unsigned()
+            ),
+            Self::NoFunction(name) => write!(f, "Couldn't find function {name}"),
+            Self::Program(text) => write!(f, "Program error: {text}"),
             Self::Refused(message) => f.write_str(message),
             Self::CopySize(size) => writeln!(f, "PF_memcpy: invalid size {size:#x}"),
             Self::CopySpan {

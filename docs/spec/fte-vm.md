@@ -240,7 +240,8 @@ FTE changes the statements once, when it loads the program.
 - **FTEVM-10.3** `OP_STOREF_*` stores c in the field whose number is in b. For no such entity it warns
   `OP_STOREF_? references invalid entity in %s`. For a field past the entity's last slot it warns
   `OP_STOREF_? references invalid field %i in %s`. Neither stores anything.
-- **FTEVM-10.4** The world is read-only once the map is loaded. `OP_STOREF_*` and `OP_ADDRESS` then warn
+- **FTEVM-10.4** The world is read-only once the map is loaded, and so is an entity that the program
+  protects (FTEBI-15.8). `OP_STOREF_*` and `OP_ADDRESS` then warn
   `assignment to read-only entity %i in %s (%s.%s)`, whose last two are the names of the global a and
   of the field, or `??` for one without a name. They check the entity first, then this, and then the
   field.
@@ -476,6 +477,20 @@ In these cases the C reads or writes memory that is not the program's, or stops 
 
   It frees every string that no word of the program's memory has the value of, whatever the word is for. When half
   the numbers still have a string, the room doubles. When every number has one, the room doubles and grows by 1024.
+
+## FTEVM-22 A watched word
+
+**Source:** `pr_exec.c`, `PR_SetWatchPoint`, `LocateDebugTerm`, `PR_ExecuteCode`; `execloop.h`.
+
+- **FTEVM-22.1** The engine can watch one word of the program's memory, as a float, a string or a
+  whole number. A new one takes the place of the last.
+- **FTEVM-22.2** The word is looked at before each statement, and when a run starts. When it has
+  changed since the last look, a line on the console says so. The line names the function whose
+  statement is next, or the engine for a change between two runs:
+  - `Watch point hit in f, "name" changed from 1 to 2.`
+  - `Watch point hit in f, "name" changed, now set to text.` for a string;
+  - `Watch point "name" changed by engine from 1 to 2.`
+  - `Watch point "name" set by engine to text.` for a string.
 
 ## FTEVM-25 Allocated memory
 

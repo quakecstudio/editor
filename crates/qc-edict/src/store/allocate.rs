@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 1997-1998 Raven Software Corp.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_Alloc, ED_Free, ED_ClearEdict
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/pr_edict.c, ED_Alloc
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_edict.c, ED_Alloc, ED_Alloc_Temp, ED_Free
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, ED_Alloc, ED_AllocIndex
 
 //! Taking an edict for a new entity, and freeing one that is removed.
 
@@ -125,6 +127,46 @@ impl EdictStore {
         self.clear_edict(allocation.number());
         self.record(EdictEvent::Allocated(allocation.number()));
         Ok(allocation)
+    }
+
+    /// Allocates an edict as FTEQW's `ED_Alloc` does (FTEBI-15.1): the first free one that has
+    /// been free for long enough, else a new one. When only the last edict of the array is left,
+    /// it takes any free one, and `None` when there is none.
+    pub fn alloc_fteqw(&mut self, now: f64) -> Option<EdictNumber> {
+        let in_use = self.edicts.get(..self.num_edicts)?;
+        let place = in_use
+            .iter()
+            .position(|edict| edict.may_be_taken(now))
+            .or_else(|| {
+                if self.num_edicts < self.edicts.len().saturating_sub(1) {
+                    Some(self.num_edicts)
+                } else {
+                    in_use.iter().position(|edict| edict.free)
+                }
+            })?;
+        self.alloc_index(EdictNumber::new(place))
+    }
+
+    /// Takes edict `number` whatever it is, cleared, as FTEQW's `ED_AllocIndex` does (FTEBI-15.1).
+    /// The edicts below it that were never used become free ones. `None` for a number the array
+    /// does not hold.
+    pub fn alloc_index(&mut self, number: EdictNumber) -> Option<EdictNumber> {
+        let end = number.index().checked_add(1)?;
+        if end > self.edicts.len() {
+            return None;
+        }
+        for edict in self
+            .edicts
+            .get_mut(self.num_edicts..number.index())
+            .unwrap_or_default()
+        {
+            edict.free = true;
+            edict.changed = true;
+        }
+        self.num_edicts = self.num_edicts.max(end);
+        self.clear_edict(number);
+        self.record(EdictEvent::Allocated(number));
+        Some(number)
     }
 
     /// The first temporary edict, the one after the client slots (H2-5.1).

@@ -3,13 +3,49 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PR_CheckForQEx, PR_ResetBuiltins, PR_EnableEBFSBuiltin
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_checkextension, PR_CheckForQEx, PR_ResetBuiltins, PR_EnableEBFSBuiltin
 
-//! What decides the numbers of a program's builtins beside its game (FTEBI-1.6).
+//! The extensions that a program can ask FTEQW about (FTEBI-36), and what decides the numbers of its
+//! builtins beside its game (FTEBI-1.6).
 
 use qc_progs::{Game, Progs};
 
+use super::table;
 use crate::engine_state::Cvars;
+
+/// What an extension asks for before a program has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Needs {
+    Nothing,
+    /// A game that is not the re-release's.
+    Original,
+    /// A client that reads its messages.
+    Client,
+    /// Such a client, and a setting that is not 0.
+    Setting(&'static str),
+}
+
+/// One extension that a program can ask about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Extension {
+    pub(crate) name: &'static str,
+    pub(crate) needs: Needs,
+    /// The builtins it is made of.
+    pub(crate) builtins: &'static [&'static str],
+}
+
+impl Extension {
+    /// The extension that a program calls `name`, in letters of any case.
+    pub(crate) fn named(name: &[u8]) -> Option<&'static Self> {
+        let mut extensions = table::EXTENSIONS.iter();
+        extensions.find(|extension| extension.name.as_bytes().eq_ignore_ascii_case(name))
+    }
+
+    /// The setting that says no to the extension when it is 0.
+    pub(crate) fn setting(&self) -> String {
+        format!("pr_ext_{}", self.name.to_ascii_lowercase())
+    }
+}
 
 /// `sv.world.remasterlogic`: whose rules a program is written for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

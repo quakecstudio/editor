@@ -127,6 +127,7 @@ fn run(
         .map_err(|e| format!("{e:?}"))?
         .edition();
     let options = LoadOptions {
+        program_file: String::new(),
         after_defaults: Vec::new(),
         localization,
         // H2-6.1: only Hexen II loads strings.txt.

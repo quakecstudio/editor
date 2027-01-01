@@ -41,6 +41,13 @@ impl Context<'_, '_> {
         self.progs
     }
 
+    /// The machine and the progs together, for a builtin that writes the one while it reads the
+    /// other.
+    #[must_use]
+    pub fn program(&mut self) -> (&mut Machine, &Progs<'_>) {
+        (self.machine, self.progs)
+    }
+
     /// The server state (VM-12.2).
     #[must_use]
     pub fn server(&self) -> ServerState {

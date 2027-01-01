@@ -44,6 +44,18 @@ impl From<RuntimeError> for BuiltinError {
     }
 }
 
+impl From<FteError> for BuiltinError {
+    fn from(error: FteError) -> Self {
+        Self::from(RuntimeError::Fte(error))
+    }
+}
+
+impl From<qc_vm::RunError> for BuiltinError {
+    fn from(error: qc_vm::RunError) -> Self {
+        Self::Nested(error)
+    }
+}
+
 impl From<FatalError> for BuiltinError {
     fn from(error: FatalError) -> Self {
         Self::Fatal(error)

@@ -13,13 +13,13 @@ use qc_vm::Context;
 use qc_vm::convert::double_to_float;
 use qs_units::{Bounds, Vec3};
 
-use super::BaseBuiltins;
 use super::engine_vars::{read_field_float, read_field_vector, write_field_int};
 use super::parms::{
     PARM0, PARM1, PARM2, checked_field, invalid_entity, invalid_field, read_parm_edict,
     read_parm_edictnum, read_parm_float, read_parm_raw, read_parm_vector, write_return_edict,
     write_return_int,
 };
+use super::{BaseBuiltins, running_name};
 use crate::error::{BuiltinError, FatalError, RuntimeError};
 use crate::math;
 
@@ -41,9 +41,27 @@ impl BaseBuiltins {
     /// with `G_EDICT` (BUILTIN-2.7), not `G_EDICTNUM`, so a free edict passes.
     pub(super) fn b_remove(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let number = read_parm_edict(context, PARM0)?;
+        self.free_entity(context, number);
+        Ok(())
+    }
+
+    /// `ED_Free` of `number` (EDICT-7.1). FTE's refuses one that is free already, the world and the
+    /// players, and clears more (FTEBI-15.9).
+    pub(super) fn free_entity(&mut self, context: &mut Context<'_, '_>, number: EdictNumber) {
+        if self.engine.profile.runs_fte_vm() {
+            if context.machine_view().edicts().is_free(number) != Some(false) {
+                let function = running_name(context);
+                self.engine
+                    .print(format!("Tried to free free entity within {function}\n"));
+                return;
+            }
+            let (machine, progs) = context.program();
+            if !self.engine.can_free(machine, progs, number) {
+                return;
+            }
+        }
         let now = self.engine.clock;
         context.machine().edicts_mut().free(number, now);
-        Ok(())
     }
 
     /// `find(start, fld, match)` (BUILTIN-8.3, BUILTIN-8.8): the first edict after `start`

@@ -51,6 +51,10 @@ pub const FTE_NUM_BUILTINS: u32 = 1024;
 /// The most bytes that one print of FTE's writes: `char msg[MAXPRINTMSG]` has 4096, `Con_Printf`
 /// gives `vsnprintf` one less, and the last of those is the ending 0 (FTEBI-2.6).
 const FTE_LONGEST_PRINT: usize = 4096 - 2;
+/// `cmd_text_buf`, the command buffer's size in id's engine (BUILTIN-11.5).
+const COMMAND_BUFFER_SIZE: usize = 8192;
+/// What the setting `cmd_maxbuffersize` starts at, which FTE's command buffer grows to.
+const FTE_COMMAND_BUFFER_SIZE: usize = 65536;
 
 /// A game with the engine that plays it (ENGT-3.16): the one value that says what a program is
 /// run as.
@@ -227,6 +231,22 @@ impl GameProfile {
             | Engine::Kex
             | Engine::QuakeWorld
             | Engine::Hexen2 => None,
+        }
+    }
+
+    /// The bytes that the commands waiting to run stay under (BUILTIN-11.5, FTEBI-14.5).
+    #[must_use]
+    pub const fn command_buffer_size(self) -> usize {
+        match self.engine {
+            Engine::Fteqw => FTE_COMMAND_BUFFER_SIZE,
+            Engine::Vanilla
+            | Engine::QuakeSpasm
+            | Engine::Ironwail
+            | Engine::VkQuake
+            | Engine::DarkPlaces
+            | Engine::Kex
+            | Engine::QuakeWorld
+            | Engine::Hexen2 => COMMAND_BUFFER_SIZE,
         }
     }
 

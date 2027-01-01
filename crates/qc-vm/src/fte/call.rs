@@ -7,7 +7,7 @@
 //! Starting a run, calling and returning (FTEVM-15).
 
 use qc_edict::FTE_LOCALSTACK_SIZE;
-use qc_progs::{CallPassing, Function, Op};
+use qc_progs::{CallPassing, Function, Op, Progs};
 use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot};
 
 use super::fault::FteFault;
@@ -17,7 +17,7 @@ use super::switch::Switch;
 use super::{FteRun, FteState};
 use crate::error::{Divergence, ErrorKind, RunError};
 use crate::exec::{Context, function_at};
-use crate::machine::Frame;
+use crate::machine::{Frame, Machine};
 use crate::ops::Control;
 
 /// `MAX_STACK_DEPTH`, "insanely high value requried for xonotic." (FTEVM-15.5).
@@ -25,6 +25,20 @@ const FTE_MAX_STACK_DEPTH: usize = 1024;
 
 /// The bits of a function value that say which of the engine's programs it is in (FTEVM-15.2).
 const PROGS_INDEX: u32 = 0xFF00_0000;
+
+impl Machine {
+    /// Function `function`, with the number its name was given for a builtin (FTEVM-15.8).
+    pub(super) fn fte_function(&self, progs: &Progs<'_>, function: i32) -> Option<Function> {
+        let mut callee = function_at(progs, function)?;
+        if callee.first_statement == 0
+            && let Some(fte) = &self.fte
+            && let Some(number) = fte.named.get(&function)
+        {
+            callee.first_statement = number.cast_signed().wrapping_neg();
+        }
+        Some(callee)
+    }
+}
 
 impl FteRun<'_, '_> {
     /// `PR_ExecuteProgram` up to its loop (FTEVM-15.1): enters function `function`. Gives whether
@@ -36,7 +50,7 @@ impl FteRun<'_, '_> {
             ));
             return Ok(false);
         }
-        let Some(callee) = self.callee(function) else {
+        let Some(callee) = self.machine.fte_function(self.progs, function) else {
             self.builtins
                 .warn("PR_ExecuteProgram: NULL function from exe\n");
             return Ok(false);
@@ -59,18 +73,6 @@ impl FteRun<'_, '_> {
                 error
             })?;
         Ok(true)
-    }
-
-    /// Function `function`, with the number its name was given for a builtin (FTEVM-15.8).
-    fn callee(&self, function: i32) -> Option<Function> {
-        let mut callee = function_at(self.progs, function)?;
-        if callee.first_statement == 0
-            && let Some(fte) = &self.machine.fte
-            && let Some(number) = fte.named.get(&function)
-        {
-            callee.first_statement = number.cast_signed().wrapping_neg();
-        }
-        Some(callee)
     }
 
     /// The builtin `number` when the engine's table has it, `i < externs->numglobalbuiltins`.
@@ -116,7 +118,7 @@ impl FteRun<'_, '_> {
         let function: i32 = self.read(st.a)?;
 
         let callee = if function.cast_unsigned() & PROGS_INDEX == 0 {
-            self.callee(function)
+            self.machine.fte_function(self.progs, function)
         } else {
             None
         };

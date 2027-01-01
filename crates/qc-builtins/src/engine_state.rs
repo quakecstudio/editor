@@ -48,7 +48,7 @@ use qc_vm::Machine;
 
 use crate::error::FatalError;
 use crate::files::Files;
-use crate::fte::{FteState, Numbers, Rules, Unnamed};
+use crate::fte::{FteState, Logic, Numbers, Rules, Unnamed};
 use crate::hexen2_effects::Effects;
 use crate::hexen2_objectives::Objectives;
 use crate::hexen2_strings::HostStrings;
@@ -58,9 +58,6 @@ use crate::strbuf::StringBuffers;
 use crate::system::Host;
 use crate::tokenize::Tokens;
 use crate::userinfo::Clients;
-
-/// `BUILTIN_CMD_TEXT_SIZE`, the command buffer size (BUILTIN-11.5).
-pub const BUILTIN_CMD_TEXT_SIZE: usize = 8192;
 
 /// QuakeWorld's `sv.state` as `SV_SendServerInfoChange` reads it, `if (!sv.state) return;`
 /// (QW-9.4): whether a level has begun to spawn.
@@ -319,6 +316,7 @@ impl EngineState {
             self.print_for_developer(format!("Unknown ssqc builtin: {name}\n"));
             None
         });
+        self.fte.logic = Logic::of(progs, game);
         let printed = numbers.reset(Rules::of(progs, game, &self.cvars));
         self.print(printed);
         self.fte_numbers = Some(numbers);
@@ -385,14 +383,15 @@ impl EngineState {
     }
 
     /// `Cbuf_AddText`: appends `text` to the command buffer `localcmd` and `changelevel` use. Text
-    /// that would bring the contents to [`BUILTIN_CMD_TEXT_SIZE`] is dropped, with a message
-    /// (BUILTIN-11.5).
+    /// that would bring the contents to the buffer's size is dropped, with a message
+    /// (BUILTIN-11.5, FTEBI-14.5).
     pub fn append_command(&mut self, text: &[u8]) {
+        let size = self.profile.command_buffer_size();
         let fits = self
             .command_buffer
             .len()
             .checked_add(text.len())
-            .is_some_and(|total| total < BUILTIN_CMD_TEXT_SIZE);
+            .is_some_and(|total| total < size);
         if fits {
             self.command_buffer.extend_from_slice(text);
         } else {

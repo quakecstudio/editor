@@ -61,8 +61,7 @@ impl BaseBuiltins {
     pub(super) fn b_objerror(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let text = self.print_program_error("OBJECT", context)?;
         if let Ok(self_num) = checked_self(context) {
-            let now = self.engine.clock;
-            context.machine().edicts_mut().free(self_num, now);
+            self.free_entity(context, self_num);
         }
         Err(BuiltinError::Host(text))
     }

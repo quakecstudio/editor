@@ -33,6 +33,13 @@ pub const SECOND_NAMES: [(&str, &str); 16] = [
     ("sv_stepheight", "pm_stepheight"),
 ];
 
+/// The second name of the setting `name`.
+pub(crate) fn second_name(name: &str) -> Option<&'static str> {
+    let mut names = SECOND_NAMES.iter();
+    let found = names.find(|(_, first)| first.eq_ignore_ascii_case(name))?;
+    Some(found.0)
+}
+
 /// The name of the setting that has `name` as its second one.
 pub(crate) fn first_name(name: &str) -> Option<&'static str> {
     let mut names = SECOND_NAMES.iter();

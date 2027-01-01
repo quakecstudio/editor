@@ -424,3 +424,11 @@ defines = ["CL_MASTER", "ENGINE_ROUTING", "HAVE_LEGACY", "HAVE_MEDIA_DECODER", "
 tables = [
   { name = "SERVER", path = "engine/server/pr_cmds.c", sha256 = "2bd90c0efb94e35247cde061d8d1d2f06d9d2fea4370fb0b0aa499dac544ff59", numbers = 4 },
 ]
+
+# The extensions that a program can ask about (FTEBI-36). `defines` are the macros of FTE's standard
+# client that the list tests, without those of what this engine does not have: Quake II's and Quake
+# III's games, a database and pages from the web.
+[run_time.extensions]
+path = "engine/common/pr_bgcmd.c"
+sha256 = "28f0ff7cfd08e7c148d447da6b0896003f1e2ba431b5083dae314269a392dc6c"
+defines = ["HALFLIFEMODELS", "HAVE_LEGACY", "PSET_SCRIPT", "QCGC", "RAGDOLL", "TERRAIN"]

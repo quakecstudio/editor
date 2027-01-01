@@ -170,6 +170,8 @@ pub struct World {
     pub(crate) client_commands: Vec<ClientCommand>,
     /// The console's aliases, newest first (PHYS-13.12).
     pub(crate) aliases: Vec<(String, String)>,
+    /// [`LoadOptions::program_file`].
+    pub(crate) program_file: String,
     /// [`LoadOptions::after_defaults`].
     pub(crate) after_defaults: Vec<u8>,
     /// [`LoadOptions::command_line`].
@@ -318,6 +320,7 @@ impl World {
     ///
     /// [`WorldError::Frame`] when a function the frame runs fails, or the engine stops.
     pub fn frame(&mut self, progs: &Progs<'_>, frametime: f64) -> Result<(), WorldError> {
+        self.server.builtins.engine_mut().fte.realtime += frametime;
         match self.game() {
             Game::QuakeWorld => {
                 return self.frame_quakeworld(progs, frametime);

@@ -13,12 +13,14 @@
 
 pub(crate) mod buffers;
 mod error;
-mod extensions;
+pub(crate) mod extensions;
 pub(crate) mod files;
+mod free;
 pub(crate) mod funstring;
 pub(crate) mod guarded;
 pub(crate) mod hash;
 pub(crate) mod info;
+mod loaded;
 pub(crate) mod parse;
 pub(crate) mod search;
 pub(crate) mod settings;
@@ -27,6 +29,8 @@ mod table;
 #[cfg(test)]
 mod tests;
 pub(crate) mod text;
+mod translation;
+pub(crate) mod value;
 pub(crate) mod vectors;
 
 use qc_progs::{FTE_NUM_BUILTINS, Game, GameProfile};
@@ -35,7 +39,7 @@ pub use error::FteError;
 pub use extensions::{Logic, Mvdsv, Offered, Rules, Taken};
 use extensions::{MVDSV, RERELEASE};
 pub use settings::SECOND_NAMES;
-pub use state::FteState;
+pub use state::{FteState, Versions};
 pub use table::Function;
 
 use crate::table as builtin;
@@ -327,6 +331,28 @@ impl Numbers {
     /// The function of builtin `number`; `None` when the engine has none.
     fn function(&self, number: usize) -> Option<Function> {
         self.functions.get(number).copied().flatten()
+    }
+
+    /// Whether the engine has a builtin of number `number` that does something (FTEBI-36.5).
+    pub(crate) fn has(&self, number: u32) -> bool {
+        let number = usize::try_from(number).ok();
+        let function = number.and_then(|number| self.function(number));
+        function.is_some_and(|function| function != Function::Ignore)
+    }
+
+    /// `PR_EnableEBFSBuiltin`: gives the builtin `name` the number `number`, or its extension
+    /// number for 0. Whether the program can use it (FTEBI-36.4).
+    ///
+    /// FTE writes outside its table for a number that it does not have. Here the answer is no.
+    pub(crate) fn enable_at(&mut self, name: &[u8], number: i32, taken: Taken) -> bool {
+        let Ok(name) = core::str::from_utf8(name) else {
+            return false;
+        };
+        match usize::try_from(number) {
+            Ok(0) => self.enable_extension(name, taken) != 0,
+            Ok(number) if number < self.functions.len() => self.enable(name, number, taken),
+            Ok(_) | Err(_) => false,
+        }
     }
 
     /// What answers a call of builtin `number`.

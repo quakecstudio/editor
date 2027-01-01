@@ -71,6 +71,16 @@ pub trait System {
     /// The changes stay, and the host remembers no more.
     fn keep_changes(&self) {}
 
+    /// The time, in seconds since 1970.
+    fn now(&self) -> i64 {
+        0
+    }
+
+    /// `Sys_Milliseconds`: how long the host has run, which starts again at 0 after 49 days.
+    fn milliseconds(&self) -> u32 {
+        0
+    }
+
     /// How the player's place tells the time at `time`, in seconds since 1970.
     fn zone(&self, _time: i64) -> Zone {
         Zone::default()
@@ -167,6 +177,14 @@ impl System for Tried {
 
     fn rename(&self, _from: &[u8], _to: &[u8]) -> Result<(), Refused> {
         Ok(())
+    }
+
+    fn now(&self) -> i64 {
+        self.0.now()
+    }
+
+    fn milliseconds(&self) -> u32 {
+        self.0.milliseconds()
     }
 
     fn zone(&self, time: i64) -> Zone {
@@ -280,4 +298,4 @@ impl System for MemorySystem {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -869,6 +869,15 @@ impl ServerCall<'_, '_, '_> {
                 Slot::from_i32(0),
             );
         }
+        // FTEBI-15.2: `SV_SetUpClientEdict` starts a player's entity as it does any other.
+        let engine = self.server.builtins.engine();
+        if engine.profile.runs_fte_vm() {
+            let (machine, progs) = self.vm.program();
+            engine
+                .fte
+                .versions
+                .start(EdictNumber::new(ent), machine, progs);
+        }
         self.name_client_edict(id, name, colors);
     }
 

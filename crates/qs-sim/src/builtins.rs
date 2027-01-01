@@ -12,7 +12,6 @@
 //! no map. The ones that need the world's collision (WORLD-8), a monster's movement (MOVE) or a
 //! client are answered here, and the ones that send a message have its bytes written.
 
-use qc_builtins::INLINE_MODEL_PREFIX;
 use qc_builtins::engine_state::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache,
 };
@@ -23,16 +22,18 @@ use qc_builtins::table::{
     WALK_PATH_TO_GOAL,
 };
 use qc_builtins::userinfo::ClientSlot;
+use qc_builtins::{BaseBuiltins, FteHost, INLINE_MODEL_PREFIX, Triggers};
 use qc_edict::EdictNumber;
-use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
+use qc_progs::{Game, Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
-use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError};
+use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, WatchChange};
 use qs_bsp::{Bsp, BspLoader};
 use qs_mdl::mdl::{IdLimits, MdlRules};
 use qs_mdl::{Mdl, Sprite};
 use qs_units::{Axis, Vec3};
 
+use crate::clients::{ClientId, SlotKind};
 use crate::collision::MoveKind;
 use crate::messages::hexen2::{ChannelSound, Particles};
 use crate::messages::{BIT_MASK, BYTE_SHIFT, WRITE_BYTE, WRITE_ENTITY};
@@ -126,6 +127,12 @@ const H2_SETCLASS: u32 = 66;
 const DROP_DEPTH: f32 = 256.0;
 
 impl Server {
+    /// Puts `text` on the console and in `qconsole.log`.
+    fn echo(&mut self, text: &[u8]) {
+        self.console_out.extend_from_slice(text);
+        self.quakeworld.log.echo(&self.quakeworld.files, text);
+    }
+
     /// Answers builtin `number` of the program's own game.
     #[expect(
         clippy::too_many_lines,
@@ -237,18 +244,7 @@ impl Server {
             // clients, which ED_Free never sees and stay linked.
             REMOVE => {
                 self.builtins.call(number, context)?;
-                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                let freed = Vm::Builtin(context)
-                    .machine_view()
-                    .edicts()
-                    .is_free(EdictNumber::new(ent))
-                    == Some(true);
-                if freed {
-                    self.collision.unlink(ent);
-                    // NET-6.8: ED_Free resets the alpha.
-                    self.messages.set_alpha(ent, EntAlpha::DEFAULT);
-                }
-                Ok(())
+                self.unlink_freed(context)
             }
             MAKESTATIC => {
                 // NET-5.1: the static's bytes are read before `qc-builtins` frees the edict.
@@ -268,10 +264,7 @@ impl Server {
                         self.messages.signon.write_bytes(&bytes);
                     }
                 }
-                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                self.collision.unlink(ent);
-                self.messages.set_alpha(ent, EntAlpha::DEFAULT);
-                Ok(())
+                self.unlink_freed(context)
             }
             PRECACHE_MODEL | PRECACHE_MODEL2 => self.precache_model(number, context),
             // NET-5.1: the bytes of the builtins that write to the client, beside the
@@ -567,6 +560,16 @@ impl Server {
             })),
         }
     }
+
+    /// `ED_Free`'s part outside the program, for the entity that parameter 0 names: when the builtin
+    /// freed it, it leaves the map (WORLD-8.3) and has no alpha (NET-6.8).
+    fn unlink_freed(&mut self, context: &mut Context<'_, '_>) -> Result<(), RunError> {
+        let entity = EdictNumber::new(Vm::Builtin(context).parm_edict(PARM0)?);
+        if context.machine_view().edicts().is_free(entity) == Some(true) {
+            self.unlink(entity);
+        }
+        Ok(())
+    }
 }
 
 /// An `i32` bound as the float the model stores.
@@ -621,18 +624,23 @@ impl Builtins for Server {
 
     /// `externs->Printf` (FTEVM-17.2): the warning is on the console and in `qconsole.log`.
     fn warn(&mut self, message: &str) {
-        self.console_out.extend_from_slice(message.as_bytes());
-        self.quakeworld
-            .log
-            .echo(&self.quakeworld.files, message.as_bytes());
+        self.echo(message.as_bytes());
+    }
+
+    fn watched(&mut self, machine: &mut Machine, progs: &Progs<'_>, change: &WatchChange) {
+        self.builtins.watched(machine, progs, change);
+        let printed = core::mem::take(&mut self.builtins.engine_mut().console);
+        self.echo(&printed);
     }
 
     fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
-        let answered = match self.builtins.answer_fte(number, context) {
+        let answered = match self.answer_fte(number, context) {
             Ok(Some(number)) => self.game_builtin(number, context),
             Ok(None) => Ok(()),
             Err(error) => Err(error),
         };
+        let (machine, progs) = context.program();
+        self.builtins.engine_mut().follow_settings(machine, progs);
         let printed = core::mem::take(&mut self.builtins.engine_mut().console);
         if !printed.is_empty() {
             let echoed = ServerCall::in_builtin(context, self).con_printf(&printed);
@@ -647,6 +655,36 @@ impl Builtins for Server {
 
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
         self.builtins.engine_string(value)
+    }
+}
+
+impl FteHost for Server {
+    fn base(&mut self) -> &mut BaseBuiltins {
+        &mut self.builtins
+    }
+
+    fn link(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        entity: EdictNumber,
+        triggers: Triggers,
+    ) -> Result<(), RunError> {
+        let mut call = ServerCall::in_builtin(context, self);
+        match triggers {
+            Triggers::Touched => call.link_and_touch(entity.index()),
+            Triggers::Passed => call.link(entity.index()),
+        }
+    }
+
+    fn unlink(&mut self, entity: EdictNumber) {
+        self.collision.unlink(entity.index());
+        // NET-6.8: the next entity of the number has no alpha.
+        self.messages.set_alpha(entity.index(), EntAlpha::DEFAULT);
+    }
+
+    fn reads_messages(&self, entity: EdictNumber) -> bool {
+        let slot = ClientId::of_edict(entity.index()).and_then(|id| self.clients.get(id));
+        slot.is_some_and(|slot| slot.is_active() && slot.kind == SlotKind::Local)
     }
 }
 

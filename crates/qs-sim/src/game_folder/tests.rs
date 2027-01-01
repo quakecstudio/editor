@@ -6,6 +6,7 @@
 )]
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use qc_builtins::moment::Zone;
 use qc_builtins::system::{GameFile, Holder, System};
@@ -195,4 +196,13 @@ fn a_time_on_the_wall_is_of_this_place() {
     assert_eq!(time.checked_add(ahead), Some(1_000_000_000));
     assert_eq!(seconds(wall(13, 1)), None);
     assert_eq!(seconds(wall(9, 24)), None);
+}
+
+// spec FTEBI-14.2: the host's own clock counts the milliseconds since it started
+#[test]
+fn the_host_tells_how_long_it_has_run() {
+    let (_folder, mut game) = quake("folder-clock");
+    game.started = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+    let milliseconds = game.milliseconds();
+    assert!((5_000..600_000).contains(&milliseconds), "{milliseconds}");
 }
