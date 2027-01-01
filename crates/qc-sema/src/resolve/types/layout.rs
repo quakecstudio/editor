@@ -223,8 +223,8 @@ impl Resolver<'_> {
     }
 
     /// Records in the index each array definition's elements and the layout of each struct
-    /// type a definition or a member is written with, for a compiler to allocate and address
-    /// them (FTEF-19.8, FTEF-6.13).
+    /// type a definition, a function's return or parameter, or a member is written with, for a
+    /// compiler to allocate and address them (FTEF-19.8, FTEF-6.13).
     pub(in crate::resolve) fn record_shapes(&mut self) {
         let mut pending = Vec::new();
         for (i, def) in self.index.defs.iter().enumerate() {
@@ -260,6 +260,12 @@ impl Resolver<'_> {
             // whose words the field takes (FTEF-6.39).
             if let Type::Pointer(target) | Type::Field(target) = &def.ty {
                 pending.push(target.as_ref().clone());
+            }
+            // A function's return and parameters, which a call passes by their words, whether or
+            // not any definition is of their type.
+            if let Type::Function(function) = self.resolved(&def.ty) {
+                pending.push(function.ret.clone());
+                pending.extend(function.params.iter().cloned());
             }
         }
         for (id, constant) in &self.enums.integer_items {

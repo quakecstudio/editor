@@ -11,6 +11,7 @@ use qc_progs::{Op, OpcodeTarget};
 use qc_sema::tree::{Expr, Kind, Node};
 use qc_sema::{DefId, Etype, SimpleType, Type};
 
+use super::call_value::CallValue;
 use super::constants::float_immediate;
 use super::element::IndexWord;
 use super::gap::{Gap, Lowered};
@@ -45,12 +46,11 @@ pub(super) enum ArrayOf {
 }
 
 impl ArrayOf {
-    /// The words of an element.
-    pub(super) const fn words(self) -> u32 {
+    /// The basic type of what its `ArrayGet*` returns.
+    const fn returned(self) -> Etype {
         match self {
-            Self::Words => 1,
-            Self::Vectors => VECTOR_WORDS,
-            Self::Wide(words) => words,
+            Self::Words => Etype::Float,
+            Self::Vectors | Self::Wide(_) => Etype::Vector,
         }
     }
 
@@ -338,7 +338,7 @@ impl<'t> Fteqcc<'t, '_> {
                 ..BodyStatement::bare(Op::Call1)
             });
         }
-        self.live = Some(of.words());
+        self.returns(Some(CallValue::of(of.returned())));
         Name::Return
     }
 
@@ -504,9 +504,7 @@ impl<'t> Fteqcc<'t, '_> {
         };
         // FTE-18.13: the stored value is the assignment's, still live, which the call copies.
         let live = match (used, stored) {
-            (ValueUse::Read, Name::Return) => {
-                Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 })
-            }
+            (ValueUse::Read, Name::Return) => self.returned,
             _ => self.live,
         };
         self.push(BodyStatement {

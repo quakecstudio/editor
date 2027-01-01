@@ -1262,6 +1262,32 @@ fn a_struct_through_a_moved_pointer_pairs_words_where_it_can() {
     );
 }
 
+// spec FTEF-30.16: `c ?: b` stores a struct condition by its size, `OP_STORE_V` for three words,
+// after the struct's one `OP_STORE_F` copied it out of `RETURN` (FTE-18.5). The opcodes are the
+// pinned FTEQCC's for this body, recorded on 2027-01-01
+#[test]
+fn a_struct_condition_is_kept_by_its_size() {
+    let p = fte_progs(
+        "#pragma target id\ntypedef struct { float a; float b; float c; } s_t;\n\
+         s_t() f = #1; s_t() g = #2; void(s_t x) h = #3;\nvoid() t = { h(f() ?: g()); };\n",
+    );
+    assert_eq!(
+        opcodes(&body(&p, "t")),
+        ops(&[
+            Opcode::Call0,
+            Opcode::StoreF,
+            Opcode::IfNot,
+            Opcode::StoreV,
+            Opcode::Goto,
+            Opcode::Call0,
+            Opcode::StoreV,
+            Opcode::StoreV,
+            Opcode::Call1,
+            Done
+        ])
+    );
+}
+
 // spec FTEF-6.18, FTE-18.13: `*pf() = gf()` copies the pointer out of `RETURN` before `gf` is
 // called, and stores through the copy, as the pinned FTEQCC writes it
 #[test]

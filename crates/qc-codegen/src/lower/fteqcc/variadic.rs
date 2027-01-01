@@ -12,6 +12,7 @@ use qc_sema::{Etype, Folded, fold};
 
 use super::Fteqcc;
 use super::array_functions::{ArrayOf, IndexRead, VECTOR_WORDS_FLOAT};
+use super::call_value::CallValue;
 use super::element::IndexWord;
 use super::gap::{Gap, Lowered};
 use super::opcodes::{array_load_op, global_load_op};
@@ -144,7 +145,7 @@ impl Fteqcc<'_, '_> {
                 let value =
                     self.getter_call(node, Name::VaListGet, (at, ArrayOf::Words), IndexRead::Once);
                 // `RETURN` holds the words of the type read.
-                self.live = Some(etype.words());
+                self.returns(Some(CallValue::of(etype)));
                 Ok(value)
             }
         }

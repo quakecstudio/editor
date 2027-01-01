@@ -1191,6 +1191,16 @@ The oracle is the pinned FTEQCC (`docs/porting.md`); the comparison is DIFF-12's
   `qsort` puts first is taken (FTEF-23.1). Where that is `OP_LE_U64`, `a < b` is true of two equal
   values. The fix gives `OP_LE_U64`'s row a spelling that no program can write. So a `<` takes
   `OP_LT_U64`, as ours does (FTEF-23.12). A `<=` has no `__uint64` row, and the fix adds none.
+- **DIFF-14.15** `cargo xtask compiler-diff --fast` also compares the statements that copy a call's
+  value (`dialect-fteqcc-rerelease.md` FTE-18.5). The program is
+  `vectors/dialect-fteqcc-rerelease/call-values.qc`, which makes two calls in one expression for
+  each type a function returns. The run does these in turn, for the target `fte_5768` and for `id`:
+  - It compiles the program with the pinned FTEQCC and with `qc-codegen`.
+  - It pairs the functions of the two progs by name.
+  - It compares each statement's opcode, and which words of the return global its operands name. The
+    compilers lay out the other globals differently, so those operands are not compared.
+
+  A function that differs, or that one progs lacks, fails the run.
 
 ## DIFF-15 The per-function differential
 

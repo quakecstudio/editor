@@ -6,11 +6,11 @@
 
 //! The statements emitted so far: adding one, and changing or removing the last ones.
 
-use qc_progs::Op;
+use qc_progs::{Op, OpcodeTarget};
 use qc_sema::Opcode;
 
 use super::Fteqcc;
-use super::sizes::VECTOR_WORDS;
+use super::call_value::CallValue;
 use crate::ir::{BodyStatement, Effect, Name, StatementIndex};
 
 impl Fteqcc<'_, '_> {
@@ -69,21 +69,56 @@ impl Fteqcc<'_, '_> {
     }
 
     /// FTE-18.13: `QCC_ClobberDef(&def_ret)`, a call's value still to be read copied out of
-    /// `RETURN` by its size before a call overwrites it.
+    /// `RETURN` by its type before a call overwrites it.
     pub(super) fn clobber(&mut self) {
-        if let Some(words) = self.live.take() {
-            let copy = Name::Made(self.next());
-            self.push(BodyStatement {
-                a: Some(Name::Return),
-                b: Some(copy),
-                ..BodyStatement::bare(if words == VECTOR_WORDS {
-                    Op::StoreV
-                } else {
-                    Op::StoreF
-                })
-            });
+        if let Some(value) = self.live.take() {
+            let copy = self.copy_return(value);
             self.copies.push(copy);
         }
+    }
+
+    /// FTE-18.5: the call's value `value` copied out of `RETURN` to a temporary of its words by
+    /// its type's store, which writes one word of a struct's.
+    pub(super) fn copy_return(&mut self, value: CallValue) -> Name {
+        let at = self.next();
+        let copy = Name::Made(at);
+        // FTEF-27.20: an `OP_STORE_I64` the target lacks is an `OP_STORE_FLD` of each word.
+        let stores = match value.store() {
+            Op::StoreI64 if !self.statement_target().valid(Op::StoreI64) => {
+                vec![Op::StoreFld; 2]
+            }
+            store => vec![store],
+        };
+        let whole = stores.len() == 1 && !value.exceeds_store();
+        if !whole {
+            let block = Effect::Block(value.words());
+            self.body.effects.push((at, block));
+        }
+        for (word, store) in (0..).zip(stores) {
+            let (from, to) = if whole {
+                (Some(Name::Return), copy)
+            } else {
+                (Name::Return.word(word), Name::MadeWord(at, word))
+            };
+            self.push(BodyStatement {
+                a: from,
+                b: Some(to),
+                ..BodyStatement::bare(store)
+            });
+        }
+        copy
+    }
+
+    /// The output target where the statement being lowered starts (FTEF-25).
+    fn statement_target(&self) -> OpcodeTarget {
+        let start = self.body.origins.last().map_or(0, |&(_, start)| start);
+        self.tree.context().target_at(start)
+    }
+
+    /// A call was made: `value` is what it left in `RETURN`, still to be read.
+    pub(super) fn returns(&mut self, value: Option<CallValue>) {
+        self.returned = value;
+        self.live = value;
     }
 
     /// What `name`, read before the copies from `mark` on, names now: a call's value the first

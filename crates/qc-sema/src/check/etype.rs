@@ -260,6 +260,18 @@ impl Etype {
         }
     }
 
+    /// FTE-18.5: the store `QCC_ClobberDef` copies a call's value of this basic type out of the
+    /// return global by: a vector and a variant by `OP_STORE_V`, a 64-bit number by
+    /// `OP_STORE_I64` and any other, a struct of any size too, by `OP_STORE_F`.
+    #[must_use]
+    pub const fn return_store(self) -> Op {
+        match self {
+            Self::Vector | Self::Variant => Op::StoreV,
+            Self::Int64 | Self::Uint64 | Self::Double => Op::StoreI64,
+            _ => Op::StoreF,
+        }
+    }
+
     /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of this basic type on `target`: an
     /// integer by `OP_STOREP_I` and a pointer by `OP_STOREP_P` or `OP_STOREP_I`, or else
     /// `OP_STOREP_FLD`; any other by its basic type's, `OP_STOREP_F` for one with none.
