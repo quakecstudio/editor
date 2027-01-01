@@ -8,6 +8,7 @@
 
 //! FTE's console commands for the files and the settings that a game starts with (FTEBI-53).
 
+use qc_builtins::engine_state::Access;
 use qc_progs::Progs;
 use qs_bsp::block_checksum;
 
@@ -216,7 +217,7 @@ impl World {
         let text = words.set_text(ParseRules::of(self.game()));
         let text = String::from_utf8_lossy(&text).into_owned();
         let cvars = &mut self.server.builtins.engine_mut().cvars;
-        cvars.create_for_game(setting, &text, Access::Open);
+        let _is_new = cvars.create_for_game(setting, &text, Access::Open);
         if command == "seta" {
             cvars.save(setting);
         }

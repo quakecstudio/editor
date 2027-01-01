@@ -340,6 +340,13 @@ pub(crate) struct Game {
     agent: AgentPlay,
 }
 
+impl Drop for Game {
+    /// The host stops: the program's files are closed, however it stops (BUILTIN-18.53, FTEBI-11.7).
+    fn drop(&mut self) {
+        self.world.close_program();
+    }
+}
+
 impl Game {
     /// The game of `world`, loaded from `progs`, running.
     pub(crate) fn new(mut world: World, progs: Vec<u8>, reporting: Reporting) -> Self {
@@ -436,8 +443,11 @@ impl Game {
         let mine = core::mem::take(&mut self.events);
         self.events = core::mem::take(&mut old.events);
         self.events.extend(mine);
-        self.responses.splice(0..0, old.responses);
-        self.shots.splice(0..0, old.shots);
+        self.responses
+            .splice(0..0, core::mem::take(&mut old.responses));
+        // What the last level's program said as it ended is for the screen's console too.
+        self.printed.splice(0..0, core::mem::take(&mut old.printed));
+        self.shots.splice(0..0, core::mem::take(&mut old.shots));
         // A game paused stays paused on the level it loads (BRIDGE-3.6): the client, which
         // was told of the pause, is told of nothing else. A level whose spawn stopped is
         // paused, and the client was told so. A host with no server had no game to pause:
@@ -462,9 +472,9 @@ impl Game {
             self.end_advance(AdvanceEnd::Breakpoint);
         }
         // The breakpoints stay set on the next level, which runs the same progs.
-        self.lines = old.lines;
+        self.lines = core::mem::take(&mut old.lines);
         self.next_breakpoint = old.next_breakpoint;
-        for breakpoint in old.breakpoints {
+        for breakpoint in core::mem::take(&mut old.breakpoints) {
             self.debugger()
                 .set_breakpoint(breakpoint.statement, BreakpointEdit::Set);
             self.breakpoints.push(breakpoint);
@@ -990,6 +1000,13 @@ impl Game {
     pub(crate) fn shut_down_server(&mut self) {
         self.server = Server::Inactive;
         self.world.shut_down_server();
+    }
+
+    /// Ends the level's program before another level loads, so that the next program finds the files
+    /// that this one wrote (BUILTIN-18.53, FTEBI-11.7). `host` goes on to that level.
+    pub(crate) fn end_program(&mut self, host: &mut HostState) {
+        self.world.end_program(host);
+        self.report_console();
     }
 
     /// Whether a level runs, `sv.active` (PHYS-13.14, H2-27.15).

@@ -49,9 +49,10 @@ impl Args {
                 return Outcome::Stay;
             }
         };
-        let host = game.world().host_state();
+        let mut host = game.world().host_state();
         // `Host_Loadgame_f`: "`CL_Disconnect_f ();`" first.
         demos.before_level(Connection::New, game, client);
+        game.end_program(&mut host);
         let request = LevelRequest {
             save: Some(&save),
             recorder: Some(demos.recorder()),
@@ -135,6 +136,7 @@ impl Args {
         };
         // `Host_Loadgame_f`: "`CL_Disconnect();`" first.
         demos.before_level(Connection::New, game, client);
+        game.end_program(&mut host);
         let request = LevelRequest {
             arrival: Some(Arrival::Load),
             recorder: Some(demos.recorder()),

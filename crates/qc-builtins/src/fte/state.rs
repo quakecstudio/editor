@@ -28,6 +28,19 @@ pub struct FteState {
     pub(crate) searches: Searches,
 }
 
+impl FteState {
+    /// What outlives the program: the one table that does (FTEBI-7.1).
+    #[must_use]
+    pub fn lasting(&self) -> Self {
+        let mut tables = self.tables.clone();
+        tables.end_program();
+        Self {
+            tables,
+            ..Self::default()
+        }
+    }
+}
+
 impl EngineState {
     /// The program of `machine` ends. The files that it left open are closed (FTEBI-11.7,
     /// BUILTIN-18.52), and its buffers, tables and searches go with it.
@@ -46,7 +59,6 @@ impl EngineState {
                 "Warning: Progs search was still active (pattern: {pattern})\n"
             ));
         }
-        self.fte.buffers = Buffers::default();
-        self.fte.tables.end_program();
+        self.fte = self.fte.lasting();
     }
 }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Test maps: a BSP built from a spec of its planes, nodes, leaves and clipnodes.
+//! Test maps, each a BSP built from a spec of its planes, nodes, leaves and clipnodes, and test
+//! folders of files.
+
+pub(crate) mod folder;
 
 use qs_bsp::{
     BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_NUM_AMBIENTS, Bsp, BspFormat, BspVersion, ClipNode,

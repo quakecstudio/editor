@@ -9,6 +9,7 @@
 //! globals, a builtin's parameters and return value, and the moves through the world that both
 //! the frame and the builtins make.
 
+use qc_builtins::math::q_atof;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs};
@@ -421,12 +422,13 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
 
     /// The value of the server setting `setting` (PHYS-12.2).
     pub(crate) fn setting(&self, setting: Setting) -> f32 {
-        self.server
-            .builtins
-            .engine()
-            .cvars
-            .value(setting.name())
-            .unwrap_or(0.0)
+        let engine = self.server.builtins.engine();
+        let text = engine.cvars.text(setting.name()).unwrap_or_default();
+        if text.is_empty() && engine.profile.starts_as_fte() {
+            setting.when_empty(&engine.cvars)
+        } else {
+            q_atof(text)
+        }
     }
 
     /// The edict `self` names.

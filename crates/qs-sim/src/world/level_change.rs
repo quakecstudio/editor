@@ -14,8 +14,10 @@
 use std::collections::BTreeMap;
 
 use qc_builtins::engine_state::{Cvars, Rng};
+use qc_builtins::fte::FteState;
 use qc_builtins::info::InfoTable;
-use qc_progs::{Game, Progs};
+use qc_builtins::system::Host;
+use qc_progs::{Game, GameProfile, Progs};
 use qc_types::Slot;
 
 use super::hub::Hub;
@@ -26,7 +28,7 @@ use crate::console::LocalConsole;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::protocol::ProtocolVersion;
 use crate::settings::{
-    QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings, server_settings,
+    QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings, saved_settings,
 };
 
 /// The random source's first state (MOVE-6.1).
@@ -55,6 +57,10 @@ pub struct HostState {
     /// Hexen II's `info_mask` and `info_mask2`, host globals a level change keeps; `None`
     /// for a new game, whose `Host_Map_f` sets them (H2-13.14, H2-16.8).
     pub(super) objectives: Option<[u32; 2]>,
+    /// The game's files (BUILTIN-18.52, FTEBI-11).
+    pub(super) system: Host,
+    /// What outlives a program that FTEQW runs (FTEBI-7.1).
+    pub(super) fte: FteState,
 }
 
 impl HostState {
@@ -66,7 +72,7 @@ impl HostState {
         let mut cvars = Cvars::of(options.profile);
         match game {
             Game::QuakeWorld => {
-                register_serverinfo(&mut cvars, server_settings(game));
+                register_serverinfo(&mut cvars, options.profile);
                 // QW-23.4: `Info_SetValueForStarKey (svs.info, "*cheats", "ON",
                 // MAX_SERVERINFO_STRING);`.
                 if options.cheats == Cheats::Allowed {
@@ -84,6 +90,9 @@ impl HostState {
         for (name, value) in registered_settings(options.profile) {
             cvars.create(name, value);
         }
+        for name in saved_settings(options.profile) {
+            cvars.save(name);
+        }
         Self {
             rng: Rng::new(options.seed.unwrap_or(RANDOM_SEED)),
             cvars,
@@ -99,6 +108,8 @@ impl HostState {
             },
             hub: Hub::default(),
             objectives: None,
+            system: Host::default(),
+            fte: FteState::default(),
         }
     }
 
@@ -187,12 +198,11 @@ impl SpawnParms {
     }
 }
 
-/// QW-9.4: the serverinfo settings of `server`, QuakeWorld's, created first, in
+/// QW-9.4: the serverinfo settings of `profile`, QuakeWorld's, created first, in
 /// `SV_InitLocal`'s order, each into `svs.info`; then the version, `*version`.
-fn register_serverinfo(cvars: &mut Cvars, server: &[(&str, &str)]) {
+fn register_serverinfo(cvars: &mut Cvars, profile: GameProfile) {
     for name in QUAKEWORLD_SERVERINFO {
-        let value = server
-            .iter()
+        let value = registered_settings(profile)
             .find(|(setting, _)| *setting == name)
             .map_or("", |&(_, value)| value);
         cvars.create_server_info(name, value);
@@ -222,7 +232,23 @@ impl World {
             quakeworld: self.server.quakeworld.clone(),
             hub: self.hub.clone(),
             objectives: Some(engine.objectives.masks()),
+            system: engine.host.clone(),
+            fte: engine.fte.lasting(),
         }
+    }
+
+    /// The level's program ends: what it has open is closed (BUILTIN-18.53, FTEBI-11.7). `host`,
+    /// taken from this level before, has the files and the table that it leaves.
+    pub fn end_program(&mut self, host: &mut HostState) {
+        self.close_program();
+        let engine = self.server.builtins.engine();
+        host.system = engine.host.clone();
+        host.fte = engine.fte.lasting();
+    }
+
+    /// Closes what the level's program has open, as its end does.
+    pub fn close_program(&mut self) {
+        self.server.builtins.engine_mut().end_program(&self.machine);
     }
 
     /// The parms the clients entered this level with, `None` in a new game, which `restart`

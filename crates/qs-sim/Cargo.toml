@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 # The skill and the callbacks the map and game commands take or answer, as JSON.
 schemars = { workspace = true, features = ["derive", "std"] }
+# The time zone that a file's time is told in (FTEBI-53.8).
+jiff = { workspace = true, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 qs-units = { workspace = true }
 qs-bytes = { workspace = true }
 qc-builtins = { workspace = true }

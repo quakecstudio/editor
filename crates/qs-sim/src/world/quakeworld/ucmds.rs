@@ -20,6 +20,7 @@ use crate::clients::connection::Msg;
 use crate::clients::{ClientId, Download, Flood, Lifecycle, QuakeWorldClient, Role, WHENSAID};
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{SVC_DOWNLOAD, SVC_UPDATEPING, SVC_UPDATEPL};
+use crate::settings::Setting;
 use crate::user_commands::atoi;
 use crate::world::WorldError;
 
@@ -217,7 +218,7 @@ impl World {
         progs: &Progs<'_>,
         id: ClientId,
     ) -> Result<(), WorldError> {
-        if self.setting_value("pausable") == 0.0 {
+        if self.call(progs).setting(Setting::Pausable) == 0.0 {
             return self.print_to(progs, id, PRINT_HIGH, b"Pause not allowed.\n");
         }
         if self.is_spectator(id) {

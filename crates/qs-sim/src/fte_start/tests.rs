@@ -5,12 +5,10 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use core::sync::atomic::{AtomicU32, Ordering};
-use std::path::{Path, PathBuf};
-
 use qs_vfs::{StdFs, Vfs};
 
 use super::FteStart;
+use crate::fixtures::folder::Folder;
 
 const QUAKE: &[(&str, &str)] = &[("id1/quake.rc", "exec default.cfg")];
 
@@ -18,37 +16,9 @@ fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
 }
 
-/// A folder of files that is removed when the test ends.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _gone = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// A folder with `files`.
-fn folder(name: &str, files: &[(&str, &str)]) -> Folder {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let root = std::env::temp_dir().join(format!("qs-sim-{name}-{}-{n}", std::process::id()));
-    for (path, text) in files {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-    Folder(root)
-}
-
 /// What `ask` makes of the start of Quake in a folder with `files` too, given the command line `line`.
 fn with<T>(files: &[(&str, &str)], line: &str, ask: impl FnOnce(&FteStart<'_, StdFs>) -> T) -> T {
-    let root = folder("start", &[&[("id1/pak0.pak", "")], files].concat());
+    let root = Folder::new("start", &[&[("id1/pak0.pak", "")], files].concat());
     let base = root.path().to_string_lossy().into_owned();
     let words = words(line);
     let files = Vfs::fteqw(StdFs, &words, &base);
@@ -124,7 +94,7 @@ fn the_nearest_files_start_the_game() {
 // spec FTEBI-53.3: the settings say which game it is, and where.
 #[test]
 fn settings_say_what_the_game_is() {
-    let root = folder("start-settings", &[("id1/pak0.pak", "")]);
+    let root = Folder::new("start-settings", &[("id1/pak0.pak", "")]);
     let base = root.path().to_string_lossy().into_owned();
     let words = words("-game mod");
     let files = Vfs::fteqw(StdFs, &words, &base);
@@ -133,21 +103,21 @@ fn settings_say_what_the_game_is() {
         let found = settings.iter().find(|(had, _)| had == name);
         found.map(|(_, value)| value.clone()).unwrap()
     };
-    assert_eq!(value("fs_gamename"), "Quake");
+    assert_eq!(value("com_fullgamename"), "Quake");
     assert_eq!(value("com_protocolname"), "FTE-Quake DarkPlaces-Quake");
     assert_eq!(value("fs_game"), "mod");
     assert_eq!(value("fs_gamepath"), format!("{base}/mod"));
     assert_eq!(value("fs_basepath"), format!("{base}/"));
     assert_eq!(value("fs_homepath"), format!("{base}/"));
 
-    let root = folder("start-alone", &[("alone/a.txt", "")]);
+    let root = Folder::new("start-alone", &[("alone/a.txt", "")]);
     let words = self::words("-game alone");
     let files = Vfs::fteqw(StdFs, &words, &root.path().to_string_lossy());
     let settings = FteStart::new(&files, &words).settings();
     let value = |name: &str| settings.iter().find(|(had, _)| had == name).unwrap();
-    assert_eq!(value("fs_gamename").1, "FTE");
-    assert_eq!(value("com_gamename").1, "FTE");
-    assert_eq!(value("game").1, "alone");
+    assert_eq!(value("com_fullgamename").1, "FTE");
+    assert_eq!(value("com_protocolname").1, "FTE");
+    assert_eq!(value("fs_game").1, "alone");
 }
 
 // spec FTEBI-53.6: a new game's `sv_progs` is the command line's, or else the manifest's, the last

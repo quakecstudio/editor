@@ -4,11 +4,15 @@
 //! id's defaults when a game starts. The program reads and sets them with `cvar` and `cvar_set`,
 //! the engine's own code reads them by [`Setting`], and a host by [`World::setting`].
 
+use qc_builtins::engine_state::Cvars;
 use qc_builtins::math::q_atof;
 use qc_progs::{Game, GameProfile, Progs};
 
 use crate::clients::ClientId;
 use crate::world::{World, WorldError};
+
+/// FTE's `pm_edgefriction` while it is empty.
+const EDGE_FRICTION: f32 = 2.0;
 
 /// QuakeSpasm's setting for the edicts the next map has room for (NET-6.12).
 pub(crate) const MAX_EDICTS: &str = "max_edicts";
@@ -546,6 +550,17 @@ impl Setting {
             Self::AltNoclip => "sv_altnoclip",
         }
     }
+
+    /// What FTE takes the setting to be while its text is empty (FTEBI-2.7), with its server's
+    /// other settings `cvars`.
+    pub(crate) fn when_empty(self, cvars: &Cvars) -> f32 {
+        match self {
+            Self::EdgeFriction => EDGE_FRICTION,
+            // One player may pause, and those of a deathmatch may not.
+            Self::Pausable if cvars.value("deathmatch").is_none_or(|on| on == 0.0) => 1.0,
+            _ => 0.0,
+        }
+    }
 }
 
 /// The settings `game`'s server registers (PHYS-12.1, QW-7.6, H2-13.7).
@@ -560,21 +575,151 @@ pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'st
 /// A list of settings, each with its default.
 type Settings = &'static [(&'static str, &'static str)];
 
-/// The settings that FTE's host has whatever the game, which its console, its choice of a program
-/// (FTEBI-53.2, FTEBI-53.6) and its builtins (FTEBI-3, FTEBI-4, FTEBI-10) read.
-const FTE_SETTINGS: [(&str, &str); 11] = [
+/// The settings that FTE's host has whatever the game, each with FTE's first value (FTEBI-2.1,
+/// FTEBI-2.7). Its console, its choice of a program (FTEBI-53.2, FTEBI-53.6) and its builtins
+/// read some of them, and a program can ask for any.
+const FTE_SETTINGS: [(&str, &str); 115] = [
+    ("_pext_infoblobs", "0"),
+    ("_pext_vrinputs", "0"),
+    ("addon0", ""),
+    ("addon1", ""),
+    ("addon2", ""),
+    ("addon3", ""),
+    ("addon4", ""),
+    ("addon5", ""),
+    ("addon6", ""),
+    ("addon7", ""),
+    ("addon8", ""),
+    ("addon9", ""),
+    ("addon10", ""),
+    ("addon11", ""),
+    ("addon12", ""),
+    ("addon13", ""),
+    ("addon14", ""),
+    ("addon15", ""),
+    ("cl_rollangle", "2.0"),
+    ("cl_rollspeed", "200"),
     ("cl_warncmd", "1"),
+    ("cmd_gamecodelevel", "29"),
     ("com_parseutf8", "1"),
+    ("developer", "0"),
     ("dpcompat_console", "0"),
+    ("dpcompat_findradiusarealinks", "0"),
+    ("dpcompat_noretouchground", "0"),
+    ("dpcompat_precachesoundhack", "0"),
     ("dpcompat_strcat_limit", ""),
     ("ezcompat_markup", "1"),
+    ("fraglimit", ""),
+    ("fraglog_details", "1"),
+    ("hostname", "unnamed"),
+    // FTE starts it with the computer's language.
+    ("lang", ""),
+    ("maxpitch", ""),
+    ("minpitch", ""),
+    ("pausable", ""),
+    ("pm_airstep", ""),
+    ("pm_autobunny", ""),
+    ("pm_bunnyfriction", ""),
+    ("pm_bunnyspeedcap", ""),
+    ("pm_edgefriction", ""),
+    ("pm_flyfriction", ""),
+    ("pm_ktjump", ""),
+    ("pm_pground", ""),
+    ("pm_slidefix", ""),
+    ("pm_slidyslopes", ""),
+    ("pm_stepdown", ""),
+    ("pm_stepheight", ""),
+    ("pm_walljump", ""),
+    ("pm_watersinkspeed", ""),
+    ("pr_allowbutton1", "1"),
+    ("pr_autocreatecvars", "1"),
     ("pr_brokenfloatconvert", "0"),
+    ("pr_compatabilitytest", "0"),
+    ("pr_droptofloorunits", "256"),
+    ("pr_enable_uriget", "1"),
+    // FTE hides it, because maps ask for it that have no use for it.
+    ("pr_ext_dp_qc_getsurface", ""),
+    ("pr_imitatemvdsv", "0"),
+    ("pr_no_parsecommand", "0"),
+    ("pr_overridebuiltins", "1"),
+    ("pr_sourcedir", "src"),
     ("pr_tempstringsize", "4096"),
     ("r_meshpitch", "-1"),
     ("r_meshroll", "1"),
+    ("samelevel", ""),
+    ("spawn", ""),
+    ("sv_accelerate", "10"),
+    ("sv_aim", "2"),
+    ("sv_airaccelerate", "0.7"),
+    ("sv_bigcoords", "1"),
+    ("sv_brokenmovetypes", "0"),
+    ("sv_cheats", "0"),
+    ("sv_csqcdebug", "0"),
+    ("sv_friction", "4"),
+    ("sv_gameplayfix_blowupfallenzombies", "0"),
+    ("sv_gameplayfix_droptofloorstartsolid", "0"),
+    ("sv_gameplayfix_findradiusdistancetobox", "0"),
+    ("sv_gameplayfix_grenadebouncedownslopes", "0"),
+    ("sv_gameplayfix_honest_tracelines", "1"),
+    ("sv_gameplayfix_multiplethinks", "1"),
+    ("sv_gameplayfix_noairborncorpse", "0"),
+    ("sv_gameplayfix_nolinknonsolid", "1"),
+    ("sv_gameplayfix_setmodelrealbox", "0"),
+    ("sv_gameplayfix_setmodelsize_qw", "0"),
+    ("sv_gameplayfix_spawnbeforethinks", "0"),
+    ("sv_gameplayfix_stepdown", "0"),
+    ("sv_gameplayfix_trappedwithin", "0"),
+    ("sv_gravity", "800"),
+    ("sv_highchars", "1"),
+    ("sv_limittics", "3"),
+    ("sv_listen_dp", "0"),
+    ("sv_loadentfiles", "1"),
+    ("sv_loadentfiles_dir", ""),
+    ("sv_maxaim", "22"),
+    ("sv_maxspeed", "320"),
+    ("sv_maxtic", "0.1"),
+    ("sv_maxvelocity", "10000"),
+    ("sv_mintic", "0"),
+    ("sv_nopvs", "0"),
+    ("sv_nqplayerphysics", "auto"),
     ("sv_progs", ""),
+    ("sv_pushplayers", "0"),
+    ("sv_readonlyworld", "1"),
+    ("sv_sound_land", "demon/dland2.wav"),
+    ("sv_sound_watersplash", "misc/h2ohit1.wav"),
+    ("sv_spectatormaxspeed", "500"),
+    ("sv_stopspeed", "100"),
+    ("sv_wallfriction", "1"),
+    ("sv_wateraccelerate", "10"),
+    ("sv_waterfriction", "4"),
+    ("temp1", "0"),
+    ("timelimit", ""),
     ("utf8_enable", "0"),
+    ("watervis", ""),
 ];
+
+/// The settings of FTE's server that it declares `CVAR_ARCHIVE` (FTEBI-8.5). It declares `sv_progs`
+/// so too. Ours is left out, because a game that the IDE starts is told its program each time.
+const FTE_SAVED: [&str; 8] = [
+    "pr_ext_dp_qc_getsurface",
+    "savedgamecfg",
+    "saved1",
+    "saved2",
+    "saved3",
+    "saved4",
+    "sv_nqplayerphysics",
+    "temp1",
+];
+
+/// The names of the settings that the host of `profile` keeps from one start to the next besides
+/// those of its client.
+pub(crate) const fn saved_settings(profile: GameProfile) -> &'static [&'static str] {
+    if profile.starts_as_fte() {
+        &FTE_SAVED
+    } else {
+        &[]
+    }
+}
 
 /// Every setting the host of `profile` registers, with the default each is declared with: its own
 /// engine's and its own client's first, so that a default of its own stands over the one it shares

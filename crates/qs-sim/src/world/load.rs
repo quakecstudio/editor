@@ -23,6 +23,7 @@ use qc_builtins::engine_state::{BuiltinSet, LevelState, SetString};
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::info::InfoTable;
 use qc_builtins::localization::Localization;
+use qc_builtins::system::Host;
 use qc_edict::EdictCapacity;
 use qc_progs::{Game, GameProfile, Progs};
 use qc_types::Slot;
@@ -129,6 +130,9 @@ pub struct LoadOptions {
     /// Hexen II's `sv.startspot`, the spot `changelevel <map> <spot>` names for the next
     /// level (H2-16.1); `None` for none, an empty string to the progs.
     pub startspot: Option<String>,
+    /// The game's files, as the program reads and writes them (BUILTIN-18.52, FTEBI-11); `None`
+    /// for the last level's, which are in memory and none at the start of a new game.
+    pub system: Option<Host>,
 }
 
 /// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).
@@ -263,6 +267,8 @@ impl World {
         engine.rng = host.rng;
         engine.cvars = host.cvars;
         engine.command_buffer = host.buffer;
+        engine.host = options.system.take().unwrap_or(host.system);
+        engine.fte = host.fte;
         engine.clock = MAP_START_TIME;
         engine.server_active = false;
         engine.clients_active = vec![false; options.maxplayers.get()];

@@ -111,6 +111,57 @@ impl Host {
             Self::Given(system) => &**system,
         }
     }
+
+    /// The system of a copy of the engine that tries what would happen: it reads the same files,
+    /// and what it writes is lost.
+    #[must_use]
+    pub fn to_try(&self) -> Self {
+        match self {
+            Self::Memory(system) => Self::Memory(system.clone()),
+            Self::Given(system) => Self::Given(Rc::new(Tried(Rc::clone(system)))),
+        }
+    }
+}
+
+/// A [`System`] whose files nothing changes.
+struct Tried(Rc<dyn System>);
+
+impl System for Tried {
+    fn files(&self) -> Vec<GameFile> {
+        self.0.files()
+    }
+
+    fn read(&self, name: &[u8]) -> Option<Vec<u8>> {
+        self.0.read(name)
+    }
+
+    fn find(&self, name: &[u8]) -> Option<GameFile> {
+        self.0.find(name)
+    }
+
+    fn read_listed(&self, file: &GameFile) -> Option<Vec<u8>> {
+        self.0.read_listed(file)
+    }
+
+    fn other_package(&self, package: &[u8]) -> Vec<GameFile> {
+        self.0.other_package(package)
+    }
+
+    fn write(&self, _name: &[u8], _bytes: &[u8]) -> Result<(), Refused> {
+        Ok(())
+    }
+
+    fn remove(&self, _name: &[u8]) -> Result<(), Refused> {
+        Ok(())
+    }
+
+    fn rename(&self, _from: &[u8], _to: &[u8]) -> Result<(), Refused> {
+        Ok(())
+    }
+
+    fn zone(&self, time: i64) -> Zone {
+        self.0.zone(time)
+    }
 }
 
 impl Default for Host {

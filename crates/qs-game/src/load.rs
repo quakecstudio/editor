@@ -292,10 +292,11 @@ impl Args {
             ..LevelRequest::new(&map, LevelHost::New(startup))
         })?;
         // QW-15.8: what the startup printed is still shown after the level is read again.
-        let host = loaded.game.world().host_state();
+        let mut host = loaded.game.world().host_state();
         if self.reads_first_level_again(host.quake_world_gamedir())
             || self.starts_another_program(&map, &host)
         {
+            loaded.game.end_program(&mut host);
             let printed = loaded.game.take_printed();
             demos = Demos::new();
             loaded = self.load_map(LevelRequest {
@@ -342,7 +343,7 @@ impl Args {
             Game::Quake | Game::QuakeWorld => false,
         };
         match action {
-            HostAction::Level(next) => {
+            HostAction::Level(mut next) => {
                 // CLIENT-10.6: no level follows the one a demo plays over.
                 if demos.refuses(next.connection, game) {
                     return Outcome::Stay;
@@ -353,6 +354,7 @@ impl Args {
                 });
                 // CLIENT-10.3: a new game ends a recording, and `record`'s map starts its own.
                 demos.before_level(next.connection, game, client);
+                game.end_program(&mut next.host);
                 let mut outcome = self.next_level(game, next, watched, demos.recorder());
                 if let Outcome::Load(loaded) = &mut outcome {
                     loaded.keep_client(game, client);
@@ -360,6 +362,8 @@ impl Args {
                 Self::tell_demos(outcome, game, (demos, client))
             }
             HostAction::Spawned(next) => {
+                // The held spawning ran the program, which the level loaded again runs anew.
+                game.world_mut().close_program();
                 let mut outcome = self.next_level(game, next, None, demos.recorder());
                 if let Outcome::Load(loaded) = &mut outcome {
                     loaded.keep_client(game, client);

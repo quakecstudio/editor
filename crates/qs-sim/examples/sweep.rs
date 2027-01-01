@@ -151,6 +151,7 @@ fn run(
         cheats: qs_sim::Cheats::Refused,
         external_entities: None,
         startspot: None,
+        system: None,
     };
     let mut world =
         World::load(progs, map, &bsp, models()?, options.clone()).map_err(|e| e.to_string())?;
