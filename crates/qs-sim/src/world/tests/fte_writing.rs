@@ -335,7 +335,7 @@ fn a_coordinate_just_inside_the_range_has_no_warning() {
 fn a_number_that_does_not_fit_is_cut() {
     let calls = "WriteByte(2, 300); WriteChar(2, 200); WriteShort(2, -40000); \
                  WriteCoord(2, 5000); WriteCoord(2, -5000); WriteByte(2, 255); \
-                 WriteChar(2, -128);";
+                 WriteChar(2, -128); WriteChar(2, 383);";
     let setup = |settings| Setup {
         protocol: ProtocolVersion::NetQuake,
         settings,
@@ -350,7 +350,8 @@ fn a_number_that_does_not_fit_is_cut() {
          Write*: value -40000 is outside of the required -32768 to 32767 range, truncating to \
          25536\n\
          WriteCoord: value 5000 is outside of the required -4096 to 4095.875 range\n\
-         WriteCoord: value -5000 is outside of the required 4096 to 4095.875 range\n"
+         WriteCoord: value -5000 is outside of the required 4096 to 4095.875 range\n\
+         Write*: value 383 is outside of the required -128 to 127 range, truncating to 127\n"
     );
     assert_eq!(who(&sent, &[44, 200, 0xc0, 0x63]), ALL);
     assert_eq!(setup(&[]).printed(), "");

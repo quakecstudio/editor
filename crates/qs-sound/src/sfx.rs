@@ -150,7 +150,6 @@ impl SoundData {
         let length = TooLong::checked(fit(held))?;
         let fitting = Fitting {
             length,
-            held,
             channels,
             step: double_to_long((PLACE_ONE / scale).floor()),
             resampling: if speed > recording.rate {
@@ -307,8 +306,6 @@ impl SoundData {
 struct Fitting {
     /// The moments there are to be.
     length: usize,
-    /// The moments there are.
-    held: usize,
     channels: usize,
     /// The place in the recording that each moment is after the one before.
     step: i64,
@@ -336,9 +333,7 @@ impl Fitting {
             for channel in 0..self.channels {
                 let index = first.saturating_add(channel);
                 let sample = samples.get(index).copied().unwrap_or_default();
-                let next = (at.saturating_add(1) < self.held)
-                    .then(|| samples.get(index.saturating_add(self.channels)).copied())
-                    .flatten();
+                let next = samples.get(index.saturating_add(self.channels)).copied();
                 let mix = match (self.resampling, next) {
                     (Resampling::Smooth, Some(next))
                         if i64::try_from(moment).is_ok_and(|moment| moment < mixed) =>

@@ -96,6 +96,31 @@ fn other_formats_are_refused() {
     assert_eq!(refused(6, 8), Err(RecordingError::Format(6)));
 }
 
+// spec WAV-4.3: what FTE says of a file that it does not play
+#[test]
+fn an_error_says_what_is_wrong() {
+    for (error, text) in [
+        (RecordingError::MissingRiff, "Missing RIFF/WAVE chunks"),
+        (RecordingError::MissingFmt, "Missing/truncated fmt chunk"),
+        (RecordingError::MissingData, "Missing data chunk"),
+        (
+            RecordingError::Channels,
+            "has an unsupported quantity of channels.",
+        ),
+        (
+            RecordingError::Width(4),
+            "has an unsupported width (4 bits).",
+        ),
+        (
+            RecordingError::Format(17),
+            "has an unsupported format (0x11).",
+        ),
+        (RecordingError::Rate(-1), "has a bad sample rate (-1)."),
+    ] {
+        assert_eq!(error.to_string(), text);
+    }
+}
+
 /// An extensible format chunk of 16 bits whose subformat is `subformat`.
 fn extensible(size: i16, subformat: [u8; 16]) -> ChunkSpec {
     let mut format = fmt(-2, 1, 8000, 16);
@@ -146,6 +171,9 @@ fn a_file_says_where_it_loops() {
     assert_eq!((short.loopstart, count(&short)), (Some(1), 3));
     let long = read(vec![cue(1), list(20, *b"mark")]);
     assert_eq!((long.loopstart, count(&long)), (Some(1), 5));
+    // No sample before the loop's end is no end.
+    let empty = read(vec![cue(0), list(0, *b"mark")]);
+    assert_eq!((empty.loopstart, count(&empty)), (Some(0), 5));
     let unmarked = read(vec![cue(1), list(2, *b"rgn ")]);
     assert_eq!(count(&unmarked), 5);
     assert_eq!(read(vec![cue(9)]).loopstart, Some(5));
