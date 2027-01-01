@@ -121,6 +121,12 @@ void() pushes_on =
 	self.nextthink = time + 0.001;
 };
 
+void() climbs =
+{
+	self.velocity = '-300 20 -100';
+	self.nextthink = time + 0.001;
+};
+
 void() stopped = { print("  blocked ", who(self), " by ", who(other), "\n"); };
 
 void() jumps =
@@ -425,6 +431,48 @@ float() next_case =
 		mover = ball('400 400 60', MOVETYPE_FLY);
 		mover.velocity = '-600 -800 0';
 		return 1;
+	case 50:
+		// spec PRULE-2.29: a place is rounded once, and not for each part of the sum
+		case_name = "precise";
+		mover = ball('100.3 200.7 60.1', MOVETYPE_NOCLIP);
+		mover.velocity = '33.37 -12.341 7.77';
+		return 5;
+	case 51:
+	case 52:
+		// spec PRULE-2.5: it leaves the ground at a 32nd of a unit in a second
+		case_name = "leaves";
+		mover = ball('100 100 4.03125', MOVETYPE_TOSS);
+		mover.flags = FL_ONGROUND;
+		mover.velocity = case_number == 51 ? '0 0 0.5' : '0 0 0.01';
+		return 1;
+	case 53:
+		// spec FTEBI-21.26: at a speed of 60 it bounces on
+		case_name = "bounces at 60";
+		mover = ball('100 100 8', MOVETYPE_BOUNCE);
+		mover.velocity = '0 0 -80';
+		return 2;
+	case 54:
+		// spec FTEBI-21.21: the setting says which way a pitch goes
+		case_name = "portal pitch";
+		cvar_set("r_meshpitch", "1");
+		other_one = portal_on_the_wall();
+		mover = thing('480 100 60', MOVETYPE_FLY, SOLID_SLIDEBOX, '-16 -16 -24', '16 16 32');
+		mover.velocity = '800 40 0';
+		mover.angles = '10 20 0';
+		return 3;
+	case 55:
+		// spec PRULE-2.11: down a slope and up it
+		case_name = "askew";
+		cvar_set("r_meshpitch", "-1");
+		wall.movetype = MOVETYPE_PUSH;
+		wall.angles = '30 0 0';
+		setorigin(wall, '100 0 150');
+		mover = thing('425 288 130', MOVETYPE_STEP, SOLID_SLIDEBOX, '-16 -16 -24', '16 16 32');
+		mover.velocity = '-300 20 0';
+		mover.think = climbs;
+		mover.nextthink = time + 0.01;
+		mover.touch = touched;
+		return 4;
 	case 33:
 		// spec FTEBI-21.21: it goes on to what is behind the portal
 		case_name = "portal hit";
@@ -540,8 +588,8 @@ void(vector step, vector turn) pushed =
 // Pushes what stands by the wall at the end of the room into that wall.
 void(vector turn) squeezed =
 {
-	setorigin(wall, '185 0 0');
-	setorigin(other_one, '494 288 64');
+	setorigin(wall, '191 0 0');
+	setorigin(other_one, '495.9 288 64');
 	other_one.angles = '0 0 0';
 	pushed('20 0 0', turn);
 };
@@ -604,9 +652,13 @@ void() nudges =
 	setorigin(other_one, '305 288 24');
 	other_one.flags = FL_ONGROUND; other_one.groundentity = world;
 	pushed('8 0 0', '0 0 0');
+	// spec FTEBI-21.33: and contents take along what is in them already
+	wall.skin = -3;
+	nudged('0 0 0', '300 288 64', '8 0 0', '0 0 0');
+	wall.skin = 0;
 	// spec FTEBI-21.32: it meets what it turns into where it goes, and not where it was
 	setorigin(wall, '-200 0 0');
-	setorigin(other_one, '303 340 64');
+	setorigin(other_one, '300 300 64');
 	pushed('200 20 0', '0 2 0');
 	setorigin(wall, '-200 0 0');
 	setorigin(other_one, '80 288 64');
@@ -706,6 +758,8 @@ void() goes_on =
 	{
 		steps = steps - 1;
 		told(case_name, mover);
+		if (case_number == 50)
+			print(sprintf("  at %.9g %.9g %.9g\n", mover.origin_x, mover.origin_y, mover.origin_z));
 		if (other_one)
 			told(" other", other_one);
 	}

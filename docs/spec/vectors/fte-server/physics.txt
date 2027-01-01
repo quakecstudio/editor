@@ -27,51 +27,51 @@
  other at 272 288 100 speed 0 0 0 faces 20 30 0 off wall 0 0
   blocked wall by mover
 0
- wall at 185 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 191 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 \'0.000000 0.000000 -24.000000\' \'0.000000 0.000000 -24.000000\'
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 \'-16.000000 -16.000000 -24.000000\' \'16.000000 16.000000 32.000000\'
   blocked wall by mover
 0
- wall at 185 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 191 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 512 288 64 speed 0 0 0 faces 0 0.5 0 off wall 0 0
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
  other at 495.8 287.9 63.88 speed 0 0 0 faces 0 0.5 0 off wall 0 0
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 512 288 64 speed 0 0 0 faces 0 0.5 0 off wall 0 0
 \'0.000000 0.000000 -24.000000\' \'0.000000 0.000000 -24.000000\'
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 1
- wall at 205 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
- other at 494 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
+ wall at 211 0 0 speed 0 0 0 faces 0 0.5 0 off world 0 0
+ other at 495.9 288 64 speed 0 0 0 faces 0 0 0 off wall 0 0
 \'-16.000000 -16.000000 -24.000000\' \'16.000000 16.000000 32.000000\'
   mover touched by wall 0.0000 0 0 1 world
 1
@@ -114,8 +114,11 @@
  wall at 8 0 -20 speed 0 0 0 faces 0 0 0 off world 0 0
  other at 313 288 24 speed 0 0 0 faces 0 0 0 off world 0 0
 1
+ wall at 8 0 0 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 300 288 64 speed 0 0 0 faces 0 0 0 off world 0 0
+1
  wall at 0 20 0 speed 0 0 0 faces 0 2 0 off world 0 0
- other at 303 340 64 speed 0 0 0 faces 0 0 0 off world 0 0
+ other at 300 300 64 speed 0 0 0 faces 0 0 0 off world 0 0
 1
  wall at 0 20 0 speed 0 0 0 faces 0 2 0 off world 0 0
  other at 80 288 64 speed 0 0 0 faces 0 0 0 off world 0 0
@@ -513,3 +516,38 @@ think push one way at 0 0 0 speed 0 0 0 faces 0 20 0 off world 0 0
  other at 217.9 330.9 100 speed 0 0 0 faces 0 10 0 off wall 0 0
 think push one way at 0 0 0 speed 0 0 0 faces 0 20 0 off world 0 0
  other at 217.9 330.9 100 speed 0 0 0 faces 0 10 0 off wall 0 0
+== precise
+precise at 102 200.1 60.49 speed 33.37 -12.34 7.77 faces 0 0 0 off world 0 0
+  at 101.968506 200.082947 60.4884987
+precise at 103.6 199.5 60.88 speed 33.37 -12.34 7.77 faces 0 0 0 off world 0 0
+  at 103.637009 199.465897 60.8769989
+precise at 105.3 198.8 61.27 speed 33.37 -12.34 7.77 faces 0 0 0 off world 0 0
+  at 105.305511 198.848846 61.2654991
+precise at 107 198.2 61.65 speed 33.37 -12.34 7.77 faces 0 0 0 off world 0 0
+  at 106.974014 198.231796 61.6539993
+precise at 108.6 197.6 62.04 speed 33.37 -12.34 7.77 faces 0 0 0 off world 0 0
+  at 108.642517 197.614746 62.0424995
+== leaves
+leaves at 100 100 4.031 speed 0 0 0 faces 0 0 0 on world -1 1
+== leaves
+leaves at 100 100 4.031 speed 0 0 0.01 faces 0 0 0 on world 0 0
+== bounces at 60
+bounces at 60 at 100 100 4.031 speed 0 0 60 faces 0 0 0 off world -1 1
+bounces at 60 at 100 100 5.031 speed 0 0 20 faces 0 0 0 off world -1 1
+== portal pitch
+  through other one 491 101 60 10 20 0
+  axes 800 40 0 29 1.45 0 0 0 -1
+  through other one 300 100 60 10 20 0
+  axes 0.925 0.337 -0.174 0.342 -0.94 -0 0.163 0.0594 0.985
+portal pitch at 298.5 129 60 speed -40 800 0 faces 10 110 -0 off world 0 0
+ other at 511 100 60 speed 0 0 0 faces 0 180 0 off world 0 0
+portal pitch at 296.5 169 60 speed -40 800 0 faces 10 110 0 off world 0 0
+ other at 511 100 60 speed 0 0 0 faces 0 180 0 off world 0 0
+portal pitch at 294.5 209 60 speed -40 800 0 faces 10 110 0 off world 0 0
+ other at 511 100 60 speed 0 0 0 faces 0 180 0 off world 0 0
+== askew
+askew at 410 289 128 speed -300 20 -100 faces 0 0 0 off world -1 1
+askew at 395 290 121 speed -300 20 -100 faces 0 0 0 off world -1 -1
+  mover touched by wall 0.1736 0.5 0 0.866 wall
+askew at 385.6 291 123.7 speed -300 20 -100 faces 0 0 0 on wall -1 -1
+askew at 385.6 291 123.7 speed -300 20 -100 faces 0 0 0 on wall -1 -1

@@ -48,7 +48,6 @@ impl ServerCall<'_, '_, '_> {
             Function::Walkmove => self.fte_walkmove(),
             Function::Walkmovedist => self.walkmovedist(),
             Function::H2movestep => self.fte_h2movestep(),
-            Function::SvMovetogoal => self.move_to_goal(),
             Function::Getsurfacenumpoints => self.surface_count(Surface::corner_count),
             Function::Getsurfacenumtriangles => self.surface_count(Surface::triangles),
             Function::Getsurfacepoint => self.surface_point(Attribute::Position),

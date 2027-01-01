@@ -80,6 +80,7 @@ void() drops =
 	stands('100 100 200', 0); told("first try", droptofloor());
 	setsize(monster, '-16 -40 -24', '24 16 30');
 	stands('370 440 40', 0); told("lopsided", droptofloor());
+	stands('382 440 40', 0); told("its foot too", droptofloor());
 	setsize(monster, '-16 -16 -24', '16 16 32');
 	monster.gravitydir = '1 0 0';
 	stands('400 100 100', 0); told("sideways", droptofloor());
@@ -126,6 +127,7 @@ void() feet =
 	bottom("over the step", '440 440 93'); bottom("half off", '390 440 93');
 	ledge(10, 5); ledge(17, 2); ledge(19, 2); ledge(17, 12); ledge(19, 12); ledge(25, 5);
 	setsize(monster, '-40 -16 -24', '8 16 32');
+	bottom("two steps up", '100 100 60.5');
 	bottom("its middle is off", '395 440 90'); bottom("its middle is on", '430 440 90');
 	setsize(monster, '-16 -16 -24', '16 16 32');
 	// spec FTEBI-22.5: each way that it can stand
@@ -135,6 +137,10 @@ void() feet =
 	bottom("back along y", '200 16 100'); bottom("off back", '200 70 100'); bottom("near back", '200 38 100');
 	monster.gravitydir = '1 0 0';
 	bottom("along x", '496 100 100'); bottom("near x", '485 100 100');
+	setorigin(wall, '-156 -188 30'); setsize(monster, '-16 -16 -16', '16 16 16');
+	bottom("near something low", '78 100 94'); bottom("nearer", '83 100 94');
+	bottom("lower", '78 100 80');
+	setorigin(wall, '0 0 0'); setsize(monster, '-16 -16 -24', '16 16 32');
 	monster.gravitydir = '-1 0 0';
 	bottom("near back x", '20 100 100');
 	monster.gravitydir = '0 0.70710678 -0.70710678';
@@ -182,6 +188,9 @@ void() steps =
 	setorigin(enemy_of_it, '300 300 50');
 	walks('100 100 100', FL_FLY, 0, 10); walks('100 100 85', FL_FLY, 0, 10);
 	walks('100 100 24', FL_FLY, 0, 10); walks('490 100 100', FL_FLY, 0, 10);
+	walks('100 100 90', FL_FLY, 0, 10); walks('100 100 80', FL_FLY, 0, 10);
+	setorigin(enemy_of_it, '300 300 250');
+	walks('100 100 222', FL_FLY, 0, 10);
 	// one that swims stays in
 	setsize(monster, '-4 -4 -4', '4 4 4');
 	walks('64 450 46', FL_SWIM, 0, 10); walks('100 450 20', FL_SWIM, 0, 50);
@@ -274,6 +283,9 @@ void() ways =
 	monster.yaw_speed = 90;
 	monster.angles = '0 0 0';
 	chases("just", '490 200 24', 0, '200 350 24');
+	monster.yaw_speed = 45;
+	monster.angles = '0 0 0';
+	chases("just the other way", '490 200 24', 0, '490 50 24');
 	// spec FTEBI-22.9: along a wall that it stands on
 	monster.yaw_speed = 360;
 	monster.angles = '0 0 0';
@@ -282,6 +294,9 @@ void() ways =
 	flies_along("on a wall", '490 495 17', 45, '490 200 200');
 	flies_along("up it", '490 495 17', 45, '490 495 200');
 	flies_along("along it", '490 495 17', 45, '490 200 17');
+	monster.yaw_speed = 10;
+	monster.angles = '0 0 0';
+	flies_along("turns slowly", '490 495 17', 45, '490 495 200');
 	setsize(monster, '-16 -16 -24', '16 16 32');
 	monster.gravitydir = '0 0 0';
 	monster.angles = '0 0 0';

@@ -368,6 +368,58 @@ fn a_push_takes_so_many_along() {
     assert_eq!(moved, 8192);
 }
 
+// spec PRULE-2.4: what has no `gravitydir` falls the program's way
+#[test]
+fn a_program_says_which_way_all_falls() {
+    let run = level(
+        "vector global_gravitydir = '1 0 0';\n\
+         void() ticker = { $small self.solid = 2; self.movetype = 6; };\n",
+        LoadOptions::default(),
+    );
+    assert_eq!(run.world.vector(TICKER, "velocity"), [80.0, 0.0, 0.0]);
+}
+
+// spec FTEBI-21.65: `newmis` runs first, for 0.05 seconds, and only while the setting is on
+#[test]
+fn a_new_missile_runs_when_the_setting_says_so() {
+    for (setting, moved) in [("1", 5.0), ("0", 10.0)] {
+        let mut run = level(
+            "entity newmis;\nvoid() StartFrame = { newmis = nextent(nextent(world)); };\n\
+             void() ticker = { self.movetype = 8; self.velocity = '100 0 0'; };\n",
+            with_settings(&[("sv_gameplayfix_multiplethinks", setting)]),
+        );
+        let before = run.world.vector(TICKER, "origin")[0];
+        run.frames(1, 0.1).unwrap();
+        let after = run.world.vector(TICKER, "origin")[0];
+        assert!(
+            (after - before - moved).abs() < 0.01,
+            "{setting}: {}",
+            after - before
+        );
+    }
+}
+
+// spec FTEBI-22.9: a goal that is as far along each axis is gone to along either
+#[test]
+fn a_monster_draws_which_way_to_go_first() {
+    let run = level(
+        "void() ticker = { $large self.solid = 3; self.movetype = 4; self.yaw_speed = 360; \
+         local entity post = spawn(); post.solid = 2; setsize(post, '0 0 0', '16 16 60'); \
+         setorigin(post, '18 18 0'); self.goalentity = spawn(); \
+         setorigin(self.goalentity, '100 100 24'); local float i; \
+         for (i = 0; i < 40; i++) { setorigin(self, '0 0 24'); self.flags = 512; \
+         self.ideal_yaw = 45; movetogoal(8); if (self.origin_x > 4) self.frags = self.frags + 1; \
+         if (self.origin_y > 4) self.health = self.health + 1; } };\n",
+        LoadOptions::default(),
+    );
+    let (along_x, along_y) = (
+        run.world.float(TICKER, "frags"),
+        run.world.float(TICKER, "health"),
+    );
+    assert!(along_x > 5.0 && along_y > 5.0, "{along_x} {along_y}");
+    assert_eq!(along_x + along_y, 40.0);
+}
+
 // spec FTEBI-21.67: a push by nothing leaves what is stuck where it is
 #[test]
 fn a_push_by_nothing_is_blocked_by_what_is_stuck() {
