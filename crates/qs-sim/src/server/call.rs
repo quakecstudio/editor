@@ -119,6 +119,16 @@ impl Vm<'_, '_, '_> {
         }
     }
 
+    /// The vector that the program's last function returned, `G_VECTOR(OFS_RETURN)`.
+    pub(crate) fn returned_vector(&self) -> Vec3 {
+        let first = i32::from(PROGS_OFS_RETURN);
+        Vec3::from([0, 1, 2].map(|i| {
+            self.machine_view()
+                .global(first.saturating_add(i))
+                .map_or(0.0, Slot::as_f32)
+        }))
+    }
+
     /// An error the engine raises, with the current stack inside a builtin.
     pub(crate) fn run_error(&self, kind: ErrorKind) -> RunError {
         match self {
@@ -308,15 +318,59 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
         self.vm.field(n, name).map_or(0, Slot::as_i32)
     }
 
+    /// The slot of field `name` of the progs.
+    fn progs_slot(&self, name: &str) -> Option<usize> {
+        let def = self.vm.progs().ed_find_field(name.as_bytes())?;
+        usize::try_from(def.ofs).ok()
+    }
+
     /// Field `name` of the progs, not of the system set, when the progs has one:
     /// `GetEdictFieldValue` (PHYS-6.4).
     pub(crate) fn progs_field(&self, n: usize, name: &str) -> Option<Slot> {
-        let def = self.vm.progs().ed_find_field(name.as_bytes())?;
-        let slot = usize::try_from(def.ofs).ok()?;
+        let slot = self.progs_slot(name)?;
         self.vm
             .machine_view()
             .edicts()
             .field(EdictNumber::new(n), slot)
+    }
+
+    /// Float field `name` of the progs, 0 when it has none.
+    pub(crate) fn progs_float(&self, n: usize, name: &str) -> f32 {
+        self.progs_field(n, name).map_or(0.0, Slot::as_f32)
+    }
+
+    /// The int, function or entity value of field `name` of the progs, 0 when it has none.
+    pub(crate) fn progs_raw(&self, n: usize, name: &str) -> i32 {
+        self.progs_field(n, name).map_or(0, Slot::as_i32)
+    }
+
+    /// Vector field `name` of the progs, 0 when it has none.
+    pub(crate) fn progs_vector(&self, n: usize, name: &str) -> Vec3 {
+        let Some(first) = self.progs_slot(name) else {
+            return Vec3::ZERO;
+        };
+        let edicts = self.vm.machine_view().edicts();
+        Vec3::from([0, 1, 2].map(|i| {
+            edicts
+                .field(EdictNumber::new(n), first.saturating_add(i))
+                .map_or(0.0, Slot::as_f32)
+        }))
+    }
+
+    /// Sets vector field `name` of the progs, when it has one.
+    pub(crate) fn set_progs_vector(&mut self, n: usize, name: &str, value: Vec3) {
+        let Some(first) = self.progs_slot(name) else {
+            return;
+        };
+        let edicts = self.vm.machine().edicts_mut();
+        for (i, v) in value.get().into_iter().enumerate() {
+            // A slot past the edict's fields is not written.
+            let _written = edicts.set_field(
+                EdictNumber::new(n),
+                first.saturating_add(i),
+                Slot::from_f32(v),
+            );
+        }
     }
 
     /// The edict an entity field names, as [`ServerCall::edict_of`] reads its value.

@@ -16,6 +16,7 @@ use qs_bytes::crc::crc_block;
 
 use qs_bsp::MapChecksums;
 
+use super::rules::NewMissile;
 use crate::clients::connection::{Datagram, NetAdr};
 use crate::messages::Redirect;
 use crate::pmove::{MoveVars, PmoveGlobals};
@@ -167,7 +168,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `SV_RunEntity` (QW-5.4): an entity runs once for each `realtime`.
-    pub(super) fn run_entity(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
+    pub(super) fn run_once_a_clock(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
         let now = double_to_float(self.server.quakeworld.realtime);
         #[expect(
             clippy::float_cmp,
@@ -178,19 +179,31 @@ impl ServerCall<'_, '_, '_> {
             return Ok(());
         }
         self.set_float(ent, "lastruntime", now);
-        self.move_entity(ent, frametime)
+        self.move_entity(ent, frametime).map(drop)
     }
 
     /// `SV_RunNewmis` (QW-5.5): the entity `newmis` names runs at once, a twentieth of a second,
-    /// which stays the frame time for the rest of the frame's entities. Returns the frame time.
+    /// which stays the frame time for the rest of the frame's entities. FTE's puts the frame time
+    /// back, and runs it only with `sv_gameplayfix_multiplethinks` on (FTEBI-21.65). Returns the
+    /// frame time.
     pub(crate) fn run_newmis(&mut self, frametime: f64) -> Result<f64, RunError> {
-        let newmis = self.global("newmis").as_i32();
+        let rule = self.server.rules.new_missile;
+        let newmis = match rule {
+            NewMissile::None => return Ok(frametime),
+            NewMissile::RestoresTime if !self.is_on("sv_gameplayfix_multiplethinks") => 0,
+            NewMissile::KeepsTime | NewMissile::RestoresTime => {
+                self.named_global("newmis").as_i32()
+            }
+        };
         if newmis == 0 {
             return Ok(frametime);
         }
         let ent = self.edict_of(newmis);
-        self.set_global("newmis", Slot::from_i32(0));
+        self.set_named_global("newmis", [Slot::ZERO]);
         self.run_entity(ent, NEWMIS_FRAMETIME)?;
-        Ok(NEWMIS_FRAMETIME)
+        Ok(match rule {
+            NewMissile::RestoresTime => f64::from(self.global("frametime").as_f32()),
+            NewMissile::None | NewMissile::KeepsTime => NEWMIS_FRAMETIME,
+        })
     }
 }

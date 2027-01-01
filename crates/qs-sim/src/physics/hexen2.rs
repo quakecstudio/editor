@@ -22,6 +22,8 @@ use crate::server::{FL_ONGROUND, ServerCall};
 const FL_MOVECHAIN_ANGLE: i32 = 32_768;
 /// "chain a max of 10 objects" (H2-12.2).
 const MAX_CHAIN: usize = 10;
+/// FTE's most (FTEBI-21.28).
+const FTE_MAX_CHAIN: usize = 16;
 /// The tries `SV_PushRotate` makes to move an entity out of the pusher (H2-12.5).
 const ROTATE_TRIES: usize = 13;
 /// `t != 3`: the try that does not push (H2-12.5).
@@ -92,11 +94,7 @@ impl ServerCall<'_, '_, '_> {
     /// The start of `ent`'s move chain, `None` when its `movechain` is the world (H2-12.2) and in
     /// an engine with no chains.
     pub(super) fn chain_start(&self, ent: usize) -> Option<ChainStart> {
-        match self.server.rules.chain {
-            Chain::None => return None,
-            Chain::Moves => {}
-        }
-        let chain = self.entity(ent, "movechain");
+        let chain = self.chained(ent)?;
         (chain != 0).then(|| ChainStart {
             chain,
             origin: self.vector(ent, "origin"),
@@ -104,10 +102,21 @@ impl ServerCall<'_, '_, '_> {
         })
     }
 
-    /// `SV_Physics`' move chain after `ent`'s physics (H2-12.2): when it moved or turned, up
-    /// to ten entities of its chain move by as much, turn with it when they are flagged
+    /// The entity that `ent`'s `movechain` names, `None` in an engine with no chains. Quake's
+    /// programs add the field themselves for FTE.
+    fn chained(&self, ent: usize) -> Option<usize> {
+        match self.server.rules.chain {
+            Chain::None => None,
+            Chain::Moves => Some(self.entity(ent, "movechain")),
+            Chain::MovesAndLinks => Some(self.edict_of(self.progs_raw(ent, "movechain"))),
+        }
+    }
+
+    /// `SV_Physics`' move chain after `ent`'s physics (H2-12.2, FTEBI-21.28): when it moved or
+    /// turned, the entities of its chain move by as much, turn with it when they are flagged
     /// `FL_MOVECHAIN_ANGLE`, and have `chainmoved` run when it moved.
     pub(super) fn move_chain(&mut self, ent: usize, start: ChainStart) -> Result<(), RunError> {
+        let rule = self.server.rules.chain;
         let origin = self.vector(ent, "origin");
         let angles = self.angles(ent, "angles");
         // VectorCompare: the floats compared exactly (H2-12.2).
@@ -122,8 +131,12 @@ impl ServerCall<'_, '_, '_> {
         }
         let moved = origin - start.origin;
         let turn = Vec3::from(angles) - Vec3::from(start.angles);
+        let most = match rule {
+            Chain::None | Chain::Moves => MAX_CHAIN,
+            Chain::MovesAndLinks => FTE_MAX_CHAIN,
+        };
         let mut link = start.chain;
-        for _ in 0..MAX_CHAIN {
+        for _ in 0..most {
             if self.is_free(link) {
                 break;
             }
@@ -133,14 +146,22 @@ impl ServerCall<'_, '_, '_> {
                 let facing = (turn + Vec3::from(self.angles(link, "angles"))).get();
                 self.set_angles(link, "angles", facing);
             }
-            let chainmoved = self.function(link, "chainmoved");
+            let chainmoved = match rule {
+                Chain::None | Chain::Moves => self.function(link, "chainmoved"),
+                Chain::MovesAndLinks => {
+                    if origin_moved {
+                        self.link(link)?;
+                    }
+                    self.progs_raw(link, "chainmoved")
+                }
+            };
             if origin_moved && chainmoved != 0 {
                 let (link_value, ent_value) = (self.value_of(link), self.value_of(ent));
                 self.set_global("self", Slot::from_i32(link_value));
                 self.set_global("other", Slot::from_i32(ent_value));
                 self.run(chainmoved)?;
             }
-            link = self.entity(link, "movechain");
+            link = self.chained(link).unwrap_or(0);
             if link == 0 {
                 break;
             }

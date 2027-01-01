@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 1997-1998 Raven Software Corp.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_phys.c, SV_Physics, SV_RunThink, SV_Physics_None, SV_Physics_Noclip, SV_PushEntity, SV_Physics_Toss, SV_CheckWaterTransition, SV_Physics_Step, SV_Impact, ClipVelocity, SV_CheckVelocity, SV_AddGravity, SV_FlyMove, SV_Physics_Client
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_phys.c, SV_Physics, SV_ProgStartFrame, SV_RunThink, SV_Physics_Toss, SV_AddGravity, SV_FlyMove
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_phys.c, SV_Physics, SV_CheckVelocity, SV_PushEntity, SV_Physics_Toss, SV_Physics_Step, SV_CheckWaterTransition
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_phys.c, WPhys_CheckVelocity, WPhys_RunThink, WPhys_Impact, WPhys_FlyMove, WPhys_AddGravity, WPhys_PushEntity, WPhys_Physics_Noclip, WPhys_CheckWaterTransition, WPhys_Physics_Toss, WPhys_Physics_Step, WPhys_RunEntity, World_Physics_Frame, SV_Physics
 
 //! How everything but a player's own move is moved (`docs/spec/engine/physics.md`).
 //! [`ServerCall::physics`] goes through the entities in order. Each one thinks when its time has
@@ -14,25 +16,33 @@
 //! [`PhysicsRules`](rules::PhysicsRules).
 
 use qc_edict::EdictNumber;
-use qc_progs::QW_LIMIT_MAX_CLIENTS;
+use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
-use qc_vm::convert::{double_to_float, float_to_int};
+use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
 use qs_units::{Axis, Vec3};
 
-use crate::collision::{CONTENTS_EMPTY, CONTENTS_WATER, FL_MONSTER, MoveKind, Solid, Trace};
+use crate::collision::contents::Contents;
+use crate::collision::{
+    CONTENTS_EMPTY, CONTENTS_WATER, FL_MONSTER, Impact, MoveKind, Solid, Trace,
+};
 use crate::messages::{LERP_FINISH_STEPS, TENTH_STEPS, ThinkInterval, ThinkMark};
 use crate::protocol::q_rint;
 use crate::server::{FL_ONGROUND, ServerCall};
 use crate::settings::Setting;
 
+pub(crate) mod fteqw;
 pub(crate) mod hexen2;
+mod portals;
 mod pusher;
 pub(crate) mod quakeworld;
 pub(crate) mod rules;
 
+use self::fteqw::held_by_parts;
+pub(crate) use self::pusher::Pushed;
 use self::rules::{
-    FrameOrder, Gravity, MoveTypes, MoverSounds, Rising, SpeedLimit, StillSlide, Thinks,
+    Calls, EntityRun, FrameOrder, Gravity, MoveTypes, MoverSounds, Portals, Retouch, Rising, Slide,
+    SpeedLimit, Step, StillSlide, Thinks, Toss,
 };
 
 /// What stopped a move, a sum of these: a floor, a wall or a step, and two planes at once, which
@@ -55,6 +65,15 @@ const BOUNCE: f32 = 1.5;
 const H2_BOUNCE_MISSILE: f32 = 2.0;
 /// A bouncer lands below this upward speed (PHYS-4.3).
 const LAND_SPEED: f32 = 60.0;
+/// Two planes of FTE's slide whose normals are this close are one (PRULE-2.11).
+const SAME_PLANE: f64 = 0.01;
+/// `gravity` of FTE's `MOVETYPE_BOUNCEMISSILE` that has none of its own (PRULE-2.4).
+const BOUNCE_MISSILE_GRAVITY: f32 = 0.5;
+/// Away from the ground at this speed or faster leaves it in FTE (PRULE-2.5).
+const LEAVES_GROUND: f32 = 1.0 / 32.0;
+/// The `flags` of what flies and what swims (PHYS-5.1).
+const FL_FLY: i32 = 1;
+const FL_SWIM: i32 = 2;
 /// `sv_gravity*-0.1`: a fall faster than this lands with a sound (PHYS-5.1).
 const HARD_LANDING: f64 = -0.1;
 
@@ -88,6 +107,10 @@ pub(crate) enum MoveType {
     PushPull,
     /// Hexen II's `MOVETYPE_SWIM`, "should keep the object in water" (H2-12.1).
     Swim,
+    /// FTE's `MOVETYPE_ANGLENOCLIP` (FTEBI-21.17).
+    AngleNoclip,
+    /// FTE's `MOVETYPE_FLY_WORLDONLY` (FTEBI-21.17).
+    FlyWorldOnly,
     /// Any other value.
     Other(f32),
 }
@@ -107,6 +130,9 @@ const MOVETYPE_BOUNCEMISSILE: f32 = 11.0;
 const MOVETYPE_FOLLOW: f32 = 12.0;
 const MOVETYPE_PUSHPULL: f32 = 13.0;
 const MOVETYPE_SWIM: f32 = 14.0;
+/// FTE's own `movetype` values (FTEBI-21.17).
+const MOVETYPE_ANGLENOCLIP: f32 = 1.0;
+const MOVETYPE_FLY_WORLDONLY: f32 = 33.0;
 
 impl MoveType {
     pub(crate) fn from_float(value: f32) -> Self {
@@ -125,6 +151,8 @@ impl MoveType {
             () if whole(MOVETYPE_FOLLOW) => Self::Follow,
             () if whole(MOVETYPE_PUSHPULL) => Self::PushPull,
             () if whole(MOVETYPE_SWIM) => Self::Swim,
+            () if whole(MOVETYPE_ANGLENOCLIP) => Self::AngleNoclip,
+            () if whole(MOVETYPE_FLY_WORLDONLY) => Self::FlyWorldOnly,
             () => Self::Other(value),
         }
     }
@@ -145,6 +173,8 @@ impl MoveType {
             Self::Follow => MOVETYPE_FOLLOW,
             Self::PushPull => MOVETYPE_PUSHPULL,
             Self::Swim => MOVETYPE_SWIM,
+            Self::AngleNoclip => MOVETYPE_ANGLENOCLIP,
+            Self::FlyWorldOnly => MOVETYPE_FLY_WORLDONLY,
             Self::Other(value) => value,
         }
     }
@@ -156,7 +186,14 @@ pub struct Sound {
     /// The entity it comes from.
     pub entity: usize,
     /// The sample, such as `misc/h2ohit1.wav`.
-    pub sample: &'static str,
+    pub sample: String,
+}
+
+/// What a move of an entity met.
+struct Met {
+    impact: Impact,
+    /// How far along it a portal was, for one that went on through it (PRULE-2.19).
+    portal: Option<f32>,
 }
 
 impl ServerCall<'_, '_, '_> {
@@ -203,28 +240,45 @@ impl ServerCall<'_, '_, '_> {
                 None => return Ok(()),
             },
         };
+        match self.server.rules.calls {
+            Calls::Id => {}
+            Calls::Fteqw => {
+                let frametime = Slot::from_f32(double_to_float(frametime));
+                self.set_global("frametime", frametime);
+            }
+        }
         self.prog_start_frame()?;
         // H2-12.6: `sv_player`, the last client `SV_RunClients` ran.
         let sv_player = clients
             .iter()
             .rposition(|&active| active)
             .map_or(0, |c| c.saturating_add(1));
+        let (retouch, retouched_first) = (self.server.rules.retouch, self.is_retouched());
+        self.server.frames.begin();
         let mut n = 0;
         while n < self.vm.machine_view().edicts().num_edicts() {
             if !self.is_free(n) {
-                // H2-12.2: the chain is read before the entity moves.
-                let chain = self.chain_start(n);
-                if self.global("force_retouch").as_f32() != 0.0 {
+                // H2-12.2: the chain is read before the entity moves. FTE reads it in the run.
+                let chain = match self.server.rules.run {
+                    EntityRun::InTurn | EntityRun::OncePerClock => self.chain_start(n),
+                    EntityRun::OncePerFrame => None,
+                };
+                let touches = match retouch {
+                    Retouch::WhileSet => self.is_retouched(),
+                    Retouch::FromStart => retouched_first,
+                };
+                if touches {
                     self.link_and_touch(n)?;
                 }
                 match order {
                     FrameOrder::EveryEdict => {
                         match n.checked_sub(1).and_then(|slot| clients.get(slot)) {
-                            Some(true) => self.physics_client(n, frametime, sv_player)?,
+                            Some(true) => self.run_player(n, frametime, sv_player)?,
                             // PHYS-8.1: an unconnected slot does nothing.
                             Some(false) => {}
-                            None => self.move_entity(n, frametime)?,
+                            None => self.run_entity(n, frametime)?,
                         }
+                        frametime = self.run_newmis(frametime)?;
                     }
                     // "clients are run directly from packets"
                     FrameOrder::ClientsByPacket if (1..=QW_LIMIT_MAX_CLIENTS).contains(&n) => {}
@@ -244,9 +298,13 @@ impl ServerCall<'_, '_, '_> {
             }
             n = n.saturating_add(1);
         }
-        let retouch = self.global("force_retouch").as_f32();
-        if retouch != 0.0 {
-            self.set_global("force_retouch", Slot::from_f32(retouch - 1.0));
+        let counts = match retouch {
+            Retouch::WhileSet => self.is_retouched(),
+            Retouch::FromStart => retouched_first,
+        };
+        if counts {
+            let left = self.global("force_retouch").as_f32() - 1.0;
+            self.set_global("force_retouch", Slot::from_f32(left));
         }
         match order {
             FrameOrder::EveryEdict => {
@@ -256,7 +314,20 @@ impl ServerCall<'_, '_, '_> {
             // QW-5.1: `SV_Frame` has moved it on.
             FrameOrder::ClientsByPacket => {}
         }
-        Ok(())
+        match self.server.rules.calls {
+            Calls::Id => Ok(()),
+            Calls::Fteqw => self.end_frame(),
+        }
+    }
+
+    /// Whether `force_retouch` has the entities touch the triggers they are in (PHYS-1.1,
+    /// PRULE-2.15).
+    fn is_retouched(&self) -> bool {
+        let left = self.global("force_retouch").as_f32();
+        match self.server.rules.retouch {
+            Retouch::WhileSet => left != 0.0,
+            Retouch::FromStart => left >= 1.0,
+        }
     }
 
     /// `SV_ProgStartFrame` (PHYS-1.1, QW-5.3): `StartFrame` with `self` and `other` the world.
@@ -266,29 +337,76 @@ impl ServerCall<'_, '_, '_> {
         self.set_global("other", Slot::from_i32(world));
         self.set_time(self.clock());
         let start = self.global("StartFrame").as_i32();
-        self.run(start)
+        match self.server.rules.calls {
+            Calls::Fteqw if start == 0 => Ok(()),
+            Calls::Id | Calls::Fteqw => self.run(start),
+        }
     }
 
-    /// Moves an entity that is no client by its movetype (PHYS-1.2, QW-5.4, H2-12.1).
-    fn move_entity(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
-        match (self.movetype(ent), self.server.rules.movetypes) {
-            (MoveType::Push, _) => self.physics_pusher(ent, frametime),
-            (MoveType::None, _) => self.run_think(ent, frametime).map(drop),
-            (MoveType::Noclip, _) => self.physics_noclip(ent, frametime),
+    /// A client's player in its turn. FTE reads its move chain here, once the triggers are touched.
+    fn run_player(&mut self, ent: usize, frametime: f64, sv_player: usize) -> Result<(), RunError> {
+        let chain = match self.server.rules.run {
+            EntityRun::InTurn | EntityRun::OncePerClock => None,
+            EntityRun::OncePerFrame => self.chain_start(ent),
+        };
+        self.physics_client(ent, frametime, sv_player)?;
+        chain.map_or(Ok(()), |chain| self.move_chain(ent, chain))
+    }
+
+    /// An entity that is no client, when the engine has it run now.
+    fn run_entity(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
+        match self.server.rules.run {
+            EntityRun::InTurn => self.move_entity(ent, frametime).map(drop),
+            EntityRun::OncePerClock => self.run_once_a_clock(ent, frametime),
+            EntityRun::OncePerFrame => self.run_once_a_frame(ent, frametime),
+        }
+    }
+
+    /// Moves an entity that is no client by its movetype (PHYS-1.2, QW-5.4, H2-12.1, FTEBI-21.17);
+    /// whether it is still there, for one that the engine ends the run of when its think removes
+    /// it.
+    fn move_entity(&mut self, ent: usize, frametime: f64) -> Result<bool, RunError> {
+        let movetypes = self.server.rules.movetypes;
+        let movetype = match movetypes {
+            MoveTypes::Id | MoveTypes::Hexen2 => self.movetype(ent),
+            MoveTypes::Fteqw => {
+                let whole = float_to_int(self.float(ent, "movetype"));
+                MoveType::from_float(int_to_float(whole))
+            }
+        };
+        match (movetype, movetypes) {
+            (MoveType::Push, _) => self.physics_pusher(ent, frametime)?,
+            (MoveType::None, _) => return self.run_think(ent, frametime),
+            (MoveType::Noclip, _) | (MoveType::AngleNoclip, MoveTypes::Fteqw) => {
+                self.physics_noclip(ent, frametime)?;
+            }
             (MoveType::Step, _) | (MoveType::PushPull, MoveTypes::Hexen2) => {
-                self.physics_step(ent, frametime)
+                self.physics_step(ent, frametime)?;
             }
+            (MoveType::PushPull, MoveTypes::Fteqw) => match self.game() {
+                Game::Hexen2 => self.physics_step(ent, frametime)?,
+                Game::Quake | Game::QuakeWorld => self.physics_pusher(ent, frametime)?,
+            },
             (MoveType::Toss | MoveType::Bounce | MoveType::Fly | MoveType::FlyMissile, _)
-            | (MoveType::BounceMissile | MoveType::Swim, MoveTypes::Hexen2) => {
-                self.physics_toss(ent, frametime)
+            | (MoveType::BounceMissile | MoveType::Swim, MoveTypes::Hexen2 | MoveTypes::Fteqw)
+            | (MoveType::FlyWorldOnly, MoveTypes::Fteqw) => self.physics_toss(ent, frametime)?,
+            (MoveType::Follow, MoveTypes::Fteqw) => self.physics_follow(ent, frametime)?,
+            (MoveType::Walk, MoveTypes::Fteqw) => {
+                if !self.run_think(ent, frametime)? {
+                    return Ok(false);
+                }
+                self.walk(ent, frametime)?;
+                self.link_and_touch(ent)?;
             }
+            (MoveType::Other(_), MoveTypes::Fteqw) => {}
             (other, MoveTypes::Id | MoveTypes::Hexen2) => {
                 let value = float_to_int(other.to_float());
-                Err(self.vm.run_error(ErrorKind::Fatal {
+                return Err(self.vm.run_error(ErrorKind::Fatal {
                     message: format!("SV_Physics: bad movetype {value}"),
-                }))
+                }));
             }
         }
+        Ok(true)
     }
 
     /// QuakeSpasm's `sendinterval` after an entity's physics (NET-6.9): "capture interval to
@@ -321,18 +439,25 @@ impl ServerCall<'_, '_, '_> {
     /// `SV_RunThink`: whether the entity is still in use (PHYS-2.1), Hexen II's too
     /// (H2-12.10). QuakeWorld's thinks again
     /// while its next think still falls in the frame (QW-6.1), up to [`LIMIT_RUNAWAY`] thinks,
-    /// past which the move fails where id's server would loop forever (QW-6.8).
+    /// past which the move fails where id's server would loop forever (QW-6.8). FTE's does too,
+    /// until a think sets one that is no later than itself (FTEBI-21.20).
     pub(crate) fn run_think(&mut self, ent: usize, frametime: f64) -> Result<bool, RunError> {
         for _ in 0..LIMIT_RUNAWAY {
-            if !self.think_once(ent, frametime)? {
+            let Some(time) = self.think_once(ent, frametime)? else {
                 return Ok(true);
-            }
+            };
             if self.is_free(ent) {
                 return Ok(false);
             }
             match self.server.rules.thinks {
                 Thinks::Once => return Ok(true),
-                Thinks::UntilFrameEnds => {}
+                Thinks::UntilNotLater
+                    if self.float(ent, "nextthink") <= time
+                        || !self.is_on("sv_gameplayfix_multiplethinks") =>
+                {
+                    return Ok(true);
+                }
+                Thinks::UntilFrameEnds | Thinks::UntilNotLater => {}
             }
         }
         Err(self.vm.run_error(ErrorKind::Fatal {
@@ -340,12 +465,12 @@ impl ServerCall<'_, '_, '_> {
         }))
     }
 
-    /// One think of `SV_RunThink`, when one is due this frame: whether it ran (PHYS-2.1).
-    fn think_once(&mut self, ent: usize, frametime: f64) -> Result<bool, RunError> {
+    /// One think of `SV_RunThink`, when one is due this frame: the time it ran at (PHYS-2.1).
+    fn think_once(&mut self, ent: usize, frametime: f64) -> Result<Option<f32>, RunError> {
         let nextthink = self.float(ent, "nextthink");
         let now = self.clock();
         if nextthink <= 0.0 || f64::from(nextthink) > now + frametime {
-            return Ok(false);
+            return Ok(None);
         }
         // "don't let things stay in the past"
         let time = if f64::from(nextthink) < now {
@@ -360,7 +485,7 @@ impl ServerCall<'_, '_, '_> {
             .set_think(ent, ThinkMark { time, frame });
         self.set_float(ent, "nextthink", 0.0);
         self.run_entity_think(ent, time)?;
-        Ok(true)
+        Ok(Some(time))
     }
 
     /// Runs the entity's `think` at `time`, with `other` the world (PHYS-2.1, PHYS-3.1).
@@ -371,7 +496,22 @@ impl ServerCall<'_, '_, '_> {
         self.set_global("self", Slot::from_i32(value));
         self.set_global("other", Slot::from_i32(world));
         let think = self.function(ent, "think");
-        self.run(think)
+        match self.server.rules.calls {
+            Calls::Fteqw if think == 0 => {
+                self.say_no_think(ent);
+                Ok(())
+            }
+            Calls::Id | Calls::Fteqw => self.run(think),
+        }
+    }
+
+    /// Turns `ent` by its `avelocity`, `VectorMA (angles, time, avelocity, angles)`. id moves the
+    /// angles with the vector macro, so they are added as a [`Vec3`] is.
+    fn turn(&mut self, ent: usize, frametime: f64) {
+        let angles = Vec3::from(self.angles(ent, "angles"));
+        let avelocity = Vec3::from(self.angles(ent, "avelocity"));
+        let angles = self.server.rules.moved_on(angles, frametime, avelocity);
+        self.set_angles(ent, "angles", angles.get());
     }
 
     /// `SV_Physics_Noclip` (PHYS-2.3).
@@ -379,58 +519,95 @@ impl ServerCall<'_, '_, '_> {
         if !self.run_think(ent, frametime)? {
             return Ok(());
         }
-        let t = double_to_float(frametime);
-        let angles = turned(self.angles(ent, "angles"), t, self.angles(ent, "avelocity"));
-        self.set_angles(ent, "angles", angles);
-        let origin = self
-            .vector(ent, "origin")
-            .scaled_add(t, self.vector(ent, "velocity"));
+        self.turn(ent, frametime);
+        let (origin, velocity) = (self.vector(ent, "origin"), self.vector(ent, "velocity"));
+        let origin = self.server.rules.moved_on(origin, frametime, velocity);
         self.set_vector(ent, "origin", origin);
         self.link(ent)
     }
 
+    /// The move of `ent` from where it is to `end`, and on through a portal in an engine that has
+    /// them.
+    fn move_to(&mut self, ent: usize, end: Vec3, kind: MoveKind) -> Result<Met, RunError> {
+        match self.server.rules.portals {
+            Portals::None => {
+                let (mins, maxs) = (self.vector(ent, "mins"), self.vector(ent, "maxs"));
+                let line = (self.vector(ent, "origin"), mins, maxs, end);
+                Ok(Met {
+                    impact: Impact {
+                        trace: self.trace(line, kind, ent)?,
+                        contents: Contents::EMPTY,
+                    },
+                    portal: None,
+                })
+            }
+            Portals::Pass => self.move_through_portals(ent, end, kind),
+        }
+    }
+
     /// `SV_PushEntity` (PHYS-3.6). In Hexen II's a bouncing missile is traced as a missile and a
     /// swimmer kept in water. A bouncer that starts in solid stays put, and a phased entity passes
-    /// through a monster or a walker, touching it on the way (H2-12.4).
+    /// through a monster or a walker, touching it on the way (H2-12.4). FTE's keeps a swimmer in
+    /// water in every game, and a phased entity goes on to meet what is behind (FTEBI-21.23).
     pub(crate) fn push_entity(&mut self, ent: usize, push: Vec3) -> Result<Trace, RunError> {
         let movetypes = self.server.rules.movetypes;
         let origin = self.vector(ent, "origin");
         let end = origin + push;
-        let (mins, maxs) = (self.vector(ent, "mins"), self.vector(ent, "maxs"));
         let (movetype, solid) = (self.movetype(ent), self.solid(ent));
         let kind = match movetypes {
             MoveTypes::Hexen2 if movetype == MoveType::BounceMissile => MoveKind::Missile,
             MoveTypes::Hexen2 if movetype == MoveType::Swim && solid.clips() => MoveKind::Water,
-            MoveTypes::Hexen2 | MoveTypes::Id => match movetype {
+            MoveTypes::Hexen2 | MoveTypes::Id | MoveTypes::Fteqw => match movetype {
                 MoveType::FlyMissile => MoveKind::Missile,
                 _ if !solid.clips() => MoveKind::NoMonsters,
                 _ => MoveKind::Normal,
             },
         };
-        let mut trace = self.trace((origin, mins, maxs, end), kind, ent)?;
+        let Met { mut impact, portal } = self.move_to(ent, end, kind)?;
+        if let Some(first) = portal {
+            impact.trace.fraction = first + (1.0 - first) * impact.trace.fraction;
+        }
         match movetypes {
             MoveTypes::Hexen2 if solid == Solid::Corpse => {
-                if let Some(hit) = trace.ent.filter(|&hit| self.is_walker(hit)) {
-                    let impact = trace.endpos;
-                    trace = self.trace((origin, mins, maxs, end), MoveKind::Phase, ent)?;
-                    self.set_vector(ent, "origin", impact);
-                    self.impact(ent, hit)?;
+                let walker = impact.trace.ent.filter(|&hit| self.is_walker(hit));
+                if walker.is_some() {
+                    // The whole move again, from where it began.
+                    let beyond = self.move_to(ent, end, MoveKind::Phase)?;
+                    self.set_vector(ent, "origin", impact.trace.endpos);
+                    self.impact(ent, &impact)?;
+                    impact = beyond.impact;
                 }
             }
             MoveTypes::Hexen2
-                if movetype == MoveType::Bounce && (trace.allsolid || trace.startsolid) =>
+                if movetype == MoveType::Bounce
+                    && (impact.trace.allsolid || impact.trace.startsolid) =>
             {
-                trace.fraction = 0.0;
-                return Ok(trace);
+                impact.trace.fraction = 0.0;
+                return Ok(impact.trace);
             }
-            MoveTypes::Hexen2 | MoveTypes::Id => {}
+            MoveTypes::Fteqw if movetype == MoveType::Swim => {
+                if self.map_liquid(impact.trace.endpos)? == CONTENTS_EMPTY {
+                    impact.trace.endpos = origin;
+                    impact.trace.fraction = 0.0;
+                    impact.trace.ent = Some(0);
+                }
+            }
+            MoveTypes::Fteqw if self.is_phased_at(ent, &impact.trace) => {
+                let beyond = self.beyond(ent, impact.trace.endpos, end)?;
+                self.set_vector(ent, "origin", impact.trace.endpos);
+                self.link_and_touch(ent)?;
+                self.impact(ent, &impact)?;
+                if self.is_free(ent) {
+                    return Ok(impact.trace);
+                }
+                impact = beyond;
+            }
+            MoveTypes::Hexen2 | MoveTypes::Id | MoveTypes::Fteqw => {}
         }
-        self.set_vector(ent, "origin", trace.endpos);
+        self.set_vector(ent, "origin", impact.trace.endpos);
         self.link_and_touch(ent)?;
-        if let Some(hit) = trace.ent {
-            self.impact(ent, hit)?;
-        }
-        Ok(trace)
+        self.impact(ent, &impact)?;
+        Ok(impact.trace)
     }
 
     /// Whether `ent` is a monster or walks as a player does, which a phased missile passes
@@ -439,13 +616,24 @@ impl ServerCall<'_, '_, '_> {
         self.flags(ent) & FL_MONSTER != 0 || self.movetype(ent) == MoveType::Walk
     }
 
-    /// `SV_Impact` (PHYS-6.1).
-    fn impact(&mut self, e1: usize, e2: usize) -> Result<(), RunError> {
+    /// `SV_Impact` (PHYS-6.1): `ent` and what its move met touch each other. FTE tells each of how
+    /// they met (FTEBI-21.23).
+    fn impact(&mut self, ent: usize, met: &Impact) -> Result<(), RunError> {
+        let Some(other) = met.trace.ent else {
+            return Ok(());
+        };
         let (old_self, old_other) = (self.global("self"), self.global("other"));
         self.set_time(self.clock());
-        for (a, b) in [(e1, e2), (e2, e1)] {
+        for (a, b) in [(ent, other), (other, ent)] {
             let touch = self.function(a, "touch");
             if touch != 0 && self.solid(a) != Solid::Not {
+                match self.server.rules.calls {
+                    Calls::Id => {}
+                    Calls::Fteqw => {
+                        self.set_impact_globals(met);
+                        self.set_time(self.clock());
+                    }
+                }
                 let (va, vb) = (self.value_of(a), self.value_of(b));
                 self.set_global("self", Slot::from_i32(va));
                 self.set_global("other", Slot::from_i32(vb));
@@ -457,35 +645,62 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// `SV_Physics_Toss` (PHYS-4).
+    /// `SV_Physics_Toss` (PHYS-4, FTEBI-21.26).
     pub(crate) fn physics_toss(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
+        let rule = self.server.rules.toss;
+        match rule {
+            Toss::Id => {}
+            Toss::Fteqw => self.check_velocity(ent),
+        }
         if !self.run_think(ent, frametime)? {
             return Ok(());
         }
-        match self.server.rules.rising {
-            Rising::Leaves if self.vector(ent, "velocity").z() > 0.0 => {
-                let flags = self.flags(ent) & !FL_ONGROUND;
-                self.set_flags(ent, flags);
-            }
-            Rising::Leaves | Rising::Stays => {}
-        }
+        self.leave_ground(ent);
         if self.flags(ent) & FL_ONGROUND != 0 {
-            return Ok(());
+            match rule {
+                Toss::Fteqw if self.is_ground_gone(ent) => {}
+                Toss::Id | Toss::Fteqw => return Ok(()),
+            }
         }
-        self.check_velocity(ent);
-        let movetype = self.movetype(ent);
+        match rule {
+            Toss::Id => self.check_velocity(ent),
+            Toss::Fteqw => {}
+        }
         // H2-12.7: nor do Hexen II's bouncing missiles and swimmers fall.
-        if !matches!(
-            movetype,
-            MoveType::Fly | MoveType::FlyMissile | MoveType::BounceMissile | MoveType::Swim
-        ) {
+        let falls = match (self.movetype(ent), rule) {
+            (MoveType::Fly | MoveType::FlyWorldOnly | MoveType::FlyMissile | MoveType::Swim, _)
+            | (MoveType::BounceMissile, Toss::Id) => false,
+            (MoveType::BounceMissile, Toss::Fteqw) => self.is_rerelease(),
+            _ => true,
+        };
+        if falls {
             self.add_gravity(ent, frametime);
         }
-        let t = double_to_float(frametime);
-        let angles = turned(self.angles(ent, "angles"), t, self.angles(ent, "avelocity"));
-        self.set_angles(ent, "angles", angles);
-        let push = self.vector(ent, "velocity") * t;
-        let trace = self.push_entity(ent, push)?;
+        self.turn(ent, frametime);
+        let push = (self.server.rules).way(frametime, self.vector(ent, "velocity"));
+        match rule {
+            Toss::Fteqw if push.dot(push) == 0.0 => {
+                // What a program moves with setorigin still meets the path corners it comes to.
+                if self.float(ent, "solid") != 0.0 && self.float(ent, "nextthink") != 0.0 {
+                    self.link_and_touch(ent)?;
+                }
+                return Ok(());
+            }
+            Toss::Id | Toss::Fteqw => {}
+        }
+        let mut trace = self.push_entity(ent, push)?;
+        match rule {
+            Toss::Fteqw
+                if trace.allsolid
+                    && self.is_on("sv_gameplayfix_trappedwithin")
+                    && self.solid(ent).clips() =>
+            {
+                trace.fraction = 0.0;
+                trace.plane.normal = -self.gravity_way(ent);
+            }
+            Toss::Fteqw if trace.ent.is_none() => return Ok(()),
+            Toss::Id | Toss::Fteqw => {}
+        }
         #[expect(
             clippy::float_cmp,
             reason = "spec PHYS-4.3: id tests trace.fraction == 1"
@@ -494,38 +709,100 @@ impl ServerCall<'_, '_, '_> {
         if whole || self.is_free(ent) {
             return Ok(());
         }
-        let overbounce = match movetype {
-            MoveType::Bounce => BOUNCE,
+        // PHYS-4.3: a touch may have changed it.
+        let movetype = match (self.movetype(ent), rule) {
+            (MoveType::BounceMissile, Toss::Fteqw) if self.is_rerelease() => MoveType::Bounce,
+            (movetype, _) => movetype,
+        };
+        let overbounce = match (movetype, rule) {
             // H2-12.7: "Solid phased missiles don't bounce on monsters or players".
-            MoveType::BounceMissile => {
-                let through = trace.ent.is_some_and(|hit| self.is_walker(hit));
-                if self.solid(ent) == Solid::Corpse && through {
-                    return Ok(());
-                }
-                H2_BOUNCE_MISSILE
+            (MoveType::BounceMissile, Toss::Id)
+                if self.solid(ent) == Solid::Corpse
+                    && trace.ent.is_some_and(|hit| self.is_walker(hit)) =>
+            {
+                return Ok(());
             }
+            (MoveType::Bounce | MoveType::BounceMissile, Toss::Fteqw)
+                if self.progs_float(ent, "bouncefactor") != 0.0 =>
+            {
+                1.0 + self.progs_float(ent, "bouncefactor")
+            }
+            (MoveType::Bounce, _) => BOUNCE,
+            (MoveType::BounceMissile, _) => H2_BOUNCE_MISSILE,
             _ => 1.0,
         };
-        let (velocity, _) =
-            clip_velocity(self.vector(ent, "velocity"), trace.plane.normal, overbounce);
-        self.set_vector(ent, "velocity", velocity);
-        if trace.plane.normal.z() > FLOOR_NORMAL
+        let normal = trace.plane.normal;
+        let mut velocity = self.vector(ent, "velocity");
+        // FTE's `if (backoff)`.
+        if overbounce != 0.0 {
+            (velocity, _) = clip_velocity(velocity, normal, overbounce);
+            self.set_vector(ent, "velocity", velocity);
+        }
+        if self.rise(ent, normal) > FLOOR_NORMAL
             && movetype != MoveType::BounceMissile
-            && (velocity.z() < LAND_SPEED || movetype != MoveType::Bounce)
+            && (movetype != MoveType::Bounce || self.stops_bouncing(ent, velocity, normal))
         {
-            let flags = self.flags(ent) | FL_ONGROUND;
-            self.set_flags(ent, flags);
-            self.set_entity(ent, "groundentity", trace.ent.unwrap_or(0));
+            self.stand_on(ent, trace.ent.unwrap_or(0));
             self.set_vector(ent, "velocity", Vec3::ZERO);
             self.set_angles(ent, "avelocity", Vec3::ZERO.get());
         }
         self.check_water_transition(ent)
     }
 
-    /// `SV_CheckWaterTransition` (PHYS-4.4).
+    /// Takes what rises off the ground, where the engine does (PRULE-1.1, PRULE-2.5).
+    fn leave_ground(&mut self, ent: usize) {
+        let rise = self.rise(ent, self.vector(ent, "velocity"));
+        let leaves = match self.server.rules.rising {
+            Rising::Leaves => rise > 0.0,
+            Rising::LeavesFaster => rise >= LEAVES_GROUND && self.flags(ent) & FL_ONGROUND != 0,
+            Rising::Stays => false,
+        };
+        if leaves {
+            let flags = self.flags(ent) & !FL_ONGROUND;
+            self.set_flags(ent, flags);
+        }
+    }
+
+    /// `ent` is on the ground, which is entity `ground`.
+    pub(crate) fn stand_on(&mut self, ent: usize, ground: usize) {
+        let flags = self.flags(ent) | FL_ONGROUND;
+        self.set_flags(ent, flags);
+        self.set_entity(ent, "groundentity", ground);
+    }
+
+    /// Whether what bounces off a floor at `velocity` is slow enough to lie still (PHYS-4.3,
+    /// FTEBI-21.26).
+    fn stops_bouncing(&self, ent: usize, velocity: Vec3, normal: Vec3) -> bool {
+        match self.server.rules.toss {
+            Toss::Id => velocity.z() < LAND_SPEED,
+            Toss::Fteqw => {
+                let stop = self.progs_float(ent, "bouncestop");
+                let lands = if stop == 0.0 {
+                    LAND_SPEED
+                } else {
+                    let own = self.progs_float(ent, "gravity");
+                    stop * (self.gravity() * if own == 0.0 { 1.0 } else { own })
+                };
+                let speed = if self.is_on("sv_gameplayfix_grenadebouncedownslopes") {
+                    normal.dot(velocity)
+                } else {
+                    self.rise(ent, velocity)
+                };
+                speed < lands
+            }
+        }
+    }
+
+    /// `SV_CheckWaterTransition` (PHYS-4.4). FTE knows the map's liquids alone, and runs the
+    /// entity's `contentstransition` in place of the sound (FTEBI-21.25).
     pub(crate) fn check_water_transition(&mut self, ent: usize) -> Result<(), RunError> {
-        let cont = self.point_contents(self.vector(ent, "origin"))?;
-        let cont_f = f32::from(i16::try_from(cont).unwrap_or(i16::MIN));
+        let rule = self.server.rules.sounds;
+        let origin = self.vector(ent, "origin");
+        let cont = match rule {
+            MoverSounds::Quake | MoverSounds::Hexen2 => self.point_contents(origin)?,
+            MoverSounds::Settings => self.map_liquid(origin)?,
+        };
+        let cont_f = int_to_float(cont);
         let watertype = self.float(ent, "watertype");
         if watertype == 0.0 {
             // "just spawned here"
@@ -533,136 +810,194 @@ impl ServerCall<'_, '_, '_> {
             self.set_float(ent, "waterlevel", 1.0);
             return Ok(());
         }
-        let empty = f32::from(i16::try_from(CONTENTS_EMPTY).unwrap_or(-1));
+        match rule {
+            MoverSounds::Settings if self.run_contents_transition(ent, cont)? => {
+                self.set_float(ent, "watertype", cont_f);
+                self.set_float(ent, "waterlevel", 1.0);
+                return Ok(());
+            }
+            MoverSounds::Quake | MoverSounds::Hexen2 | MoverSounds::Settings => {}
+        }
+        let empty = int_to_float(CONTENTS_EMPTY);
         #[expect(
             clippy::float_cmp,
             reason = "spec PHYS-4.4: id compares watertype as a float"
         )]
         let was_empty = watertype == empty;
-        let splash = match self.server.rules.sounds {
-            MoverSounds::Quake => "misc/h2ohit1.wav",
-            MoverSounds::Hexen2 => "misc/hith2o.wav",
-        };
-        if cont <= CONTENTS_WATER {
-            if was_empty {
-                self.sound(ent, splash);
-            }
+        let is_wet = cont <= CONTENTS_WATER;
+        if is_wet == was_empty {
+            let splash = match rule {
+                MoverSounds::Quake => "misc/h2ohit1.wav".to_owned(),
+                MoverSounds::Hexen2 => "misc/hith2o.wav".to_owned(),
+                MoverSounds::Settings => self.setting_text("sv_sound_watersplash"),
+            };
+            self.sound(ent, splash);
+        }
+        if is_wet {
             self.set_float(ent, "watertype", cont_f);
             self.set_float(ent, "waterlevel", 1.0);
         } else {
-            if !was_empty {
-                self.sound(ent, splash);
-            }
             self.set_float(ent, "watertype", empty);
             self.set_float(ent, "waterlevel", cont_f);
         }
         Ok(())
     }
 
-    fn sound(&mut self, entity: usize, sample: &'static str) {
-        self.server.sounds.push(Sound { entity, sample });
+    /// Starts a sound. A setting may name none.
+    fn sound(&mut self, entity: usize, sample: String) {
+        if !sample.is_empty() {
+            self.server.sounds.push(Sound { entity, sample });
+        }
     }
 
-    /// `SV_Physics_Step` (PHYS-5).
+    /// `SV_Physics_Step` (PHYS-5, FTEBI-21.27).
     fn physics_step(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
-        const SUPPORTED: i32 = FL_ONGROUND | 1 | 2;
-        if self.flags(ent) & SUPPORTED == 0 {
+        let rule = self.server.rules.step;
+        let was = self.vector(ent, "origin");
+        match rule {
+            Step::Id => {}
+            Step::Fteqw => self.leave_ground(ent),
+        }
+        let flags = self.flags(ent);
+        let falls = match rule {
+            Step::Id => flags & (FL_ONGROUND | FL_FLY | FL_SWIM) == 0,
+            Step::Fteqw if flags & FL_SWIM != 0 => self.float(ent, "waterlevel") <= 0.0,
+            Step::Fteqw => flags & (FL_ONGROUND | FL_FLY) == 0,
+        };
+        if falls {
             // PHYS-5.1, QW-6.2: `sv_gravity.value*-0.1`, a float by a double, compared in double.
-            let hitsound = f64::from(self.vector(ent, "velocity").z())
+            let hitsound = f64::from(self.rise(ent, self.vector(ent, "velocity")))
                 < f64::from(self.gravity()) * HARD_LANDING;
             self.add_gravity(ent, frametime);
             self.check_velocity(ent);
             self.fly_move(ent, double_to_float(frametime), &mut None)?;
             self.link_and_touch(ent)?;
-            // H2-12.9: Hexen II's lands with its own sound, and a monster lands silently.
-            let landing = match self.server.rules.sounds {
-                MoverSounds::Quake => Some("demon/dland2.wav"),
-                MoverSounds::Hexen2 => {
-                    (self.flags(ent) & FL_MONSTER == 0).then_some("fx/thngland.wav")
-                }
-            };
-            if let Some(landing) = landing
-                && self.flags(ent) & FL_ONGROUND != 0
-                && hitsound
-            {
+            if self.flags(ent) & FL_ONGROUND != 0 && hitsound {
+                let landing = self.landing_sound(ent);
                 self.sound(ent, landing);
             }
         }
         self.run_think(ent, frametime)?;
-        self.check_water_transition(ent)
+        match rule {
+            Step::Fteqw if self.vector(ent, "origin") == was => Ok(()),
+            Step::Id | Step::Fteqw => self.check_water_transition(ent),
+        }
+    }
+
+    /// The sound of a hard landing, empty for none: Hexen II's monsters land silently (H2-12.9).
+    fn landing_sound(&self, ent: usize) -> String {
+        let is_silent = match self.game() {
+            Game::Hexen2 => self.flags(ent) & FL_MONSTER != 0,
+            Game::Quake | Game::QuakeWorld => false,
+        };
+        if is_silent {
+            return String::new();
+        }
+        match self.server.rules.sounds {
+            MoverSounds::Quake => "demon/dland2.wav".to_owned(),
+            MoverSounds::Hexen2 => "fx/thngland.wav".to_owned(),
+            MoverSounds::Settings => self.setting_text("sv_sound_land"),
+        }
     }
 
     /// The gravity: `sv_gravity` in Quake's (PHYS-6.4), the level's `movevars.gravity` in
     /// QuakeWorld's (QW-6.2).
     fn gravity(&self) -> f32 {
         match self.server.rules.gravity {
-            Gravity::Scaled => self.setting(Setting::Gravity),
+            Gravity::Scaled | Gravity::Directed => self.setting(Setting::Gravity),
             Gravity::Level => self.server.quakeworld.movevars.gravity,
         }
     }
 
-    /// `SV_CheckVelocity` (PHYS-6.3, H2-12.3): a component that is no number made 0, then the
-    /// velocity held to `sv_maxvelocity`.
+    /// How much of `v` goes away from the way that `ent` falls: its z, but in FTE (PRULE-2.4).
+    fn rise(&self, ent: usize, v: Vec3) -> f32 {
+        match self.server.rules.gravity {
+            Gravity::Scaled | Gravity::Level => v.z(),
+            Gravity::Directed => -self.gravity_way(ent).dot(v),
+        }
+    }
+
+    /// `SV_CheckVelocity` (PHYS-6.3, H2-12.3, FTEBI-21.19): a component that is no number made 0,
+    /// then the velocity held to `sv_maxvelocity`.
     pub(crate) fn check_velocity(&mut self, ent: usize) {
         // PHYS-6.6
         let number = |v: f32| if is_nan(v) { 0.0 } else { v };
         let velocity = self.vector(ent, "velocity").map(number);
         let origin = self.vector(ent, "origin").map(number);
         let max = self.setting(Setting::MaxVelocity);
-        let velocity = match self.server.rules.speed_limit {
-            // id's two comparisons, not a clamp: a progs may set sv_maxvelocity below 0.
-            SpeedLimit::EachPart => velocity.map(|v| {
-                if v > max {
-                    max
-                } else if v < -max {
-                    -max
-                } else {
-                    v
-                }
-            }),
-            // `VectorLength`, the square root of the float dot product taken in double.
-            SpeedLimit::Length => {
-                let length = velocity.length();
-                if length > max {
-                    velocity * (max / length)
-                } else {
-                    velocity
-                }
+        // id's two comparisons, not a clamp: a progs may set sv_maxvelocity below 0.
+        let each_part = |v: f32| {
+            if v > max {
+                max
+            } else if v < -max {
+                -max
+            } else {
+                v
             }
+        };
+        let limit = self.server.rules.speed_limit;
+        let velocity = match limit {
+            SpeedLimit::EachPart => velocity.map(each_part),
+            SpeedLimit::Length => held_to(velocity, max),
+            SpeedLimit::AsPlayers if self.has_quake_players() => velocity.map(each_part),
+            SpeedLimit::AsPlayers => held_by_parts(velocity, max),
         };
         self.set_vector(ent, "velocity", velocity);
         self.set_vector(ent, "origin", origin);
     }
 
     /// `SV_AddGravity` (PHYS-6.4): QuakeWorld's has no `gravity` field, `scale` is 1, and the
-    /// gravity is the level's (QW-6.2).
+    /// gravity is the level's (QW-6.2). FTE's pulls the way that the entity falls (PRULE-2.4).
     pub(crate) fn add_gravity(&mut self, ent: usize, frametime: f64) {
-        let scale = match self.server.rules.gravity {
-            Gravity::Scaled => self
-                .progs_field(ent, "gravity")
-                .map(Slot::as_f32)
-                .filter(|g| *g != 0.0)
-                .unwrap_or(1.0),
+        let rule = self.server.rules.gravity;
+        let scale = match rule {
+            Gravity::Scaled | Gravity::Directed => self.gravity_scale(ent),
             Gravity::Level => 1.0,
         };
         let mut velocity = self.vector(ent, "velocity");
         // PHYS-6.5: the float product `gravity * sv_gravity`, then the rest in double and one
         // rounding to float, as C evaluates `velocity[2] -= ... * host_frametime`.
         let fall = f64::from(scale * self.gravity()) * frametime;
-        velocity[Axis::Z] = double_to_float(f64::from(velocity.z()) - fall);
+        match rule {
+            Gravity::Scaled | Gravity::Level => {
+                velocity[Axis::Z] = double_to_float(f64::from(velocity.z()) - fall);
+            }
+            Gravity::Directed => {
+                let way = self.gravity_way(ent);
+                velocity = self.server.rules.moved_on(velocity, fall, way);
+            }
+        }
         self.set_vector(ent, "velocity", velocity);
     }
 
-    /// `SV_FlyMove` (PHYS-7): what blocked the move.
+    /// The share of the gravity that pulls `ent`: its `gravity`, or 1 when that is 0. It is a half
+    /// for FTE's `MOVETYPE_BOUNCEMISSILE` (PRULE-2.4).
+    fn gravity_scale(&self, ent: usize) -> f32 {
+        let own = self.progs_float(ent, "gravity");
+        if own != 0.0 {
+            return own;
+        }
+        match (self.server.rules.gravity, self.movetype(ent)) {
+            (Gravity::Directed, MoveType::BounceMissile) => BOUNCE_MISSILE_GRAVITY,
+            _ => 1.0,
+        }
+    }
+
+    /// `SV_FlyMove` (PHYS-7, FTEBI-21.22): what blocked the move.
     pub(crate) fn fly_move(
         &mut self,
         ent: usize,
         time: f32,
         steptrace: &mut Option<Trace>,
     ) -> Result<i32, RunError> {
+        let rule = self.server.rules.slide;
+        let touches_once = match rule {
+            Slide::Id => false,
+            Slide::Fteqw => self.is_on("dpcompat_noretouchground"),
+        };
         let mut blocked = 0;
         let mut original = self.vector(ent, "velocity");
-        let primal = original;
+        let mut primal = original;
         let mut planes: Vec<Vec3> = Vec::new();
         let mut time_left = time;
         for _ in 0..BUMPS {
@@ -671,15 +1006,16 @@ impl ServerCall<'_, '_, '_> {
                 StillSlide::Ends if velocity.is_zero() => break,
                 StillSlide::Ends | StillSlide::Traces => {}
             }
-            let origin = self.vector(ent, "origin");
-            let end = origin.scaled_add(time_left, velocity);
-            let line = (
-                origin,
-                self.vector(ent, "mins"),
-                self.vector(ent, "maxs"),
-                end,
-            );
-            let trace = self.trace(line, MoveKind::Normal, ent)?;
+            let end = self.vector(ent, "origin").scaled_add(time_left, velocity);
+            let Met { impact, portal } = self.move_to(ent, end, MoveKind::Normal)?;
+            if let Some(first) = portal {
+                // The portal has turned it, and the slide begins again on the other side.
+                time_left -= time_left * first;
+                primal = self.vector(ent, "velocity");
+                original = primal;
+                planes.clear();
+            }
+            let trace = impact.trace;
             if trace.allsolid {
                 // "entity is trapped in another solid"
                 self.set_vector(ent, "velocity", Vec3::ZERO);
@@ -703,21 +1039,27 @@ impl ServerCall<'_, '_, '_> {
                     message: "SV_FlyMove: !trace.ent".to_owned(),
                 }));
             };
+            if touches_once
+                && (self.flags(ent) & FL_ONGROUND == 0 || self.entity(ent, "groundentity") != hit)
+            {
+                self.impact(ent, &impact)?;
+            }
             let normal = trace.plane.normal;
-            if normal.z() > FLOOR_NORMAL {
+            let rise = self.rise(ent, normal);
+            if rise > FLOOR_NORMAL {
                 blocked |= BLOCKED_FLOOR;
-                if self.solid(hit) == Solid::Bsp {
-                    let flags = self.flags(ent) | FL_ONGROUND;
-                    self.set_flags(ent, flags);
-                    self.set_entity(ent, "groundentity", hit);
+                if touches_once || self.solid(hit) == Solid::Bsp {
+                    self.stand_on(ent, hit);
                 }
             }
-            if normal.z() == 0.0 {
+            if rise == 0.0 {
                 blocked |= BLOCKED_WALL;
                 // "save for player extrafriction"
                 *steptrace = Some(trace);
             }
-            self.impact(ent, hit)?;
+            if !touches_once {
+                self.impact(ent, &impact)?;
+            }
             if self.is_free(ent) {
                 break;
             }
@@ -725,7 +1067,19 @@ impl ServerCall<'_, '_, '_> {
             if planes.len() >= MAX_CLIP_PLANES {
                 // "this shouldn't really happen"
                 self.set_vector(ent, "velocity", Vec3::ZERO);
+                match rule {
+                    Slide::Id => {}
+                    Slide::Fteqw => *steptrace = Some(trace),
+                }
                 return Ok(BLOCKED_FLOOR | BLOCKED_WALL);
+            }
+            match (rule, planes.first()) {
+                (Slide::Fteqw, Some(first))
+                    if f64::from((*first - normal).length()) < SAME_PLANE =>
+                {
+                    continue;
+                }
+                (Slide::Id | Slide::Fteqw, _) => {}
             }
             planes.push(normal);
             // Parallel to every plane, if one clip is.
@@ -741,7 +1095,11 @@ impl ServerCall<'_, '_, '_> {
                 (Some(v), _) => v,
                 (None, [a, b]) => {
                     // "go along the crease"
-                    let dir = a.cross(*b);
+                    let crease = a.cross(*b);
+                    let dir = match rule {
+                        Slide::Id => crease,
+                        Slide::Fteqw => crease.normalize().0,
+                    };
                     let d = dir.dot(self.vector(ent, "velocity"));
                     dir * d
                 }
@@ -758,6 +1116,17 @@ impl ServerCall<'_, '_, '_> {
             }
         }
         Ok(blocked)
+    }
+}
+
+/// `velocity` at a speed of `max` at most: `VectorLength`, the square root of the float dot product
+/// taken in double (H2-12.3).
+fn held_to(velocity: Vec3, max: f32) -> Vec3 {
+    let length = velocity.length();
+    if length > max {
+        velocity * (max / length)
+    } else {
+        velocity
     }
 }
 
@@ -781,14 +1150,6 @@ fn clip_velocity(velocity: Vec3, normal: Vec3, overbounce: f32) -> (Vec3, i32) {
     (out, blocked)
 }
 
-/// `VectorMA (angles, time, avelocity, angles)`: `angles` turned by `avelocity` for `time`.
-/// id moves the angles with the vector macro, so they are added as a [`Vec3`] is.
-fn turned(angles: [f32; 3], time: f32, avelocity: [f32; 3]) -> [f32; 3] {
-    Vec3::from(angles)
-        .scaled_add(time, Vec3::from(avelocity))
-        .get()
-}
-
 /// id's `IS_NAN(x)`, `((*(int *)&x) & nanmask) == nanmask` with `nanmask` `255<<23`: every
 /// exponent bit set, so an infinity is one too (PHYS-6.6).
 const fn is_nan(x: f32) -> bool {
@@ -800,7 +1161,7 @@ const fn is_nan(x: f32) -> bool {
 mod tests {
     use qs_units::Vec3;
 
-    use super::{MoveType, clip_velocity, turned};
+    use super::{MoveType, clip_velocity};
 
     // spec PHYS-6.2: out is in less normal * dot * overbounce, components within 0.1 of 0
     // made 0; bit 1 for a floor, bit 2 for a wall
@@ -828,15 +1189,6 @@ mod tests {
         assert_eq!(
             clip([0.1, -0.1, 0.099], [0.0, 0.0, 1.0], 1.0),
             ([0.1, -0.1, 0.0], 1)
-        );
-    }
-
-    // spec PHYS-2.3: the angles move by avelocity times the frame time, VectorMA
-    #[test]
-    fn angles_turn_by_their_velocity() {
-        assert_eq!(
-            turned([10.0, 90.0, 0.0], 0.5, [4.0, -20.0, 2.0]),
-            [12.0, 80.0, 1.0]
         );
     }
 

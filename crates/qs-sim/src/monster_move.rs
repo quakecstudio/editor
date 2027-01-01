@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_move.c, SV_CheckBottom, SV_movestep, SV_StepDirection, SV_FixCheckBottom, SV_NewChaseDir, SV_CloseEnough, SV_MoveToGoal
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, PF_walkmove
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_move.c, SV_CheckBottom, set_move_trace, SV_movestep, SV_StepDirection, SV_MoveToGoal
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, PF_walkmove, PF_movestep
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_move.c, World_NewChaseDir, World_CloseEnough, World_MoveToGoal
 
 //! How a monster walks (`docs/spec/engine/move.md`). The game's code calls `movetogoal` or
 //! `walkmove`, and the server takes one step for it. From the largest part to the smallest:
@@ -15,6 +17,9 @@
 //! - `step_direction` turns the monster toward a way and steps.
 //! - `movestep` takes the step, up or down a stair, and refuses one off a ledge.
 //! - `bottom` tells whether there is ground under every corner of the monster.
+//!
+//! Every engine picks its way alike. The step itself is the engine's rule (PRULE-2.30), and
+//! [`fteqw`] has FTEQW's, whose monsters can walk on a wall.
 
 use qc_builtins::math::anglemod;
 use qc_progs::Game;
@@ -24,9 +29,12 @@ use qs_units::{Axis, Vec3};
 
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3};
 use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, MoveKind, Trace};
+use crate::physics::rules::Monsters;
 use crate::player::motion::STEP_HEIGHT;
 use crate::server::{FL_ONGROUND, ServerCall, Vm};
 use crate::{HALF, POINT};
+
+pub(crate) mod fteqw;
 
 /// The eight ways a monster heads, in degrees, 45 apart (MOVE-4).
 const EAST: f32 = 0.0;
@@ -206,18 +214,15 @@ impl ServerCall<'_, '_, '_> {
         let mins = self.vector(ent, "mins");
         let maxs = self.vector(ent, "maxs");
         let flags = self.flags(ent);
-        let hexen2 = match self.game() {
-            Game::Hexen2 => true,
-            Game::Quake | Game::QuakeWorld => false,
-        };
         // MOVE-2.1: flying and swimming monsters do not step up; H2-14.2: in Hexen II, unless
         // they hunt the face or keep their height.
         if flags & (FL_SWIM | FL_FLY) != 0 {
-            if !hexen2 {
-                return self.fly_step(ent, step, call.relink);
-            }
-            if flags & (FL_HUNTFACE | FL_NOZ) == 0 {
-                return self.hexen2_fly_step(ent, step, call);
+            match self.game() {
+                Game::Quake | Game::QuakeWorld => return self.fly_step(ent, step, call.relink),
+                Game::Hexen2 if flags & (FL_HUNTFACE | FL_NOZ) == 0 => {
+                    return self.hexen2_fly_step(ent, step, call);
+                }
+                Game::Hexen2 => {}
             }
         }
         // MOVE-2.2: push down from a step height above the wished position.
@@ -361,6 +366,10 @@ impl ServerCall<'_, '_, '_> {
     /// `SV_StepDirection` (MOVE-3).
     fn step_direction(&mut self, ent: usize, yaw: f32, dist: f32) -> Result<bool, RunError> {
         self.set_float(ent, "ideal_yaw", yaw);
+        match self.server.rules.monsters {
+            Monsters::Quake | Monsters::Hexen2 => {}
+            Monsters::Fteqw => return self.fte_step_direction(ent, yaw, dist),
+        }
         match &mut self.vm {
             Vm::Builtin(context) => self.server.builtins.call(CHANGEYAW, context)?,
             // No step is taken outside a builtin.
@@ -401,8 +410,12 @@ impl ServerCall<'_, '_, '_> {
             float_to_int(ideal / NORTH_EAST).wrapping_mul(HEADING_STEP),
         ));
         let turnaround = anglemod(olddir - HALF_TURN);
-        let (enemy_at, actor_at) = (self.vector(enemy, "origin"), self.vector(actor, "origin"));
-        let (deltax, deltay) = (enemy_at.x() - actor_at.x(), enemy_at.y() - actor_at.y());
+        let way = self.vector(enemy, "origin") - self.vector(actor, "origin");
+        let rule = self.server.rules.monsters;
+        let (deltax, deltay) = match rule {
+            Monsters::Quake | Monsters::Hexen2 => (way.x(), way.y()),
+            Monsters::Fteqw => self.stance_of(actor).along(way),
+        };
         // MOVE-4.1: `None` is id's DI_NODIR.
         let mut d1 = if deltax > CHASE_SLACK {
             Some(EAST)
@@ -432,8 +445,13 @@ impl ServerCall<'_, '_, '_> {
             }
         }
         // MOVE-4.3: the other directions, in an order one rand() decides.
-        let swap = (self.rand() & CHASE_DRAW_MASK) & 1 != 0
-            || float_to_int(deltay).unsigned_abs() > float_to_int(deltax).unsigned_abs();
+        let is_further = match rule {
+            Monsters::Quake | Monsters::Hexen2 => {
+                float_to_int(deltay).unsigned_abs() > float_to_int(deltax).unsigned_abs()
+            }
+            Monsters::Fteqw => deltay.abs() > deltax.abs(),
+        };
+        let swap = (self.rand() & CHASE_DRAW_MASK) & 1 != 0 || is_further;
         if swap {
             (d1, d2) = (d2, d1);
         }
@@ -465,7 +483,11 @@ impl ServerCall<'_, '_, '_> {
         }
         // MOVE-4.5: "can't move".
         self.set_float(actor, "ideal_yaw", olddir);
-        if !self.bottom(actor)? {
+        let has_ground = match rule {
+            Monsters::Quake | Monsters::Hexen2 => self.bottom(actor)?,
+            Monsters::Fteqw => self.fte_bottom(actor, self.stance_of(actor).up())?,
+        };
+        if !has_ground {
             let flags = self.flags(actor) | FL_PARTIALGROUND;
             self.set_flags(actor, flags);
         }
@@ -486,36 +508,44 @@ impl ServerCall<'_, '_, '_> {
         let ent = self.self_edict();
         let goal = self.entity(ent, "goalentity");
         let dist = self.vm.parm_float(PARM0);
-        let hexen2 = match self.game() {
-            Game::Hexen2 => true,
-            Game::Quake | Game::QuakeWorld => false,
-        };
-        if hexen2 {
-            self.set_global_vector("trace_plane_normal", Vec3::ZERO);
+        let rule = self.server.rules.monsters;
+        match rule {
+            Monsters::Quake | Monsters::Fteqw => {}
+            Monsters::Hexen2 => self.set_global_vector("trace_plane_normal", Vec3::ZERO),
         }
         if self.flags(ent) & (FL_ONGROUND | FL_FLY | FL_SWIM) == 0 {
-            return self.set_return(0.0);
+            return match rule {
+                Monsters::Quake | Monsters::Hexen2 => self.set_return(0.0),
+                Monsters::Fteqw => Ok(()),
+            };
         }
         // "if the next step hits the enemy, return immediately"
         if self.entity(ent, "enemy") != 0 && self.close_enough(ent, goal, dist) {
-            return if hexen2 { self.set_return(0.0) } else { Ok(()) };
+            return match rule {
+                Monsters::Hexen2 => self.set_return(0.0),
+                Monsters::Quake | Monsters::Fteqw => Ok(()),
+            };
         }
         // "bump around..."
         let ideal = self.float(ent, "ideal_yaw");
-        if hexen2 {
-            if !self.step_direction(ent, ideal, dist)? {
-                self.new_chase_dir(ent, goal, dist)?;
-                return self.set_return(0.0);
+        match rule {
+            Monsters::Hexen2 => {
+                if !self.step_direction(ent, ideal, dist)? {
+                    self.new_chase_dir(ent, goal, dist)?;
+                    return self.set_return(0.0);
+                }
+                if self.rand() & CHASE_DRAW_MASK == 1 {
+                    self.new_chase_dir(ent, goal, dist)?;
+                }
+                self.set_return(1.0)
             }
-            if self.rand() & CHASE_DRAW_MASK == 1 {
-                self.new_chase_dir(ent, goal, dist)?;
+            Monsters::Quake | Monsters::Fteqw => {
+                if self.rand() & CHASE_DRAW_MASK == 1 || !self.step_direction(ent, ideal, dist)? {
+                    self.new_chase_dir(ent, goal, dist)?;
+                }
+                Ok(())
             }
-            return self.set_return(1.0);
         }
-        if self.rand() & CHASE_DRAW_MASK == 1 || !self.step_direction(ent, ideal, dist)? {
-            self.new_chase_dir(ent, goal, dist)?;
-        }
-        Ok(())
     }
 
     /// `PF_walkmove` (WORLD-8.6, BUILTIN-15.1, BUILTIN-15.2); Hexen II's reads `set_trace` and

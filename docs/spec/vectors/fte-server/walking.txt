@@ -1,0 +1,59 @@
+== droptofloor
+drop 1 100 100 24.03 0 0 0 512 world 0
+on the step 1 440 440 88.03 0 0 0 512 world 0
+too far 0 100 100 200 0 0 0 0 world 0
+near 1 100 100 24.03 0 0 0 512 world 0
+stuck 0 370 440 40 0 0 0 0 world 0
+its feet too 0 400 440 40 0 0 0 0 world 0
+no second try 0 370 440 40 0 0 0 0 world 0
+sideways 1 496 100 100 0 0 0 512 world 0
+== checkbottom
+floor 1
+air 1
+high 0
+edge 0
+step 1
+past 0
+low 1
+in water 1
+point 0
+on a wall 0
+off it 0
+the other 1
+off that 0
+== walkmove
+walk 1 110 100 24.03 0 0 0 512 world 0
+walk 1 108.7 105 24.03 0 0 0 512 world 0
+walk 0 100 100 24 0 0 0 0 world 0
+walk 0 490 100 24 0 0 0 512 world 0
+walk 0 366 440 24 0 0 0 512 world 0
+walk 0 376 440 88 0 0 0 512 world 0
+walk 1 356 440 88 0 0 0 1024 world 0
+walk 1 346 440 88 0 0 0 1024 world 0
+walk 1 110 100 24.03 0 0 0 512 world 0
+walk 1 110 100 24.03 0 0 0 512 world 0
+walk 0 100 100 50 0 0 0 512 world 0
+walk 1 110 100 108 0 0 0 1 world 0
+walk 1 110 100 92 0 0 0 1 world 0
+walk 1 110 100 85 0 0 0 1 world 0
+walk 1 110 100 32 0 0 0 1 world 0
+walk 0 490 100 100 0 0 0 1 world 0
+walk 1 74 450 46 0 0 0 2 world 0
+walk 0 100 450 20 0 0 0 2 world 0
+walk 1 74 450 43 0 0 0 2 world 0
+walk 1 74 450 30 0 0 0 2 world 0
+quiet 0 490 100 24 0 0 0 512 world 0
+7
+loud 0 490 100 24 0 0 0 512 world 0
+0.49913195 \'500.000000 100.000000 24.031250\' world
+10.0000 7.0000
+0.0000
+movestep 1 110 105 24.03 0 0 0 0 world 0
+movestep 0 110 105 24.03 0 0 0 0 world 0
+walk 0 488 100 100 0 0 0 512 world 0
+walk 0 488 100 100 0 0 0 512 world 0
+walk 1 488 107.1 92.93 0 0 0 1 world 0
+== movetogoal
+goal 0 100 100 24 0 0 0 512 world 90
+in the air 0 100 100 24 0 0 0 0 world 90
+stuck 0 100 100 -8 0 0 0 512 world 90

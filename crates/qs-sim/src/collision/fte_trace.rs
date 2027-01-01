@@ -49,7 +49,7 @@ pub(crate) struct Impact {
 
 impl Impact {
     /// A move to `end` that nothing has stopped yet.
-    pub(super) fn unmoved(end: Vec3) -> Self {
+    pub(crate) fn unmoved(end: Vec3) -> Self {
         Self {
             trace: Trace::new(end),
             contents: Contents::EMPTY,
@@ -205,6 +205,13 @@ pub(super) struct Brushwork<'a> {
 }
 
 impl Brushwork<'_> {
+    /// How big the hull is that a box of `size` is moved through, where `asked` is one more than
+    /// the hull that is asked for.
+    pub(super) fn hull_extent(&self, size: Vec3, asked: usize) -> Vec3 {
+        let index = self.set.choose_hull(&self.model.heads, size, asked);
+        self.set.hull_size(index).map_or(Vec3::ZERO, Bounds::size)
+    }
+
     /// `Q1BSP_PointContents`: what it has at `point` when it stands at `place`.
     pub(super) fn contents_at(
         &self,

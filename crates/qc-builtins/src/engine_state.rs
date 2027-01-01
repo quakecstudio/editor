@@ -48,7 +48,7 @@ use qc_vm::Machine;
 
 use crate::error::FatalError;
 use crate::files::Files;
-use crate::fte::{FteState, Logic, Numbers, Rules, Unnamed};
+use crate::fte::{FteState, Logic, MeshSigns, Numbers, Rules, Unnamed};
 use crate::hexen2_effects::Effects;
 use crate::hexen2_objectives::Objectives;
 use crate::hexen2_strings::HostStrings;
@@ -333,6 +333,19 @@ impl EngineState {
         let printed = numbers.reset(Rules::of(progs, game, &self.cvars));
         self.print(printed);
         self.fte_numbers = Some(numbers);
+    }
+
+    /// `r_meshpitch` and `r_meshroll`.
+    #[must_use]
+    pub fn mesh_signs(&self) -> MeshSigns {
+        let value = |name: &str| self.cvars.value(name);
+        MeshSigns::from_settings(value("r_meshpitch"), value("r_meshroll"))
+    }
+
+    /// Whose rules the program that FTE runs is written for.
+    #[must_use]
+    pub const fn logic(&self) -> Logic {
+        self.fte.logic
     }
 
     /// `Con_Printf`: `text` is on the console (BUILTIN-3.4), as much of it as the engine writes at

@@ -71,21 +71,36 @@ void() SetChangeParms = {};
 void() PutClientInServer = {};
 ";
 
-/// What every vector's program ends with: it runs `test` once the map has loaded and then stops
-/// FTE's server.
+/// What a vector's program may use to go on after `test` returns. `test_frame` runs at the start of
+/// each later frame for as long as `test_frames` is not 0.
+const LATER_FRAMES: &str = "
+float test_frames;
+var void() test_frame;
+";
+
+/// What every vector's program ends with: it runs `test` once the map has loaded, then the later
+/// frames that `test` asks for, and then stops FTE's server.
 const ENTRY_POINTS: &str = "
 void() info_player_start = {};
 void(entity e, string m) entry_setmodel = #3;
 void() func_wall = { self.solid = 4; self.movetype = 7; entry_setmodel(self, self.model); };
 void(string s) entry_print = #25;
 void(string s) entry_localcmd = #46;
-float entry_ran;
+float entry_ran, entry_done;
 void() StartFrame = {
-	if (entry_ran)
+	if (entry_done)
 		return;
-	entry_ran = 1;
-	entry_print(\"@begin\\n\");
-	test();
+	if (entry_ran)
+		test_frame();
+	else
+	{
+		entry_ran = 1;
+		entry_print(\"@begin\\n\");
+		test();
+	}
+	if (test_frames)
+		return;
+	entry_done = 1;
 	entry_print(\"@end\\n\");
 	entry_localcmd(\"quit\\n\");
 };
@@ -134,7 +149,10 @@ impl Vector {
 
 /// The `progs.dat` of a vector's `source`, after the system definitions and before [`ENTRY_POINTS`].
 fn compile(source: &str) -> Result<Vec<u8>, Box<dyn Error>> {
-    let system = format!("#pragma target fte\n{}", SystemDefs::QUAKE.defs_source());
+    let system = format!(
+        "#pragma target fte\n{}{LATER_FRAMES}",
+        SystemDefs::QUAKE.defs_source()
+    );
     let files = [
         ("defs.qc", system),
         ("test.qc", source.to_owned()),
@@ -184,10 +202,13 @@ fn between<'a>(printed: impl Iterator<Item = &'a [u8]>) -> Vec<String> {
 const ENDED: &str = "@ended ";
 
 /// What FTE's server says as it starts, which may come between the lines of a `test`.
-const STARTED: [&str; 3] = [
+const STARTED: [&str; 6] = [
     "Server spawned.",
     "Exe: ",
     "======== Quake Initialized ========",
+    "gibfiltr.cfg file was not found.",
+    "impfiltr.cfg not found.",
+    "Updated needpass.",
 ];
 
 fn is_of_starting(line: &str) -> bool {
@@ -488,12 +509,14 @@ mod tests {
                 "memory",
                 "moves",
                 "numbers",
+                "physics",
                 "programs",
                 "server",
                 "settings",
                 "stores",
                 "surfaces",
                 "text",
+                "walking",
                 "words"
             ]
         );
@@ -682,12 +705,60 @@ mod tests {
     // spec FTEBI-21.12: holes in a wall
     // spec FTEBI-21.13: triggers, everything, a chain, and one entity alone
     // spec FTEBI-21.14: the contents of brush models
+    // spec FTEBI-21.66: a line for the world, which meets what nothing owns
     // spec FTEBI-22.1: `traceline` and `tracebox`
     // spec FTEBI-22.2: what a move did
     // spec FTEBI-22.3: `pointcontents` and `pointcontentsmask`
     #[test]
     fn moves_are_what_ftes_are() {
         prints_what_ftes_printed("moves");
+    }
+
+    // spec FTEBI-21.17: what each `movetype` does, one that the engine does not know too
+    // spec FTEBI-21.18: a function of the program in place of the engine's move
+    // spec FTEBI-21.19: a speed that is too high, held both ways
+    // spec FTEBI-21.20: an entity that thinks again in a frame, and a setting that stops it
+    // spec FTEBI-21.21: a flying and a sliding entity through a portal
+    // spec FTEBI-21.22: a slide into a corner
+    // spec FTEBI-21.23: a missile and what it meets, and a swimmer that stays in the water
+    // spec FTEBI-21.24: an entity that follows another that has turned
+    // spec FTEBI-21.25: into a liquid, with `contentstransition` and without
+    // spec FTEBI-21.26: what is thrown lands, and what bounces goes on
+    // spec FTEBI-21.27: what stands falls and thinks
+    // spec FTEBI-21.28: a chain of two, one of which turns
+    // spec FTEBI-21.29: `tracetoss` past an entity, and for 200 steps
+    // spec FTEBI-21.30: a door that stops at its think, and one that its think moves
+    // spec FTEBI-21.31: a push that takes an entity along, and one that is blocked
+    // spec FTEBI-21.32: a push that turns what is on the pusher
+    // spec FTEBI-21.33: what does not stop a pusher
+    // spec FTEBI-21.64: `pushmove`
+    // spec FTEBI-21.65: `newmis`, and the setting that stops it
+    // spec PRULE-2.4: gravity along x, by half
+    // spec PRULE-2.5: what moves off the ground leaves it
+    // spec PRULE-2.6: `bouncefactor` and `bouncestop`
+    // spec PRULE-2.9: a pusher's think that moves and turns it
+    // spec PRULE-2.11: a slide against two walls
+    // spec PRULE-2.12: a swimmer out of water
+    // spec PRULE-2.16: the movetypes that FTE adds
+    // spec PRULE-2.19: a portal turns the speed
+    // spec PRULE-2.28: a touch has the trace
+    // spec PRULE-2.29: a place is rounded once
+    #[test]
+    fn things_move_as_ftes_do() {
+        prints_what_ftes_printed("physics");
+    }
+
+    // spec FTEBI-22.1: the steps trace as a program's `tracebox` does
+    // spec FTEBI-22.4: `droptofloor` along `gravitydir`, and of what is stuck
+    // spec FTEBI-22.5: `checkbottom` on the floor, over an edge, and on a wall
+    // spec FTEBI-22.6: steps up and down a stair, over an edge, in the air and in water
+    // spec FTEBI-22.7: `walkmove` with and without the trace, `walkmovedist` and `movestep`
+    // spec FTEBI-22.8: a monster that has to turn first
+    // spec FTEBI-22.9: `movetogoal` next to the goal, in the air and stuck
+    // spec PRULE-2.30: a monster's step
+    #[test]
+    fn monsters_step_as_ftes_do() {
+        prints_what_ftes_printed("walking");
     }
 
     // spec FTEBI-20.1: the corners of a face

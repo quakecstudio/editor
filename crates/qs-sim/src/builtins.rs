@@ -129,7 +129,7 @@ const DROP_DEPTH: f32 = 256.0;
 
 impl Server {
     /// Puts `text` on the console and in `qconsole.log`.
-    fn echo(&mut self, text: &[u8]) {
+    pub(crate) fn echo(&mut self, text: &[u8]) {
         self.console_out.extend_from_slice(text);
         self.quakeworld.log.echo(&self.quakeworld.files, text);
     }

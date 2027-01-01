@@ -3,10 +3,11 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, set_trace_globals, PF_svtraceline, PF_traceboxh2, PF_traceboxdp, PF_pointcontentsmask
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_getsurfacenumpoints, PF_getsurfacepoint, PF_getsurfacenormal, PF_getsurfacetexture, PF_getsurfacenearpoint, PF_getsurfaceclippedpoint, PF_getsurfacenumtriangles, PF_getsurfacetriangle, PF_getsurfacepointattribute, PF_checkpvs, PF_checkcommand, PF_physics_supported, PF_physics_enable, PF_physics_addforce, PF_physics_addtorque
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, set_trace_globals, PF_svtraceline, PF_traceboxh2, PF_traceboxdp, PF_TraceToss, PF_pointcontentsmask
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_getsurfacenumpoints, PF_getsurfacepoint, PF_getsurfacenormal, PF_getsurfacetexture, PF_getsurfacenearpoint, PF_getsurfaceclippedpoint, PF_getsurfacenumtriangles, PF_getsurfacetriangle, PF_getsurfacepointattribute, PF_checkpvs, PF_checkcommand, PF_physics_supported, PF_physics_enable, PF_physics_addforce, PF_physics_addtorque, PF_droptofloor, PF_checkbottom, PF_pushmove
 
-//! FTE's builtins that look at the map (FTEBI-20) or move a box through it (FTEBI-22.1 to 22.3).
+//! FTE's builtins that look at the map (FTEBI-20), or move a box or an entity through it
+//! (FTEBI-22).
 
 use qc_builtins::fte::Function;
 use qc_types::{DefType, Etype, Slot};
@@ -14,16 +15,19 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qs_units::Vec3;
 
-use crate::POINT;
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, PARM5};
 use crate::collision::surfaces::{Attribute, Surface, Surfaces};
 use crate::collision::{CollisionError, Impact, MoveFlags, all_contents, whole, world_move};
 use crate::console::command_names;
+use crate::physics::Pushed;
 use crate::server::ServerCall;
+use crate::{HALF, POINT};
 
 /// `traceline`'s count of parameters when it leaves out whose line it is, and when it has a box.
 const OWN_LINE: usize = 3;
 const BOX_LINE: usize = 6;
+/// How far `droptofloor` looks when `pr_droptofloorunits` is not above 0.
+const DROP: f32 = 256.0;
 /// `PF_checkcommand`'s answer for a setting.
 const IS_SETTING: f32 = 3.0;
 /// `ev_integer`, FTE's type for an int.
@@ -36,7 +40,15 @@ impl ServerCall<'_, '_, '_> {
             Function::Svtraceline => self.fte_traceline(),
             Function::Traceboxh2 => self.fte_tracebox([PARM0, PARM2, PARM3, PARM1]),
             Function::Traceboxdp => self.fte_tracebox([PARM0, PARM1, PARM2, PARM3]),
+            Function::TraceToss => self.tracetoss(),
             Function::Pointcontentsmask => self.pointcontentsmask(),
+            Function::Droptofloor => self.fte_droptofloor(),
+            Function::Checkbottom => self.fte_checkbottom(),
+            Function::Pushmove => self.pushmove(),
+            Function::Walkmove => self.fte_walkmove(),
+            Function::Walkmovedist => self.walkmovedist(),
+            Function::H2movestep => self.fte_h2movestep(),
+            Function::SvMovetogoal => self.move_to_goal(),
             Function::Getsurfacenumpoints => self.surface_count(Surface::corner_count),
             Function::Getsurfacenumtriangles => self.surface_count(Surface::triangles),
             Function::Getsurfacepoint => self.surface_point(Attribute::Position),
@@ -58,7 +70,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `callargc`: how many parameters the program gave.
-    fn argc(&self) -> usize {
+    pub(crate) fn argc(&self) -> usize {
         self.vm.machine_view().argc()
     }
 
@@ -110,6 +122,74 @@ impl ServerCall<'_, '_, '_> {
         self.trace_for((start, mins, maxs, end), flags, mover)
     }
 
+    /// `PF_TraceToss` (FTEBI-22.1).
+    fn tracetoss(&mut self) -> Result<(), RunError> {
+        let (ent, ignored) = (self.vm.parm_edict(PARM0)?, self.vm.parm_edict(PARM1)?);
+        if ent == 0 {
+            let engine = self.server.builtins.engine_mut();
+            engine.print_for_developer("tracetoss: can not use world entity\n");
+        }
+        let impact = self.trace_toss(ent, ignored)?;
+        self.set_impact_globals(&impact);
+        Ok(())
+    }
+
+    /// `PF_droptofloor` (FTEBI-22.4).
+    fn fte_droptofloor(&mut self) -> Result<(), RunError> {
+        let ent = self.self_edict();
+        let down = self.gravity_way(ent);
+        let cvars = &self.server.builtins.engine().cvars;
+        let far = cvars.value("pr_droptofloorunits").filter(|far| *far > 0.0);
+        let (mins, maxs) = (self.vector(ent, "mins"), self.vector(ent, "maxs"));
+        let start = self.vector(ent, "origin");
+        let end = start.scaled_add(far.unwrap_or(DROP), down);
+        let trace = self.world_move((start, mins, maxs, end), MoveFlags::NORMAL, ent)?;
+        let mut trace = trace.trace;
+        #[expect(
+            clippy::float_cmp,
+            reason = "spec FTEBI-22.4: FTE tests gravitydir[2] == -1"
+        )]
+        let is_plain = down.z() == -1.0;
+        if trace.allsolid && is_plain && self.is_on("sv_gameplayfix_droptofloorstartsolid") {
+            let middle = (mins + maxs) * HALF;
+            let foot = middle.with_z(mins.z());
+            let line = (start + foot, POINT, POINT, end + foot);
+            trace = self.world_move(line, MoveFlags::NORMAL, ent)?.trace;
+            if trace.fraction >= 1.0 {
+                // FTE returns nothing, so the program finds what the last call returned.
+                return Ok(());
+            }
+            trace.endpos -= foot;
+        } else if trace.fraction >= 1.0 || trace.allsolid {
+            return self.set_return(0.0);
+        }
+        self.set_vector(ent, "origin", trace.endpos);
+        self.link(ent)?;
+        self.stand_on(ent, trace.ent.unwrap_or(0));
+        self.set_return(1.0)
+    }
+
+    /// `PF_checkbottom` (FTEBI-22.5).
+    fn fte_checkbottom(&mut self) -> Result<(), RunError> {
+        let ent = self.vm.parm_edict(PARM0)?;
+        let gravity = self.progs_vector(ent, "gravitydir");
+        let up = if gravity.is_zero() {
+            Vec3::new(0.0, 0.0, 1.0)
+        } else {
+            -gravity
+        };
+        let has_ground = self.fte_bottom(ent, up)?;
+        self.set_return(f32::from(u8::from(has_ground)))
+    }
+
+    /// `PF_pushmove`: whether a pusher that the program moves itself could go (FTEBI-21.64).
+    fn pushmove(&mut self) -> Result<(), RunError> {
+        let pusher = self.vm.parm_edict(PARM0)?;
+        let way = (self.parm_place(PARM1), self.parm_place(PARM2));
+        let is_whole = self.push_and_turn(pusher, way)? == Pushed::Whole;
+        self.set_return(f32::from(u8::from(is_whole)))
+    }
+
     /// `PF_pointcontentsmask`: the bits of the map alone, or of its brush models too.
     fn pointcontentsmask(&mut self) -> Result<(), RunError> {
         let point = self.parm_place(PARM0);
@@ -128,7 +208,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `set_trace_globals` (FTEBI-22.2): what a move did, in the globals that the program has.
-    fn set_impact_globals(&mut self, impact: &Impact) {
+    pub(crate) fn set_impact_globals(&mut self, impact: &Impact) {
         let trace = &impact.trace;
         let truth = |is_so: bool| [Slot::from_f32(f32::from(u8::from(is_so)))];
         let fraction = if trace.startsolid && !self.is_on("sv_gameplayfix_honest_tracelines") {
@@ -195,7 +275,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Sets the global that the program names `name`, when it has one (FTEBI-21.15).
-    fn set_named_global<const N: usize>(&mut self, name: &str, values: [Slot; N]) {
+    pub(crate) fn set_named_global<const N: usize>(&mut self, name: &str, values: [Slot; N]) {
         let Some(first) = self.global_at(name) else {
             return;
         };
@@ -203,6 +283,28 @@ impl ServerCall<'_, '_, '_> {
             // A program's own global is always in range.
             let _written = self.vm.machine().set_global(slot, value);
         }
+    }
+
+    /// The global that the program names `name`, 0 when it has none.
+    pub(crate) fn named_global(&self, name: &str) -> Slot {
+        self.global_at(name)
+            .and_then(|slot| self.vm.machine_view().global(slot).ok())
+            .unwrap_or(Slot::ZERO)
+    }
+
+    /// The vector that the program names `name`, when it has one.
+    pub(crate) fn named_global_vector(&self, name: &str) -> Option<Vec3> {
+        let first = self.global_at(name)?;
+        Some(Vec3::from([0, 1, 2].map(|part| {
+            let slot = self.vm.machine_view().global(first.saturating_add(part));
+            slot.map_or(0.0, Slot::as_f32)
+        })))
+    }
+
+    /// The text of a setting of FTE's.
+    pub(crate) fn setting_text(&self, name: &str) -> String {
+        let cvars = &self.server.builtins.engine().cvars;
+        cvars.text(name).unwrap_or_default().to_owned()
     }
 
     /// Whether a setting of FTE's is on: its number, cut to a whole one, is not 0.

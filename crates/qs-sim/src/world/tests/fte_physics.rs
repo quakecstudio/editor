@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! How FTE moves things in a frame, where the programs of `docs/spec/vectors/fte-server/` cannot
+//! show it: by the program's own functions, in Hexen II, and by settings.
+
+use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
+
+use super::hexen2::{hexen2_ledge, hexen2_with};
+use super::host::on_fteqw;
+use super::{Running, entity};
+use crate::world::quakeworld::tests::{checked_models, quake_world_progs_with, settled_with};
+use crate::{LoadOptions, MaxPlayers, World};
+
+/// What the programs call.
+const CALLS: &str = "void(string name, string value) cvar_set = #0;\n\
+    entity(entity e) nextent = #0;\n\
+    float(entity pusher, vector move, vector turn) pushmove = #0;\n";
+
+/// `size` makes an entity 8 wide, and `large` as large as a player.
+const SIZES: [(&str, &str); 2] = [
+    ("$small", "setsize(self, '-4 -4 -4', '4 4 4');"),
+    ("$large", "setsize(self, '-16 -16 -24', '16 16 32');"),
+];
+
+/// A level with the entity `ticker`, which the function of that name in `source` makes at
+/// '0 0 50', after one frame of 0.1 seconds.
+fn level(source: &str, options: LoadOptions) -> Running {
+    let source = SIZES.iter().fold(source.to_owned(), |text, (name, size)| {
+        text.replace(name, size)
+    });
+    on_fteqw(
+        &format!("{CALLS}{source}"),
+        "\"origin\" \"0 0 50\"\n",
+        options,
+    )
+}
+
+fn with_settings(settings: &[(&str, &str)]) -> LoadOptions {
+    LoadOptions {
+        settings: settings
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+        ..LoadOptions::default()
+    }
+}
+
+/// The entity `ticker`.
+const TICKER: usize = 2;
+
+fn console(run: &Running) -> String {
+    String::from_utf8_lossy(&run.world.server.console_out).into_owned()
+}
+
+/// The sounds that `run` started.
+fn samples(run: &mut Running) -> Vec<String> {
+    let sounds = run.world.take_sounds();
+    sounds.into_iter().map(|sound| sound.sample).collect()
+}
+
+/// The entity whose `frags` are 7.
+fn marked(world: &World) -> usize {
+    let count = world.machine.edicts().num_edicts();
+    (0..count).find(|n| world.float(*n, "frags") > 6.0).unwrap()
+}
+
+// spec FTEBI-21.16: what moves the players is said by the program, the game, the number of players
+// and the setting. The limit of a speed shows it.
+// spec PRULE-2.2: where the frames move them each part of a speed is held by itself
+#[test]
+fn a_program_says_what_moves_the_players() {
+    let by_frames = |more: &str, players: i32, setting: &str| {
+        let source = format!(
+            "{more}void() ticker = {{ $small self.movetype = 5; self.velocity = '600 800 0'; }};\n"
+        );
+        let options = LoadOptions {
+            maxplayers: MaxPlayers::new(players),
+            ..with_settings(&[("sv_maxvelocity", "500"), ("sv_nqplayerphysics", setting)])
+        };
+        let run = level(&source, options);
+        let ticker = (0..run.world.machine.edicts().num_edicts())
+            .find(|n| run.world.vector(*n, "velocity")[1] > 0.0)
+            .unwrap();
+        run.world.vector(ticker, "velocity")[0] > 400.0
+    };
+    let commands = "void() SV_RunClientCommand = {};\n";
+    let frames = "void() SV_PlayerPhysics = {};\n";
+    for (more, players, setting, expected) in [
+        ("", 1, "auto", true),
+        ("", 1, "", true),
+        ("", 4, "auto", false),
+        (commands, 1, "auto", false),
+        (frames, 4, "auto", true),
+        (&format!("{commands}{frames}"), 1, "auto", false),
+        ("", 1, "0", false),
+        ("", 4, "2", true),
+        (commands, 4, "1", true),
+    ] {
+        let found = by_frames(more, players, setting);
+        assert_eq!(found, expected, "{more}{players} {setting:?}");
+    }
+}
+
+// spec FTEBI-21.16: the commands move the players of a program for QuakeWorld
+#[test]
+fn quakeworlds_players_are_moved_by_their_commands() {
+    let spawned = "kept = spawn(); kept.movetype = 5; kept.frags = 7; kept.velocity = '600 800 0';";
+    let bytes = quake_world_progs_with(spawned, "entity() spawn = #14;\nentity kept;\n");
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap(),
+        ..with_settings(&[("sv_maxvelocity", "500")])
+    };
+    let world = settled_with(&progs, 1, checked_models(), options);
+    assert!(world.vector(marked(&world), "velocity")[0] < 301.0);
+}
+
+// spec FTEBI-21.17: `force_retouch` links every entity again in as many frames as it says
+#[test]
+fn a_program_has_everything_touch_again() {
+    let mut run = level(
+        "void() met = { other.frags = other.frags + 1; };\n\
+         void() ticker = { $small self.solid = 2; setorigin(self, self.origin); \
+         local entity was = self; self = spawn(); self.solid = 1; self.touch = met; $large \
+         setorigin(self, was.origin); self = was; };\n",
+        LoadOptions::default(),
+    );
+    let mut touches = |left: f32| {
+        run.set_raw_global("force_retouch", left.to_bits().cast_signed());
+        [0; 3].map(|_| {
+            let before = run.world.float(TICKER, "frags");
+            run.frames(1, 0.1).unwrap();
+            run.world.float(TICKER, "frags") - before
+        })
+    };
+    assert_eq!(touches(2.0), [1.0, 1.0, 0.0]);
+    assert_eq!(touches(0.5), [0.0; 3]);
+}
+
+// spec FTEBI-21.17: in Hexen II a `movetype` of 13 falls to the ground
+// spec FTEBI-21.27: a monster of Hexen II lands without a sound
+#[test]
+fn hexen2s_pushable_things_stand_and_fall() {
+    for (flags, landing) in [("0", 1), ("32", 0)] {
+        let source = format!(
+            "void() ticker = {{ self.movetype = 13; self.solid = 3; self.frags = 7; \
+             self.flags = {flags}; setsize(self, '-16 -16 -24', '16 16 32'); \
+             setorigin(self, self.origin); }};\n"
+        );
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+            ..with_settings(&[("sv_sound_land", "thud.wav")])
+        };
+        let entities = entity("ticker", "0 0 90", "");
+        let mut run = hexen2_with(&hexen2_ledge(), &source, &entities, Vec::new(), options);
+        run.frames(20, 0.1).unwrap();
+        let on_ground = run.world.float(marked(&run.world), "flags") >= 512.0;
+        assert!(on_ground);
+        let landed = samples(&mut run);
+        let landed = landed.iter().filter(|name| *name == "thud.wav").count();
+        assert_eq!(landed, landing);
+    }
+}
+
+// spec FTEBI-21.20: a think that is late runs at the time the frame begins, any other at its own
+// spec PRULE-2.3: and a think that sets one no later than itself has to wait for the next frame
+#[test]
+fn a_late_think_runs_as_the_frame_begins() {
+    let mut run = level(
+        "float began;\nvoid() StartFrame = { began = time; };\n\
+         void() tick = { self.frags = self.frags + 1; self.health = time - began; \
+         self.nextthink = time; };\nvoid() ticker = { self.think = tick; };\n",
+        LoadOptions::default(),
+    );
+    let now = run.world.time();
+    for (at, expected) in [(now - 0.25, 0.0), (now + 0.15, 0.05)] {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "test code: a time of a level"
+        )]
+        run.world.set_float_field(TICKER, "nextthink", at as f32);
+        let before = run.world.float(TICKER, "frags");
+        run.frames(1, 0.1).unwrap();
+        assert!((run.world.float(TICKER, "health") - expected).abs() < 1e-4);
+        assert_eq!(run.world.float(TICKER, "frags"), before + 1.0);
+    }
+}
+
+// spec FTEBI-21.23: in Hexen II a missile of `solid` 5 touches a monster, and goes on past all that
+// is no brush model
+// spec PRULE-2.17: but stops at what is no monster
+#[test]
+fn a_phased_missile_goes_through_a_monster() {
+    let source = "void() met = { self.health = self.health * 10 + other.impulse; };\n\
+        entity(float x, float kind, float number) box = { local entity e = spawn(); \
+        e.solid = 2; e.flags = kind; e.impulse = number; \
+        setsize(e, '-8 -8 -8', '8 8 8'); setorigin(e, '0 0 50' + x * '1 0 0'); return e; };\n\
+        void() ticker = { box(-50, FLAGS, 1); box(50, 0, 2); self.solid = 5; self.movetype = 9; \
+        self.touch = met; self.frags = 7; self.velocity = '5000 0 0'; };\n";
+    for (flags, stops) in [("32", 300.0), ("0", -58.0)] {
+        let source = source.replace("FLAGS", flags);
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+            ..LoadOptions::default()
+        };
+        let entities = entity("ticker", "-200 0 50", "");
+        let mut run = hexen2_with(&hexen2_ledge(), &source, &entities, Vec::new(), options);
+        run.frames(1, 0.1).unwrap();
+        let missile = marked(&run.world);
+        assert!((run.world.vector(missile, "origin")[0] - stops).abs() < 2.0);
+        assert_eq!(run.world.float(missile, "health"), 1.0);
+    }
+}
+
+// spec FTEBI-21.25: out of a liquid too, and the setting may name no sound
+// spec FTEBI-21.27: and so for a landing, but only after a fall faster than 80
+// spec PRULE-2.12: the settings name the sounds
+#[test]
+fn settings_name_the_sounds_of_movers() {
+    let wet =
+        "void() ticker = { $small self.solid = 2; self.movetype = 6; self.watertype = -3; };\n";
+    let heavy = "void() ticker = { $large self.solid = 3; self.movetype = 4; \
+        self.velocity = '0 0 -300'; };\n";
+    let light = "void() ticker = { $large self.solid = 3; self.movetype = 4; \
+        setorigin(self, '0 0 24.5'); };\n";
+    for (source, name, sample, expected) in [
+        (wet, "sv_sound_watersplash", "a.wav", 1),
+        (wet, "sv_sound_watersplash", "", 0),
+        (heavy, "sv_sound_land", "a.wav", 1),
+        (heavy, "sv_sound_land", "", 0),
+        (light, "sv_sound_land", "a.wav", 0),
+    ] {
+        let mut run = level(source, with_settings(&[(name, sample)]));
+        run.frames(5, 0.1).unwrap();
+        let found = samples(&mut run);
+        let found = found
+            .iter()
+            .filter(|found| *found == sample || found.is_empty());
+        assert_eq!(found.count(), expected, "{name} {sample:?}");
+    }
+}
+
+// spec PRULE-2.5: a corpse falls once what it lay on is removed, unless the setting says not to
+#[test]
+fn a_corpse_falls_when_its_ground_is_gone() {
+    let fell = |setting: &str| {
+        let run = level(
+            "void() ticker = { $small self.solid = 2; self.movetype = 6; self.flags = 512; \
+             self.groundentity = spawn(); remove(self.groundentity); };\n",
+            with_settings(&[("sv_gameplayfix_noairborncorpse", setting)]),
+        );
+        run.world.vector(TICKER, "origin")[2] < 50.0
+    };
+    assert_eq!([fell("1"), fell("0")], [true, false]);
+}
+
+/// A builtin that only the re-release's programs declare.
+const RERELEASE: &str = "void(entity e, string s, ...) sv_centerprint = #90;\n\
+    void() says = { sv_centerprint(self, \"\"); };\n";
+
+// spec PRULE-2.6: what bounces without falling falls in a program for the re-release
+// spec PRULE-2.10: whose pushers do not turn
+// spec FTEBI-21.32: as they do in any other
+#[test]
+fn the_rereleases_programs_keep_its_rules() {
+    let source = "void() ticker = { $small self.solid = 2; self.movetype = 11; \
+        local entity was = self; self = spawn(); $small self.movetype = 7; self.solid = 2; \
+        setorigin(self, '-300 0 50'); pushmove(self, '0 0 0', '0 30 0'); \
+        was.health = self.angles_y; self = was; };\n";
+    for (more, falls, turned) in [("", false, 30.0), (RERELEASE, true, 0.0)] {
+        let run = level(&format!("{more}{source}"), LoadOptions::default());
+        assert_eq!(run.world.vector(TICKER, "velocity")[2] < 0.0, falls);
+        assert_eq!(run.world.float(TICKER, "health"), turned);
+    }
+}
+
+// spec FTEBI-21.28: sixteen of a chain move, and are linked where they are
+// spec PRULE-2.18: in Quake too
+#[test]
+fn sixteen_of_a_chain_move() {
+    let mut run = level(
+        ".entity movechain;\n.void() chainmoved;\nfloat told;\n\
+         void() tells = { told = told + 1; };\n\
+         void() ticker = { $small self.movetype = 8; local entity last = self; local float i; \
+         for (i = 0; i < 20; i++) { local entity e = spawn(); e.solid = 2; e.chainmoved = tells; \
+         setorigin(e, '0 0 50'); last.movechain = e; last = e; } \
+         self.velocity = '100 0 0'; };\n",
+        LoadOptions::default(),
+    );
+    run.frames(1, 0.1).unwrap();
+    let edicts = run.world.machine.edicts().num_edicts();
+    let moved = (TICKER + 1..edicts)
+        .filter(|n| run.world.vector(*n, "origin")[0] > 15.0)
+        .inspect(|n| assert!(run.world.vector(*n, "absmin")[0] > 10.0))
+        .count();
+    assert_eq!(moved, 16);
+}
+
+// spec FTEBI-21.67: a push by nothing leaves what is stuck where it is
+#[test]
+fn a_push_by_nothing_is_blocked_by_what_is_stuck() {
+    let run = level(
+        "void() ticker = { $large self.solid = 2; self.movetype = 7; \
+         setorigin(self, self.origin); local entity was = self; self = spawn(); $large \
+         self.solid = 2; self.movetype = 5; self.frags = 7; setorigin(self, was.origin); \
+         self = was; self.health = 1 + pushmove(self, '0 0 0', '0 0 0'); };\n",
+        LoadOptions::default(),
+    );
+    assert_eq!(run.world.float(TICKER, "health"), 1.0);
+    let stuck = marked(&run.world);
+    assert_eq!(run.world.vector(stuck, "origin"), [0.0, 0.0, 50.0]);
+}
+
+// spec FTEBI-21.67: the height of a step is the setting's from the time it is set
+// spec FTEBI-22.6: and 18 when that is empty
+// spec PRULE-2.30: down as well as up
+#[test]
+fn a_program_sets_how_high_a_step_is() {
+    let run = level(
+        "void() ticker = { $large self.solid = 3; self.movetype = 4; self.flags = 512 | 1024; \
+         setorigin(self, '110 0 24'); self.health = walkmove(0, 10); \
+         self.armorvalue = self.origin_z; self.flags = 512; setorigin(self, '110 0 24'); \
+         cvar_set(\"pm_stepheight\", \"40.9\"); self.frags = walkmove(0, 10); };\n",
+        LoadOptions::default(),
+    );
+    // With a step of 18 it goes over the edge, for it may, and stays as high as it was.
+    assert_eq!(run.world.float(TICKER, "armorvalue"), 24.0);
+    assert_eq!(run.world.float(TICKER, "health"), 1.0);
+    assert_eq!(run.world.float(TICKER, "frags"), 1.0);
+    assert!(run.world.vector(TICKER, "origin")[2] < 0.0);
+}
+
+// spec FTEBI-22.9: a monster steps on towards its goal
+// spec FTEBI-22.8: and only turns while it faces another way
+#[test]
+fn a_monster_goes_to_its_goal_once_it_faces_it() {
+    for (facing, turned, stepped) in [(0.0, 0.0, 8.0), (40.0, 20.0, 8.0), (180.0, 200.0, 0.0)] {
+        let source = format!(
+            "void() ticker = {{ $large self.solid = 3; self.movetype = 4; self.flags = 512; \
+             setorigin(self, '-200 0 24'); self.goalentity = spawn(); \
+             setorigin(self.goalentity, '50 0 24'); self.yaw_speed = 20; \
+             self.angles_y = {facing}; movetogoal(8); }};\n"
+        );
+        let run = level(&source, LoadOptions::default());
+        assert_eq!(run.world.vector(TICKER, "origin")[0], -200.0 + stepped);
+        let yaw = run.world.vector(TICKER, "angles")[1];
+        assert!((yaw - turned).abs() < 0.01, "{facing}: {yaw}");
+    }
+}
+
+// spec PRULE-2.28: an entity that has nothing to think is told of, and there may be no `StartFrame`
+#[test]
+fn a_program_may_lack_what_the_engine_calls() {
+    let mut run = level(
+        "void() ticker = { self.nextthink = time + 0.01; };\n",
+        LoadOptions::default(),
+    );
+    let line = "SSQC entity \"ticker\" has nextthink with no think function\n";
+    assert!(console(&run).contains(line), "{}", console(&run));
+    run.set_raw_global("StartFrame", 0);
+    run.frames(1, 0.1).unwrap();
+}
+
+// spec FTEBI-21.68: `EndFrame` runs for the world once all has moved, at the time the frame ends
+#[test]
+fn end_frame_runs_last() {
+    let run = level(
+        "float began;\nvoid() StartFrame = { began = time; };\n\
+         void() EndFrame = { if (self || other) return; \
+         local entity e = nextent(nextent(world)); e.health = time - began; \
+         e.armorvalue = e.origin_x; };\n\
+         void() ticker = { $small self.movetype = 8; self.velocity = '100 0 0'; };\n",
+        LoadOptions::default(),
+    );
+    assert!((run.world.float(TICKER, "health") - 0.1).abs() < 1e-5);
+    let place = run.world.vector(TICKER, "origin")[0];
+    assert!(place > 0.0);
+    assert_eq!(run.world.float(TICKER, "armorvalue"), place);
+}

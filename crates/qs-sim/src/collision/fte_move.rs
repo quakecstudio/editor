@@ -177,9 +177,9 @@ impl Default for FteBody {
 pub(crate) struct MoveFlags(i32);
 
 impl MoveFlags {
-    const NORMAL: Self = Self(0);
+    pub(crate) const NORMAL: Self = Self(0);
     /// Only brush models stop it.
-    const NO_MONSTERS: Self = Self(1);
+    pub(crate) const NO_MONSTERS: Self = Self(1);
     /// Monsters are met with a box of 15 each way.
     const MISSILE: Self = Self(1 << 1);
     /// Together: only the world stops it.
@@ -193,14 +193,14 @@ impl MoveFlags {
     /// `other` alone stops it.
     const OTHER_ONLY: Self = Self(1 << 8);
     /// The hull that the entity asks for is not used.
-    const IGNORE_HULL: Self = Self(i32::MIN);
+    pub(crate) const IGNORE_HULL: Self = Self(i32::MIN);
 
     /// The flags that a program passes to a builtin.
     pub(crate) fn of_program(flags: f32) -> Self {
         Self(float_to_int(flags)).with(Self::IGNORE_HULL)
     }
 
-    const fn with(self, other: Self) -> Self {
+    pub(crate) const fn with(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
@@ -416,7 +416,7 @@ pub(super) fn link<H: Host + ?Sized>(host: &mut H, n: usize) -> Option<Bounds> {
 
 /// `World_TouchAllLinks`: runs the touch of each trigger that entity `n`, whose box is `space`, is in,
 /// the last linked first (FTEBI-21.7).
-pub(super) fn touch_all_links<H: Host + ?Sized>(
+pub(crate) fn touch_all_links<H: Host + ?Sized>(
     host: &mut H,
     n: usize,
     space: Bounds,
