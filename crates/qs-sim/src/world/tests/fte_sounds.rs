@@ -180,6 +180,20 @@ fn a_sound_may_be_lost() {
     assert_eq!(heard(&of_brush, &[]), ALL);
 }
 
+// spec FTEBI-26.6: the end of a sound is not lost
+#[test]
+fn a_sounds_end_is_not_lost() {
+    let setup = Setup {
+        more: SOUNDS,
+        protocol: ProtocolVersion::NetQuake,
+        ..calling(
+            "float n; for (n = 0; n < 255; n++) WriteLong(4, 7); multicast('0 0 0', 0); \
+             stopsound(second, 3);",
+        )
+    };
+    assert_eq!(who(&setup.sent(), &[6, 3, 1, 0, 19, 0, 0]), ALL);
+}
+
 // spec FTEBI-23.1: a sound that is not in the list is added to it, and told before it is heard
 #[test]
 fn a_sound_named_late_is_added() {
@@ -225,6 +239,30 @@ fn an_ambient_sound_is_told_to_those_who_enter() {
     told.enter();
     let whole = [&[29][..], &at([8, 16, 24]), &[2, 127, 192]].concat();
     assert_eq!(who(&told.sent(), &whole), ALL);
+}
+
+// spec FTEBI-26.8: a volume and an attenuation are held inside a byte, and the protocol of id's
+// NetQuake has no sound past number 255
+#[test]
+fn an_ambient_sound_far_down_the_list() {
+    let sent = |protocol| {
+        let setup = Setup {
+            more: "void() worldspawn = { float n; \
+                   for (n = 1; n <= 256; n++) precache_sound(strcat(\"s\", ftos(n))); \
+                   ambientsound('8 16 24', \"s2\", 2, 5); ambientsound('8 16 24', \"s256\", 1, 1); \
+                   };\n",
+            protocol,
+            ..Setup::default()
+        };
+        let mut told = setup.loaded();
+        told.enter();
+        told.sent()
+    };
+    let loud = [&[29][..], &at([8, 16, 24]), &[2, 255, 255]].concat();
+    assert_eq!(who(&sent(ProtocolVersion::NetQuake), &loud), ALL);
+    let far = [&at([8, 16, 24])[..], &[0, 1, 255, 64]].concat();
+    assert_eq!(who(&sent(ProtocolVersion::NetQuake), &far), NONE);
+    assert_eq!(who(&sent(ProtocolVersion::FitzQuake), &far), ALL);
 }
 
 /// The program of a body that falls on the floor beside the player, whose sound `name` of landing is

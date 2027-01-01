@@ -312,6 +312,64 @@ fn the_builtins_of_quaketest_name_no_destination() {
     assert_eq!(who(&sent("all_text(\"a mark\");").sent(), MARK), ALL);
 }
 
+// spec FTEBI-24.12: each of them has its part
+#[test]
+fn each_builtin_of_quaketest_has_its_part() {
+    const PARTS: [(&str, &str, &str); 8] = [
+        ("byte", "float", "1"),
+        ("char", "float", "2"),
+        ("short", "float", "3"),
+        ("long", "float", "4"),
+        ("coord", "float", "5"),
+        ("angle", "float", "90"),
+        ("string", "string", "\"ab\""),
+        ("entity", "entity", "second"),
+    ];
+    let bytes = [1, 2, 3, 0, 4, 0, 0, 0, 40, 0, 64, b'a', b'b', 0, 2, 0];
+    for (kind, before, to, who_is_sent) in [
+        ("swrite", "entity e, ", "second, ", SECOND),
+        ("bwrite", "", "", ALL),
+    ] {
+        let declared =
+            PARTS.map(|(part, takes, _)| format!("void({before}{takes} v) {kind}{part} = #0;\n"));
+        let more = [WRITING, &declared.concat()].concat();
+        let calls = PARTS.map(|(part, _, value)| format!("{kind}{part}({to}{value}); "));
+        let calls = calls.concat();
+        let setup = Setup {
+            more: &more,
+            protocol: ProtocolVersion::NetQuake,
+            ..calling(&calls)
+        };
+        assert_eq!(who(&setup.sent(), &bytes), who_is_sent, "{kind}");
+    }
+}
+
+// spec FTEBI-24.9: none of the builtins writes while `pr_nonetaccess` is set
+#[test]
+fn no_builtin_writes_without_access() {
+    let sent = |calls: &str| {
+        let setup = Setup {
+            settings: &[("pr_nonetaccess", "1")],
+            ..writing(calls)
+        };
+        setup.sent()
+    };
+    let nothing = sent("");
+    for call in [
+        "WriteByte(2, 1);",
+        "WriteChar(2, 1);",
+        "WriteShort(2, 1);",
+        "WriteLong(2, 1);",
+        "WriteAngle(2, 1);",
+        "WriteCoord(2, 1);",
+        "WriteString(2, \"a\");",
+        "WriteEntity(2, second);",
+        "WriteFloat(2, 1);",
+    ] {
+        assert!(sent(call) == nothing, "{call}");
+    }
+}
+
 // spec FTEBI-24.7: what may be lost is dropped when there is no room for it
 // spec FTEBI-2.3: what may be lost has the size of its protocol, and a message that may not be lost
 // has room for more
@@ -378,6 +436,7 @@ fn cast_in_quake_world(call: &str) -> [bool; 2] {
          string(string s) precache_sound = #19;\n\
          void(entity e, float c, string s, float v, float a) sound = #8;\n\
          void(float to, string s) WriteString = #58;\n\
+         void(string name, string value) cvar_set = #72;\n\
          void(vector where, float set) multicast = #82;\nentity() spawn = #14;\n\
          void() StartFrame = {{ local entity first, second, e; first = nextent(world); \
          second = nextent(first); if (!first.frags) return; first.frags = 0; \
@@ -427,4 +486,17 @@ fn a_player_near_by_hears_through_a_wall() {
     assert_eq!(sound(1000, 0), ALL);
     let call = "WriteString(4, \"a mark\"); multicast('1000 0 0', 1);";
     assert_eq!(cast_in_quake_world(call), SECOND);
+}
+
+// spec FTEBI-26.3: what is sent to all, wherever the sound is
+#[test]
+fn a_sound_reaches_all_in_some_cases() {
+    let heard = |call: &str| {
+        cast_in_quake_world(&format!("e = spawn(); setorigin(e, '1000 0 500'); {call}"))
+    };
+    let plain = "sound(e, 3, \"misc/a.wav\", 1, 1);";
+    assert_eq!(heard(plain), SECOND);
+    assert_eq!(heard(&format!("cvar_set(\"sv_phs\", \"0\"); {plain}")), ALL);
+    assert_eq!(heard("sound(e, 3, \"misc/a.wav\", 1, 0);"), ALL);
+    assert_eq!(heard("sound(e, 11, \"misc/a.wav\", 1, 1);"), ALL);
 }
