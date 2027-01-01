@@ -46,9 +46,11 @@ FTEBI-30.
   particles of its own, so the setting always counts.
 - **FTENET-7.8** `svcfte_precache` (77) gives a model, a sound or an effect its number in the middle
   of a game. A number that is out of range is told to the console and does nothing.
-- **FTENET-7.9** The other messages are read as the server writes them. FTE's client reads the zone
-  of `movepic` before the slot, and its server writes the slot first, so no picture ever moves in
-  FTE. Ours reads what the server writes.
+- **FTENET-7.9** The other messages are read as the server writes them. FTE's client has two mistakes
+  with pictures that ours does not:
+  - It reads the zone of `movepic` before the slot, and its server writes the slot first. So no
+    picture ever moves in FTE.
+  - It takes the screen's height for its width in the zones 8 and 28, which count from the right.
 
 ## FTENET-8 The effects that a server's program makes
 
