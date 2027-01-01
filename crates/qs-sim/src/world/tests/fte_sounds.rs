@@ -28,7 +28,8 @@ const SOUNDS: &str = "void(entity e, float channel, string name, float volume, f
     .float dimension_see, dimension_seen;\n\
     void() worldspawn = { precache_sound(\"misc/a.wav\"); precache_sound(\"misc/b.wav\"); \
     ambientsound('8 16 24', \"misc/b.wav\", 0.5, 3); \
-    ambientsound('8 16 24', \"misc/none.wav\", 0.5, 3); };\n";
+    ambientsound('8 16 24', \"misc/none.wav\", 0.5, 3); \
+    ambientsound('8 16 24', \"\", 0.5, 3); };\n";
 
 const PLACED: &str = "setsize(second, '-16 -16 -24', '16 16 32'); \
     setorigin(second, '8 16 20'); second.velocity = '1 -2 0';";
@@ -252,7 +253,10 @@ fn an_ambient_sound_is_told_to_those_who_enter() {
     }
     .loaded();
     let said = told.printed();
-    assert!(said.contains("no precache: misc/none.wav\n"), "{said}");
+    assert!(
+        said.contains("no precache: misc/none.wav\nno precache: \n"),
+        "{said}"
+    );
     told.enter();
     let whole = [&[29][..], &at([8, 16, 24]), &[2, 127, 192]].concat();
     assert_eq!(who(&told.sent(), &whole), ALL);
