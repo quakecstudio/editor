@@ -126,6 +126,21 @@ fn hexen2_movetypes() {
     }
 }
 
+// spec H2-12.4: a bouncer that is in something solid stays where it is, and no other does
+#[test]
+fn a_bouncer_in_the_floor_stays() {
+    for (movetype, height, moved) in [("10", 20.0, 0.0), ("10", 60.0, 12.0), ("11", 20.0, 20.0)] {
+        let source = format!(
+            "void() ball = {{ self.movetype = {movetype}; self.solid = 2; {PLAYER_SIZE} \
+             self.velocity = '0 0 200'; setorigin(self, self.origin); }};\n"
+        );
+        let mut run = hexen2_run(&source, &entity("ball", &format!("0 0 {height}"), ""));
+        run.frames(1, 0.1).unwrap();
+        let found = run.world.vector(FIRST, "origin")[2] - height;
+        assert!((found - moved).abs() < 0.01, "{movetype} {height}: {found}");
+    }
+}
+
 // spec H2-12.2: what an entity moves or turns, its chain of up to ten moves and, flagged
 // FL_MOVECHAIN_ANGLE, turns by; chainmoved runs only when it moved, with self the chained
 // entity and other the mover

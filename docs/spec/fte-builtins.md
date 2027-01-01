@@ -553,7 +553,12 @@ the first program that has the name, and -3 the last. A game has one program her
 
 **Source:** `server/world.c`, `World_LinkEdict`, `World_TouchAllLinks`, `World_ClipMoveToEntity`, `World_ClipToLinks`,
 `World_ClipToEverything`, `World_Move`, `World_PortalCSG`, `World_PointContentsAllBSPs`; `common/q1bsp.c`,
-`Q1BSP_TranslateContents`, `Q1BSP_ChooseHull`, `Q1BSP_RecursiveHullCheck`, `Q1BSP_RFindTouchedLeafs`, `Q1BSP_Trace`.
+`Q1BSP_TranslateContents`, `Q1BSP_ChooseHull`, `Q1BSP_RecursiveHullCheck`, `Q1BSP_RFindTouchedLeafs`, `Q1BSP_Trace`;
+`server/sv_phys.c`, `SV_Physics`, `World_Physics_Frame`, `WPhys_RunEntity`, `WPhys_RunNewmis`, `WPhys_CheckVelocity`,
+`WPhys_RunThink`, `WPhys_PortalTransform`, `WPhys_FlyMove`, `WPhys_PushEntity`, `WPhys_Impact`,
+`WPhys_Physics_Follow`, `WPhys_CheckWaterTransition`, `WPhys_Physics_Toss`, `WPhys_Physics_Step`, `WPhys_MoveChain`,
+`WPhys_Trace_Toss`, `WPhys_Physics_Pusher`, `WPhys_Push`, `WPhys_PushAngles`; `server/sv_user.c`,
+`SV_NQPhysicsUpdate`; `common/pr_bgcmd.c`, `PF_pushmove`.
 
 - **FTEBI-21.1** What fills a place is a set of bits, and more than one can be set. Solid is 1, lava 8, slime 16, water
   32, a ladder 0x4000, what stops only players 0x10000, what stops only monsters 0x20000, a body 0x2000000, a corpse
@@ -609,15 +614,104 @@ the first program that has the name, and -3 the last. A game has one program her
   brush models' too.
 - **FTEBI-21.15** FTE has fields and globals that a program need not have, such as `gravitydir` or `hull`. FTE finds
   each by its name. One the program lacks reads as 0, and a `dimension_` field as 255.
+- **FTEBI-21.66** A move given the world as the entity that moves leaves nothing out. Quake's leaves out what the world
+  owns, which is every entity with no owner.
+
+### A frame
+
+- **FTEBI-21.16** When `sv_nqplayerphysics` is `auto` or empty, the first of these that is true says what moves the
+  players:
+
+  - With `SV_RunClientCommand` in the program, the clients' commands do.
+  - With `SV_PlayerPhysics`, the server's frames do.
+  - In a program for QuakeWorld, or in a game for more than one player, the commands do.
+  - In any other game the frames do.
+
+  Any other text is a number, and the frames move them when it is not 0.
+- **FTEBI-21.17** A frame moves each entity in order, by its `movetype` cut to a whole number:
+
+  - 0 only thinks.
+  - 1 and 8 go through everything.
+  - 3 walks, whether it is a player or not.
+  - 4 stands or falls.
+  - 5, 6, 9, 10, 11, 14 and 33 are thrown or fly.
+  - 7 pushes, and so does 13 outside Hexen II, where 13 stands or falls.
+  - 12 follows.
+
+  A `force_retouch` of 1 or more links every entity again first, and goes down by 1 each frame. A server does not read
+  the program's `physics_mode`, which is a client program's.
+- **FTEBI-21.18** An entity is moved once a frame. When it has `customphysics`, that function runs and the engine does
+  not move it. `self` is the entity.
+- **FTEBI-21.19** A part of a velocity or an origin that is no number becomes 0. A speed over `sv_maxvelocity` is
+  brought down by `VectorScale`, a macro. It multiplies x, y and z in turn by `sv_maxvelocity` over the speed, and the
+  speed is taken again for each with the parts before it changed. So 600 800 0 with a limit of 500 becomes 300 468.2 0.
+  Where the frames move the players, each part is held to the limit by itself.
+- **FTEBI-21.20** An entity whose think sets a `nextthink` that is later but still in the frame thinks again in it. With
+  `sv_gameplayfix_multiplethinks` 0 it does not. A `nextthink` in the past thinks at the time the frame begins.
+- **FTEBI-21.21** An entity that moves into a portal comes out where the portal's `camera_transform` says. The function
+  runs twice. First it has the place as its parameter, the velocity in `v_forward`, the rest of the move in `v_right`
+  and the way down in `v_up`. Then it has the entity's axes in the three.
+- **FTEBI-21.22** An entity that slides goes on along what it meets, four times at most. It keeps the speed it has along
+  the planes, and stops when they leave no way on or when it would turn back.
+- **FTEBI-21.23** An entity that meets another touches it, and is touched by it. The `trace_` globals tell each of the
+  two how they met. An entity of `movetype` 14 that would leave the liquids of the map stays where it is. In Hexen II an
+  entity of `solid` 5 goes through a monster or a player, touches it, and goes on. Only the map and
+  brush models then stop it.
+- **FTEBI-21.24** An entity that follows is where its `view_ofs` is on its `aiment`. It turns with it from the angles
+  in its `punchangle`, and its own angles are those of the `aiment` and its `v_angle` together.
+- **FTEBI-21.25** An entity that goes into a liquid or out of one makes the sound of `sv_sound_watersplash`. When it has
+  `contentstransition`, that function runs with the old and new contents in place of the sound.
+- **FTEBI-21.26** What is thrown lands on ground that faces up by more than 0.7. What bounces loses half its speed, or
+  keeps the share in `bouncefactor`, and lands when it goes slower than 60 or than `bouncestop` times its gravity.
+- **FTEBI-21.27** What stands falls when nothing holds it. When it lands after falling faster than a tenth of
+  `sv_gravity`, it makes the sound of `sv_sound_land`. It thinks after it has moved.
+- **FTEBI-21.28** The entities of a `movechain` move as far as the entity that they are chained to, 16 at most. One with
+  the flag 32768 turns with it. Each that moves runs its `chainmoved`.
+- **FTEBI-21.29** `tracetoss` throws the entity on in steps of 0.05 seconds, 200 at most, until it meets something other
+  than its second parameter. It falls down the map's z, whatever its `gravitydir` is. `trace_fraction` is 0. The entity
+  itself does not move.
+- **FTEBI-21.30** A door or a platform moves by its own clock, `ltime`, and stops at its `nextthink`. When its think
+  moves or turns it by more than 1/64, it goes there as a push.
+- **FTEBI-21.31** A push takes along what stands on the pusher and what the pusher would be stuck in, 8192 entities at
+  most. One that is then stuck is tried 1/8 further on, and then where it was. When one of them cannot go, everything
+  goes back and the pusher's `blocked` runs.
+- **FTEBI-21.32** A pusher that turns takes what is on it round its origin, and turns it as far, 1023 entities at most.
+  One that is then stuck is tried where it was, then by a move of its own, and last 1/8 off along each axis. Each one
+  that moved then touches the triggers it is in, the last one moved first. A pusher of `movetype` 13 turns alone.
+- **FTEBI-21.33** What a pusher leaves stuck does not stop it when any of these is so:
+
+  - It has no width.
+  - It is not solid, or is a trigger. It becomes a point at its feet.
+  - The pusher's `skin` is below 0. One that turns then leaves what is not solid its size.
+- **FTEBI-21.64** `pushmove` pushes an entity by a step and a turn at once, whatever its clock says. It gives 1 when the
+  entity went there and 0 when something was in the way.
+- **FTEBI-21.65** An entity that the program's `newmis` names runs at once, for a frame of 0.05 seconds. `newmis` is
+  then the world. The entity does not run again in that frame. With `sv_gameplayfix_multiplethinks` 0 it does not run at
+  once.
+
+- **FTEBI-21.68** The program's `EndFrame` runs once everything has moved. `time` is then when the frame ends, and
+  `self` and `other` are the world.
+
+### Where ours differs
+
+- **FTEBI-21.67** Ours differs from FTE in these ways when things move:
+
+  - A push by 0 does not try what is stuck 1/8 further on. FTE divides by 0 there, and the entity's place is then no
+    number.
+  - When a pusher that turns has nudged one entity (FTEBI-21.32), FTE takes the place of that entity for the step of the
+    ones after it. Ours goes on with the pusher's step.
+  - FTE reads `pm_stepheight` once for a level. Ours reads it at each step.
 
 ## FTEBI-22 Moves that a program asks for
 
 **Source:** `server/pr_cmds.c`, `PF_svtraceline`, `PF_traceboxdp`, `PF_traceboxh2`, `set_trace_globals`,
-`PF_pointcontents`, `PF_pointcontentsmask`.
+`PF_pointcontents`, `PF_pointcontentsmask`, `PF_TraceToss`, `PF_walkmove`, `PF_walkmovedist`, `PF_h2movestep`,
+`PF_sv_movetogoal`; `common/pr_bgcmd.c`, `PF_droptofloor`, `PF_checkbottom`; `server/sv_move.c`, `World_CheckBottom`,
+`World_movestep`, `World_StepDirection`, `World_NewChaseDir`, `World_MoveToGoal`.
 
-- **FTEBI-22.1** `traceline` and `tracebox` move a point or a box (FTEBI-21.2 to 21.13). Nothing in the map changes. A
-  `traceline` with three parameters is for `self`. One with six has a box in the last two. `tracearea` is `tracebox` with
-  the end before the box.
+- **FTEBI-22.1** `traceline`, `tracebox` and `tracetoss` move a point, a box or an entity (FTEBI-21.2 to 21.13,
+  FTEBI-21.29). Nothing in the map changes. A `traceline` with three parameters is for `self`. One with six has a box in
+  the last two. `tracearea` is `tracebox` with the end before the box.
 - **FTEBI-22.2** What a move did is in the `trace_` globals that the program has.
 
   - `trace_fraction` is 1 for a move that began in a solid, when `sv_gameplayfix_honest_tracelines` is 0.
@@ -628,6 +722,23 @@ the first program that has the name, and -3 the last. A game has one program her
 - **FTEBI-22.3** `pointcontents` gives the number that Quake has for what the map has at a point. `pointcontentsmask`
   gives the bits of FTEBI-21.1. With a second parameter of 0 it counts the brush models that stand in the map too.
   Without one, FTE reads what an earlier call left in its place, and so does ours.
+- **FTEBI-22.4** `droptofloor` puts `self` on what is below it, `pr_droptofloorunits` away at most, or 256 when that is
+  0. Below is the way of its `gravitydir`. When there is nothing, `self` stays and the answer is 0. One that is stuck is
+  tried again as a point at its feet, unless `sv_gameplayfix_droptofloorstartsolid` is 0. When that finds nothing
+  either, FTE gives no answer, so the program finds what the last call gave.
+- **FTEBI-22.5** `checkbottom` tells whether an entity stands on something. Either the map is solid under each corner of
+  its box, or there is ground under its middle and each corner is at most a step lower.
+- **FTEBI-22.6** A monster's step may go up or down by `pm_stepheight`, cut to a whole number, or 18 when it is empty.
+  The step fails where there is no ground, unless the monster has the flag 1024. Up is away from its `gravitydir`. A
+  monster that flies or swims goes up or down by 8 towards its enemy, and one that swims stays in the water.
+- **FTEBI-22.7** `walkmove` steps `self` one way, and fails when it is not on the ground, flying or swimming. With a
+  third parameter that is not 0, the step sets the `trace_` globals. `walkmovedist` gives how far the step went.
+  `movestep` steps by a vector wherever `self` is, goes to no enemy and links nothing.
+- **FTEBI-22.8** A monster that chases turns to the way it goes by its `yaw_speed`. It steps only when it faces within
+  an eighth of a turn of that way.
+- **FTEBI-22.9** `movetogoal` steps `self` on the way it was going. When it cannot go on, or one time in four, it looks
+  for a new way to its `goalentity`: straight, along one axis, on as before, any other, and back last. It does nothing
+  when it has an enemy and is next to its goal.
 
 ## FTEBI-36 What the engine has
 

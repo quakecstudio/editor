@@ -804,7 +804,7 @@ impl ServerCall<'_, '_, '_> {
 
     /// The function named `name`, `ED_FindFunction`'s index, as `PR_LoadProgs` finds
     /// `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`; 0 for none.
-    pub(super) fn function_named(&self, name: &[u8]) -> i32 {
+    pub(crate) fn function_named(&self, name: &[u8]) -> i32 {
         let progs = self.vm.progs();
         progs
             .functions()

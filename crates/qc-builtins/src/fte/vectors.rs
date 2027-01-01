@@ -46,7 +46,7 @@ pub(crate) fn negate(v: Vector) -> Vector {
 
 /// `r_meshpitch` and `r_meshroll`: which way a model's pitch and roll go, each 1 or -1.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct MeshSigns {
+pub struct MeshSigns {
     pitch: f32,
     roll: f32,
 }
@@ -60,12 +60,18 @@ impl MeshSigns {
 
     /// The signs that the settings' values ask for, `r_meshpitch_callback`. A setting that there is
     /// none of is as in [`Self::QUAKE`].
-    pub(crate) fn from_settings(pitch: Option<f32>, roll: Option<f32>) -> Self {
+    pub fn from_settings(pitch: Option<f32>, roll: Option<f32>) -> Self {
         let sign = |value: f32| if value <= 0.0 { -1.0 } else { 1.0 };
         Self {
             pitch: pitch.map_or(Self::QUAKE.pitch, sign),
             roll: roll.map_or(Self::QUAKE.roll, sign),
         }
+    }
+
+    /// Which way a pitch goes, 1 or -1.
+    #[must_use]
+    pub const fn pitch(self) -> f32 {
+        self.pitch
     }
 }
 
@@ -75,12 +81,12 @@ pub struct Axes(pub(crate) [Vector; 3]);
 
 impl Axes {
     /// The world's own.
-    pub(crate) const WORLD: Self = Self([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+    pub const WORLD: Self = Self([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
 
     /// `World_GetEntGravityAxis`: the axes of an entity that falls towards `gravity`; `None` for
     /// one that falls as the world does, which has no `gravitydir`.
     #[must_use]
-    pub(crate) fn under_gravity(gravity: Vector) -> Option<Self> {
+    pub fn under_gravity(gravity: [f32; 3]) -> Option<Self> {
         if gravity.iter().all(|part| *part == 0.0) {
             return None;
         }
@@ -93,7 +99,7 @@ impl Axes {
     /// The axes a thing with these mesh angles has, `AngleVectorsMesh` with its right turned to
     /// its left.
     #[must_use]
-    pub(crate) fn of_mesh_angles(angles: Vector, signs: MeshSigns) -> Self {
+    pub fn of_mesh_angles(angles: [f32; 3], signs: MeshSigns) -> Self {
         let [pitch, yaw, roll] = angles;
         Self::of_angles([pitch * signs.pitch, yaw, roll * signs.roll])
     }
@@ -103,6 +109,12 @@ impl Axes {
     pub fn of_angles(angles: [f32; 3]) -> Self {
         let (forward, right, up) = makevectors(angles);
         Self([forward, negate(right), up])
+    }
+
+    /// The axes that go forward, left and up this way.
+    #[must_use]
+    pub const fn of_directions(directions: [[f32; 3]; 3]) -> Self {
+        Self(directions)
     }
 
     /// The directions themselves: forward, left and up.
@@ -152,7 +164,7 @@ impl Axes {
 
     /// The mesh angles of the axes.
     #[must_use]
-    pub(crate) fn mesh_angles(self, signs: MeshSigns) -> Vector {
+    pub fn mesh_angles(self, signs: MeshSigns) -> [f32; 3] {
         vector_angles(self.0[0], Some(self.0[2]), signs)
     }
 
@@ -179,6 +191,28 @@ impl Axes {
         let turned = Self::of_angles([0.0, yaw, 0.0]).within(self);
         (turned.mesh_angles(signs).map(anglemod), yaw)
     }
+}
+
+/// `World_changeyaw`: `angles` turned towards `ideal` by `speed` at most, for an entity whose
+/// `gravitydir` is `gravity`, and how far it has yet to turn (FTEBI-5.6).
+#[must_use]
+pub fn change_yaw(
+    mut angles: [f32; 3],
+    gravity: [f32; 3],
+    (ideal, speed): (f32, f32),
+    signs: MeshSigns,
+) -> ([f32; 3], f32) {
+    if let Some(axes) = Axes::under_gravity(gravity) {
+        let (angles, yaw) = axes.change_yaw(angles, ideal, speed, signs);
+        return (angles, ideal - yaw);
+    }
+    let yaw = anglemod(angles[1]);
+    #[expect(clippy::float_cmp, reason = "spec FTEBI-5.6: `if (current == ideal)`")]
+    if yaw == ideal {
+        return (angles, 0.0);
+    }
+    angles[1] = anglemod(yaw + turn(yaw, ideal, speed));
+    (angles, ideal - angles[1])
 }
 
 /// `PerpendicularVector`: the axis the vector goes least along, made perpendicular to it.

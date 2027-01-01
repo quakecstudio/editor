@@ -219,3 +219,13 @@ setting that picks another.
   - Empty is id's 2 for `pm_edgefriction`, and the edge is then looked for with a box as id's does.
     A value looks for it with a line.
   - Empty is 4 for `pm_flyfriction`. It applies to `PM_FLY` and `PM_6DOF`, which id's does not have.
+- **PRULE-2.28** What the program is told, `WPhys_Impact` and `SVPR_Event_Think`. The `trace_` globals
+  are set before each touch. An entity with a `nextthink` and no `think` has a line printed about it,
+  where the other engines run function 0 and stop. A program with no `StartFrame` runs none.
+- **PRULE-2.29** How far a velocity goes in a frame, `VectorMA` and `VectorScale`. They are macros, so
+  the time stays a `double` and a place is rounded once. In the others the time is a `float`.
+- **PRULE-2.30** A monster's step, `World_movestep` and `World_CheckBottom`. It goes along the
+  monster's own `gravitydir`, and up or down by `pm_stepheight`, where the others have 18 (MOVE-2.2).
+  A swimmer that would leave the water tries again without the climb to its enemy, in all three games.
+  A Hexen II monster with `FLH2_NOZ` or `FLH2_HUNTFACE` walks though it flies (H2-14.2). Its
+  `FL_SET_TRACE` does nothing (H2-14.4). The return of `movetogoal` is not set (H2-14.5).

@@ -18,6 +18,8 @@ those lines by hand.
 | [`entities.qc`](entities.qc) | Entities: found, made, copied, removed, and written as text |
 | [`programs.qc`](programs.qc) | The program's own functions and globals by name, and words that are watched |
 | [`moves.qc`](moves.qc) | Points and boxes moved past the map and its entities, portals, and triggers that are touched |
+| [`physics.qc`](physics.qc) | Entities that fall, bounce, fly, follow, push and turn, one frame of 0.05 seconds at a time |
+| [`walking.qc`](walking.qc) | Monsters that step, and entities put on the ground |
 | [`surfaces.qc`](surfaces.qc) | The faces of brush models, what can be seen from a place, and names of the console |
 | [`extensions.qc`](extensions.qc) | Every extension that FTE has, and builtins that get numbers |
 | [`server.qc`](server.qc) | The builtins that FTE has by id's numbers: numbers, vectors, contents, traces, entities and settings |
@@ -30,6 +32,10 @@ and checks the recordings. With `--record` it writes them.
 
 - The system definitions come before it, and the entry points after it. `fte_server.rs` of
   `crates/qs-differential` has both.
+- To go on after `test` returns, it gives `test_frame` a function and sets `test_frames` to 1. The
+  function runs at the start of every later frame, until `test_frames` is 0.
+- A frame is as long as FTE's server takes. What should move by the same amount each time is put in
+  `newmis`, which moves it for 0.05 seconds (FTEBI-21.65).
 - It names a builtin that FTEQCC works out itself `call_` and the name, such as `call_min`. Otherwise a
   call with constants never reaches the server (FTEF-32.32).
 - It prints with `dprint`, or with `print` when it sets `developer` to 0. Both servers start with

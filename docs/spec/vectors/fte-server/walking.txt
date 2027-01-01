@@ -1,0 +1,129 @@
+== droptofloor
+drop 1 100 100 24.03 0 0 0 512 world 0
+on the step 1 440 440 88.03 0 0 0 512 world 0
+too far 0 100 100 200 0 0 0 0 world 0
+near 1 100 100 24.03 0 0 0 512 world 0
+stuck 0 370 440 40 0 0 0 0 world 0
+its feet too 0 400 440 40 0 0 0 0 world 0
+no second try 0 370 440 40 0 0 0 0 world 0
+second try 1 370 440 24.03 0 0 0 512 world 0
+first try 1 100 100 24.03 0 0 0 512 world 0
+lopsided 1 370 440 24.03 0 0 0 512 world 0
+its foot too 1 382 440 24.03 0 0 0 512 world 0
+something lower 1 370 440 34.03 0 0 0 512 wall 0
+sideways 1 496 100 100 0 0 0 512 world 0
+sideways stuck 0 505 440 90 0 0 0 0 world 0
+== checkbottom
+floor 1
+air 1
+high 0
+edge 0
+step 1
+past 0
+low 1
+in water 1
+point 0
+on a wall 0
+off it 0
+the other 1
+off that 0
+== feet
+over the step 1
+half off 0
+ledge 10 5 1
+ledge 17 2 1
+ledge 19 2 0
+ledge 17 12 1
+ledge 19 12 0
+ledge 25 5 0
+two steps up 0
+its middle is off 0
+its middle is on 1
+along y 1
+off y 0
+near y 0
+back along y 1
+off back 0
+near back 0
+along x 1
+near x 0
+near something low 0
+nearer 0
+lower 1
+near back x 0
+between y and z 0
+and at the wall 1
+between x and z 0
+and at its wall 1
+between x and y 0
+and at the other 1
+== walkmove
+walk 1 110 100 24.03 0 0 0 512 world 0
+walk 1 108.7 105 24.03 0 0 0 512 world 0
+walk 0 100 100 24 0 0 0 0 world 0
+walk 0 490 100 24 0 0 0 512 world 0
+walk 0 366 440 24 0 0 0 512 world 0
+walk 0 376 440 88 0 0 0 512 world 0
+walk 1 356 440 88 0 0 0 1024 world 0
+walk 1 346 440 88 0 0 0 1024 world 0
+walk 1 110 100 24.03 0 0 0 512 world 0
+walk 1 110 100 24.03 0 0 0 512 world 0
+walk 0 100 100 50 0 0 0 512 world 0
+walk 1 110 100 108 0 0 0 1 world 0
+walk 1 110 100 92 0 0 0 1 world 0
+walk 1 110 100 85 0 0 0 1 world 0
+walk 1 110 100 32 0 0 0 1 world 0
+walk 0 490 100 100 0 0 0 1 world 0
+walk 1 110 100 90 0 0 0 1 world 0
+walk 1 110 100 80 0 0 0 1 world 0
+walk 1 110 100 222 0 0 0 1 world 0
+walk 1 74 450 46 0 0 0 2 world 0
+walk 0 100 450 20 0 0 0 2 world 0
+walk 1 74 450 43 0 0 0 2 world 0
+walk 1 74 450 30 0 0 0 2 world 0
+quiet 0 490 100 24 0 0 0 512 world 0
+7
+loud 0 490 100 24 0 0 0 512 world 0
+0.49913195 \'500.000000 100.000000 24.031250\' world
+10.0000 7.0000
+0.0000
+movestep 1 110 105 24.03 0 0 0 0 world 0
+movestep 0 110 105 24.03 0 0 0 0 world 0
+walk 0 488 100 100 0 0 0 512 world 0
+walk 0 488 100 100 0 0 0 512 world 0
+walk 1 488 107.1 92.93 0 0 0 1 world 0
+== low roofs
+walk 1 250 288 24 0 0 0 512 world 0
+walk 0 240 288 24 0 0 0 512 world 0
+walk 0 240 288 40 0 0 0 512 world 0
+walk 0 250 288 40 0 0 0 512 world 0
+walk 1 246 288 40.03 0 0 0 512 wall 0
+walk 1 272 288 40.03 0 0 0 512 wall 0
+walk 1 272 288 40.03 0 0 0 512 wall 0
+walk 0 236 288 24 0 0 0 512 world 0
+== movetogoal
+goal 0 100 100 24 0 0 0 512 world 90
+in the air 0 100 100 24 0 0 0 0 world 90
+stuck 0 100 100 -8 0 0 0 512 world 90
+== ways
+north west 0 482.9 207.1 24.03 0 135 0 512 world 135
+south west 0 481.8 194.3 24.03 0 215 0 512 world 215
+north east 0 29.07 207.1 24.03 0 45 0 512 world 45
+south east 0 29.07 192.9 24.03 0 315 0 512 world 315
+west 0 190 490 24.03 0 180 0 512 world 180
+east 0 210 490 24.03 0 0 0 512 world 0
+south 0 490 190 24.03 0 270 0 512 world 270
+north 0 490 210 24.03 0 90 0 512 world 90
+north first 0 100 110 24.03 0 90 0 512 world 90
+south first 0 100 90 24.03 0 270 0 512 world 270
+turned enough 0 482.9 207.1 24.03 0 100 0 512 world 135
+not turned enough 0 490 200 24 0 88.99 0 512 world 135
+just 0 482.9 207.1 24.03 0 90 0 512 world 135
+just the other way 0 490 190 24.03 0 315 0 512 world 270
+on a wall 490 486.8 22.74 215
+up it 490 495 27 270
+along it 490 485 17 180
+turns slowly 490 495 27 270
+from y 490 495 17 270
+from below 490 495 27 270
+from above 490 495 17 270

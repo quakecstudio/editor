@@ -606,11 +606,7 @@ impl ServerCall<'_, '_, '_> {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
-                if !self.check_water(ent)? && self.flags(ent) & FL_WATERJUMP == 0 {
-                    self.add_gravity(ent, frametime);
-                }
-                self.check_stuck(ent)?;
-                self.walk_move(ent, frametime)?;
+                self.walk(ent, frametime)?;
             }
             (MoveType::Toss | MoveType::Bounce, _) => self.physics_toss(ent, frametime)?,
             (MoveType::Fly, Flight::Slides) => {
@@ -651,6 +647,16 @@ impl ServerCall<'_, '_, '_> {
         self.set_global("self", Slot::from_i32(value));
         let post = self.global("PlayerPostThink").as_i32();
         self.run(post)
+    }
+
+    /// What `MOVETYPE_WALK` does once the entity has thought (PHYS-8.2): a player's, and any
+    /// entity's in FTE (FTEBI-21.17).
+    pub(crate) fn walk(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
+        if !self.check_water(ent)? && self.flags(ent) & FL_WATERJUMP == 0 {
+            self.add_gravity(ent, frametime);
+        }
+        self.check_stuck(ent)?;
+        self.walk_move(ent, frametime)
     }
 
     /// `SV_CheckWater`: whether the player is in liquid to the waist (PHYS-8.4).

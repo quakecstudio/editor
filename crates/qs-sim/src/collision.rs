@@ -37,7 +37,7 @@ pub use area::{
     link_edict, sv_move, test_entity_position,
 };
 pub use fte_move::FteBody;
-pub(crate) use fte_move::{MoveFlags, all_contents, liquid_at, world_move};
+pub(crate) use fte_move::{MoveFlags, all_contents, liquid_at, touch_all_links, world_move};
 pub(crate) use fte_trace::Impact;
 pub use hull::{
     BoxHull, BrushModel, CONTENTS_CURRENT_0, CONTENTS_CURRENT_DOWN, CONTENTS_EMPTY, CONTENTS_SOLID,
@@ -483,6 +483,13 @@ impl Collision {
             Some(fte) => fte.grid.near(reach),
             None => self.area.solids_near(0, reach),
         }
+    }
+
+    /// How big the map's hull for a box of `size` is, where `asked` is one more than the hull that
+    /// its entity asks for.
+    pub(crate) fn hull_extent(&self, size: Vec3, asked: usize) -> Vec3 {
+        self.brushwork(1.0)
+            .map_or(size, |map| map.hull_extent(size, asked))
     }
 
     /// What the map has at `p`, as FTE reads it (FTEBI-21.14).

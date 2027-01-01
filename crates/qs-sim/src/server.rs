@@ -16,6 +16,7 @@ use crate::collision::Collision;
 use crate::debug::Debugger;
 use crate::messages::{ServerMessages, Vis};
 use crate::physics::Sound;
+use crate::physics::fteqw::FteFrames;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::physics::rules::PhysicsRules;
 use crate::protocol::Protocol;
@@ -75,6 +76,8 @@ pub struct Server {
     pub(crate) quakeworld: QuakeWorldServer,
     /// The rules by which the server's engine moves things.
     pub(crate) rules: PhysicsRules,
+    /// What FTEQW's frames keep from one to the next (FTEBI-21).
+    pub(crate) frames: FteFrames,
 }
 
 impl Server {
@@ -113,6 +116,7 @@ impl Server {
             loaded: false,
             quakeworld: QuakeWorldServer::default(),
             rules: PhysicsRules::from(profile),
+            frames: FteFrames::default(),
         }
     }
 
