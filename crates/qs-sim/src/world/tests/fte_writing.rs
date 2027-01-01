@@ -2,14 +2,18 @@
 
 //! The messages that a program under FTE writes, and who is sent them (FTEBI-24).
 
-use qc_progs::{Progs, ReadOptions};
+use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 
 use super::P;
 use super::engine::two_rooms;
 use super::fte_messages::{ALL, FIRST, NONE, SECOND, Setup, TIC, calling, who};
 use crate::fixtures::MapSpec;
 use crate::protocol::ProtocolVersion;
-use crate::{ClientId, Skill, UserCmd};
+use crate::world::quakeworld::tests::{
+    REPLY_FRAMES, checked_models, first, frames, quake_world_progs_with, second, settled_on,
+    sign_on,
+};
+use crate::{ClientId, LoadOptions, Skill, UserCmd};
 
 /// What the programs write with, beside what the harness declares.
 const WRITING: &str = "void(vector where, float set) multicast = #82;\n\
@@ -321,4 +325,64 @@ fn what_is_written_between_frames_is_sent() {
         .set_command(ClientId::FIRST, UserCmd::default());
     told.run.frames(1, TIC).unwrap();
     assert_eq!(who(&told.sent(), MARK), ALL);
+}
+
+/// Which of two players of a QuakeWorld game is sent the marked message, or the sound of a third
+/// thing, of `call`. Each is in a room that sees itself alone. The first is at x = -24 with its eyes
+/// 100 above, and the second far away at x = 5000.
+fn cast_in_quake_world(call: &str) -> [bool; 2] {
+    let more = format!(
+        "void(entity e, vector o) setorigin = #2;\nentity(entity e) nextent = #47;\n\
+         string(string s) precache_sound = #19;\n\
+         void(entity e, float c, string s, float v, float a) sound = #8;\n\
+         void(float to, string s) WriteString = #58;\n\
+         void(vector where, float set) multicast = #82;\nentity() spawn = #14;\n\
+         void() StartFrame = {{ local entity first, second, e; first = nextent(world); \
+         second = nextent(first); if (!first.frags) return; first.frags = 0; \
+         setorigin(first, '-24 0 0'); first.view_ofs = '0 0 100'; setorigin(second, '5000 0 0'); \
+         {call} }};"
+    );
+    let bytes = quake_world_progs_with("precache_sound(\"misc/a.wav\");", &more);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let map = two_rooms([1, 2]);
+    let mut world = settled_on(&map, &progs, 2, checked_models(), options);
+    for id in [first(), second()] {
+        sign_on(&mut world, &progs, id, "\\name\\a");
+    }
+    for id in [first(), second()] {
+        drop(world.take_messages(id));
+    }
+    world.set_float_field(P, "frags", 1.0);
+    frames(&mut world, &progs, REPLY_FRAMES);
+    let sent = [first(), second()].map(|id| world.take_messages(id).packets.concat());
+    let sound = [&[1][..], &(1000_i16 * 8).to_le_bytes(), &[0, 0]].concat();
+    let [marked, sounded] = [MARK, &sound].map(|bytes| who(&sent, bytes));
+    [0, 1].map(|n| marked[n] || sounded[n])
+}
+
+// spec FTEBI-24.3: a client nearer than 1024 units hears what it cannot see
+// spec FTEBI-24.5: in a game of QuakeWorld's a place may be too far away to hear
+// spec FTEBI-26.3: a sound is measured from the player, and a message from its eyes
+#[test]
+fn a_player_near_by_hears_through_a_wall() {
+    let message = |x: i32, set: i32| {
+        cast_in_quake_world(&format!(
+            "WriteString(4, \"a mark\"); multicast('{x} 0 100', {set});"
+        ))
+    };
+    assert_eq!(message(1000, 1), ALL);
+    assert_eq!(message(1001, 1), SECOND);
+    assert_eq!(message(1000, 2), SECOND, "it is not seen");
+    let sound = |x: i32, height: i32| {
+        cast_in_quake_world(&format!(
+            "e = spawn(); setorigin(e, '{x} 0 {height}'); sound(e, 3, \"misc/a.wav\", 1, 1);"
+        ))
+    };
+    assert_eq!(sound(1000, 0), ALL);
+    let call = "WriteString(4, \"a mark\"); multicast('1000 0 0', 1);";
+    assert_eq!(cast_in_quake_world(call), SECOND);
 }

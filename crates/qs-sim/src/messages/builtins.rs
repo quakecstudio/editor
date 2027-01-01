@@ -215,7 +215,7 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
-    /// `SV_StartSound` for a sound that the server itself starts (NET-5.4).
+    /// `SV_StartSound` for a sound that the server itself starts (NET-5.2).
     pub(crate) fn start_sound(&mut self, sound: &SoundStart) -> Result<(), RunError> {
         if self.server.builtins.engine().profile.starts_as_fte() {
             return self.start_sound_fte(sound);

@@ -218,7 +218,7 @@ pub(crate) fn compile_hexen2_as(defs: SystemDefs, crc: i32, source: &str) -> Vec
 const PROGS_CRC_OFFSET: usize = 4;
 
 /// How many sounds that no program precached the server has started, whose names end in `sample`: the
-/// console names each (NET-5.4, FTEBI-23.1).
+/// console names each (NET-5.2, FTEBI-23.1).
 pub(crate) fn unlisted(run: &Running, sample: &str) -> usize {
     let out = String::from_utf8_lossy(&run.world.server.console_out);
     out.matches(&format!("{sample} not precach")).count()

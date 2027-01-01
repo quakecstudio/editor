@@ -270,6 +270,9 @@ to `PF_WriteEntity`; `WinQuake/sv_main.c`, `SV_StartSound`, `SV_StartParticle`;
   BUILTIN-11.4, BUILTIN-12.3 to BUILTIN-12.5, BUILTIN-12.7, BUILTIN-12.8 and BUILTIN-13.1 to
   BUILTIN-13.2. `qs-sim` writes them into the buffers of NET-1.2 beside the mock engine's
   byte counts (DIFF-6.5), and the bytes it holds equal the counts the mock keeps.
+- **NET-5.2** The server starts some sounds itself: a splash (PHYS-4.4) and a hard landing (PHYS-5.1). Each goes to
+  the clients as one that the program starts with `sound`, on channel 0, at volume 255 and with attenuation 1. A sound
+  that is not in the list is not sent, and the console says so.
 
 ## NET-6 FitzQuake's 666 and RMQ's 999
 

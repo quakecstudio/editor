@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the clients of a program under FTE hear (FTEBI-26), and the sounds that the server itself
-//! starts in each engine (NET-5.4).
+//! starts in each engine (NET-5.2).
 
 use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 
@@ -9,6 +9,7 @@ use super::engine::two_rooms;
 use super::fte_messages::{ALL, FIRST, NONE, SECOND, Setup, calling, who};
 use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::{P, PLAYER_SIZE, Running, entity, ledge, quake_on, running_with};
+use crate::protocol::ProtocolVersion;
 use crate::world::quakeworld::tests::{
     REPLY_FRAMES, checked_models, first, frames, quake_world_progs_with, settled_on, sign_on,
 };
@@ -19,6 +20,7 @@ const SOUNDS: &str = "void(entity e, float channel, string name, float volume, f
     optional float pitch, optional float flags, optional float offset) sound_ = #8;\n\
     void(vector where, string name, float volume, float fades, optional float pitch) \
     pointsound = #483;\n\
+    void(vector where, float set) multicast = #82;\n\
     void(entity e, float channel) stopsound = #0;\n\
     void(entity e, string name) ex_localsound = #0;\n\
     float(string name, optional float query) soundindex = #0:getsoundindex;\n\
@@ -152,6 +154,31 @@ fn a_sound_reaches_those_it_is_for() {
     assert_eq!(heard(call, 2, &[]), FIRST);
 }
 
+// spec FTEBI-26.3: what may be lost has no room after a full datagram, and a sound that says so, or a
+// setting, or the client, is not lost
+#[test]
+fn a_sound_may_be_lost() {
+    let heard = |sound: &str, settings: &[(&str, &str)]| {
+        let calls = format!(
+            "float n; for (n = 0; n < 255; n++) WriteLong(4, 7); multicast('0 0 0', 0); {sound}"
+        );
+        let setup = Setup {
+            more: SOUNDS,
+            protocol: ProtocolVersion::NetQuake,
+            settings,
+            ..calling(&calls)
+        };
+        who(&setup.sent(), &[19, 0, 1])
+    };
+    let plain = "sound_(second, 3, \"misc/a.wav\", 1, 1);";
+    assert_eq!(heard(plain, &[]), NONE);
+    assert_eq!(heard(plain, &[("sv_reliable_sound", "1")]), ALL);
+    let asks = "sound_(second, 3, \"misc/a.wav\", 1, 1, 100, 1);";
+    assert_eq!(heard(asks, &[]), ALL);
+    let of_brush = format!("second.solid = 4; {plain}");
+    assert_eq!(heard(&of_brush, &[]), ALL);
+}
+
 // spec FTEBI-23.1: a sound that is not in the list is added to it, and told before it is heard
 #[test]
 fn a_sound_named_late_is_added() {
@@ -232,7 +259,7 @@ fn holds(sent: &[u8], bytes: &[u8]) -> bool {
     sent.windows(bytes.len()).any(|window| window == bytes)
 }
 
-// spec NET-5.4: the clients hear a sound that the server itself starts
+// spec NET-5.2: the clients hear a sound that the server itself starts
 #[test]
 fn a_client_hears_the_servers_own_sounds() {
     let thing = entity("thing", "50 0 100", "");
@@ -253,7 +280,7 @@ fn a_client_hears_the_servers_own_sounds() {
     }
 }
 
-// spec NET-5.4: a client of QuakeWorld hears it too
+// spec NET-5.2: a client of QuakeWorld hears it too
 #[test]
 fn a_client_of_quakeworld_hears_the_servers_own_sounds() {
     let bytes = quake_world_progs_with(
