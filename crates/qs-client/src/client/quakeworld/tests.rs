@@ -332,6 +332,18 @@ fn a_gunshot_has_a_count_in_quakeworld() {
     }
 }
 
+// spec FTEBI-27.5: Quake's own particles, for which QuakeWorld has no message
+#[test]
+fn quakes_particles_are_shown_in_quakeworld() {
+    let mut client = signed_on().on_fteqw_server();
+    let mut shown = Msg::default().byte(18);
+    for byte in [8, 0, 16, 0, 24, 0, 16, 0, 0, 3, 73] {
+        shown = shown.byte(byte);
+    }
+    read(&mut client, 0.0, shown).unwrap();
+    assert_eq!(client.particles().active().len(), 3);
+}
+
 // spec FTEBI-30.9: a model added late is one that the client finds by its name, as nails are
 #[test]
 fn a_late_model_is_found_by_its_name() {

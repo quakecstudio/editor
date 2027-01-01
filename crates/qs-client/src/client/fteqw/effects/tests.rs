@@ -19,6 +19,7 @@ use crate::scene::SceneEntity;
 use crate::{Client, Event, ExplosionSprite, MissionPacks, ParseError, SoundRef};
 
 const TIME: i32 = 7;
+const PARTICLES: i32 = 18;
 const TEMP_ENTITY: i32 = 23;
 const SET_VIEW: i32 = 5;
 const SIZED: i32 = 91;
@@ -555,6 +556,43 @@ fn a_light_loses_its_colors() {
     let [red, green, blue] = lights.first().unwrap().color;
     assert!((red - 3.9).abs() < 1e-3, "{red}");
     assert_eq!([green, blue], [0.0, 0.5]);
+
+    // A color that does not fade stays, even one that darkens.
+    let mut client = at_one();
+    client.set_effect_settings(EffectSettings {
+        explosion_color: Vec3::splat(-1.0),
+        explosion_fade: Vec3::new(1.0, 0.0, 0.0),
+        ..EffectSettings::default()
+    });
+    show(&mut client, 3, &[]);
+    play(&mut client, 1.1, |_| {}).unwrap();
+    let lights = client.scene().lights;
+    assert_eq!(lights.first().unwrap().color, [0.0, -1.0, -1.0]);
+}
+
+// spec FTEBI-27.5: Quake's own particles, by their place, direction, count and color
+#[test]
+fn the_particles_of_quake_are_shown() {
+    for (count, shown) in [(3, 3), (255, 1024)] {
+        let mut client = at_one();
+        play(&mut client, 1.0, |message| {
+            message.write_byte(PARTICLES);
+            write_place(message, PLACE);
+            message.write_bytes(&[16, 32, 0, count, 73]);
+        })
+        .unwrap();
+        let scene = client.scene().particles;
+        assert_eq!(scene.len(), shown, "{count}");
+        let active = client.particles().active();
+        for (particle, seen) in active.iter().zip(&scene) {
+            assert_eq!(particle.origin, seen.origin);
+            assert_eq!(particle.color, i32::from(seen.color));
+        }
+        if count < 255 {
+            assert_eq!(active[0].velocity, Vec3::new(15.0, 30.0, 0.0));
+            assert_eq!(active[0].color, 72);
+        }
+    }
 }
 
 // spec FTENET-11.1: a muzzle flash is a light ahead of its place
@@ -645,7 +683,7 @@ fn particles_of_hexen2_are_read() {
         let mut client = in_a_level();
         let events = play(&mut client, 1.0, |message| {
             message.write_byte(cmd);
-            message.write_bytes(&vec![1; length]);
+            message.write_bytes(&vec![200; length]);
             message.write_bytes(&late_name(6, "progs/t.mdl"));
         });
         assert_eq!(events, Ok(vec![Event::PrecacheModel]), "{cmd}");

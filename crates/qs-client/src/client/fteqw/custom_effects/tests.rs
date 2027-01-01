@@ -6,11 +6,16 @@
 )]
 
 use qs_sim::Message;
+use qs_sim::protocol::fteqw::EffectStyle;
 use qs_units::Vec3;
 
+use super::{Looks, Showing, draw};
 use crate::client::fteqw::effects::tests::{EffectModels, PLACE, at_one, play, write_place};
 use crate::client::fteqw::tests::{QUAKE, late_name};
 use crate::fitz_tests::{NoRandom, serverinfo};
+use crate::models::Random;
+use crate::particles::classic::Classic;
+use crate::scene::EntitySlot;
 use crate::{Client, Event, ParseError};
 
 const CUSTOM: i32 = 67;
@@ -99,7 +104,7 @@ fn an_effect_is_shown_as_it_looks() {
 fn an_effect_has_a_light() {
     let mut client = at_one();
     play(&mut client, 1.0, |message| {
-        let looks = [1, 2, 3, 40, 255, 51, 0, 50, 16, 64, 0, 0];
+        let looks = [1, 2, 3, 40, 255, 51, 0, 50, 32, 64, 0, 0];
         write_looks(message, 7, STAINS | GLOWS | FADES, "smoke", &looks);
         write_showing(message, 7, &[PLACE], &[]);
     })
@@ -111,8 +116,8 @@ fn an_effect_has_a_light() {
     play(&mut client, 1.5, |_| {}).unwrap();
     let lights = client.scene().lights;
     let light = lights.first().unwrap();
-    assert_eq!((light.radius, light.color), (180.0, [0.5, 0.2, 0.0]));
-    play(&mut client, 2.5, |_| {}).unwrap();
+    assert_eq!((light.radius, light.color), (190.0, [0.5, 0.2, 0.0]));
+    play(&mut client, 3.5, |_| {}).unwrap();
     assert_eq!(client.scene().lights, []);
 }
 
@@ -174,18 +179,62 @@ fn an_effect_stays_until_it_is_taken_away() {
 #[test]
 fn a_demo_has_the_effects_that_stay() {
     let mut client = with_two_that_stay();
+    // Entity 5 has a second one.
     play(&mut client, 1.0, |message| {
-        write_showing(message, 7, &[], &[5, 128]);
-        write_showing(message, 7, &[], &[6, 0]);
+        write_showing(message, 7, &[], &[5, 0]);
         write_place(message, END);
     })
     .unwrap();
-    let state = client.demo_state();
-    let mut player = client.for_same_server();
-    for packet in [serverinfo(QUAKE), state] {
-        player
-            .frame(0.0, &[packet], &mut EffectModels, &mut NoRandom)
-            .unwrap();
+    let demo = |client: &Client| {
+        let mut player = client.for_same_server();
+        for packet in [serverinfo(QUAKE), client.demo_state()] {
+            player
+                .frame(0.0, &[packet], &mut EffectModels, &mut NoRandom)
+                .unwrap();
+        }
+        added(&mut player, &[2.0])
+    };
+    assert_eq!(demo(&client), [60]);
+    play(&mut client, 1.0, |message| {
+        write_showing(message, 7, &[], &[5, 128]);
+    })
+    .unwrap();
+    assert_eq!(demo(&client), [20]);
+}
+
+/// `rand ()` that is always this.
+struct Always(i32);
+
+impl Random for Always {
+    fn rand(&mut self) -> i32 {
+        self.0
     }
-    assert_eq!(added(&mut player, &[2.0]), [40]);
+}
+
+// spec FTENET-8.2: each burst of a beam with a direction is in the box between its places
+#[test]
+fn the_bursts_of_a_beam_are_between_its_places() {
+    for (number, along) in [(0, 0.0), (0x1_3fff, 16383.0 / 32767.0), (0x7fff, 1.0)] {
+        let drawn = draw(&mut Always(number));
+        assert_eq!(drawn.to_bits(), f32::to_bits(along), "{number}");
+    }
+    let mut client = at_one();
+    let looks = Looks {
+        style: EffectStyle::from_bits(BEAM | DIRECTION),
+        effect: Classic::named(b"te_qwblood"),
+        light: None,
+    };
+    let showing = Showing {
+        kind: 7,
+        entity: EntitySlot::NONE,
+        place: PLACE,
+        end: END,
+        direction: Vec3::ZERO,
+        count: 1,
+    };
+    client.show_custom(looks, showing, &mut Always(0x7fff));
+    // Each particle is 7 units from the middle of its burst too.
+    for particle in client.particles().active() {
+        assert_eq!(particle.origin, END + Vec3::splat(7.0));
+    }
 }

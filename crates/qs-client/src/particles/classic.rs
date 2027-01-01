@@ -278,3 +278,6 @@ impl Particles {
         particle
     }
 }
+
+#[cfg(test)]
+mod tests;

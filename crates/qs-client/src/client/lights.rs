@@ -77,7 +77,7 @@ impl Lights {
             }
             dl.radius = (dl.radius - time * dl.decay).max(0.0);
             for (part, fade) in dl.color.iter_mut().zip(dl.fade) {
-                if fade > 0.0 {
+                if fade != 0.0 {
                     *part = (*part - time * fade).max(0.0);
                 }
             }
