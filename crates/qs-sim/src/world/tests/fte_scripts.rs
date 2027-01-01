@@ -308,3 +308,16 @@ fn quakes_engine_has_none_of_the_commands() {
     assert_eq!(printed, "Unknown command \"set\"\n");
     assert_eq!(console(&mut run, "exec go\n"), "execing go\none\n");
 }
+
+// spec FTEBI-10.2: a line of the console has 80 words, `MAX_ARGS`, and what is after them is dropped
+#[test]
+fn a_line_has_eighty_words() {
+    let mut run = game(&[]);
+    console(&mut run, "set near 1\nset far 1\nset near 2\nset far 2\n");
+    let names = "x ".repeat(78);
+    console(&mut run, &format!("cvarreset {names}near far\n"));
+    assert_eq!(
+        (setting(&run, "near"), setting(&run, "far")),
+        ("1".into(), "2".into())
+    );
+}

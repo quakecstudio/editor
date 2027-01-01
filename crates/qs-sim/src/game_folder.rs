@@ -168,11 +168,7 @@ impl System for GameFolder {
         let name = core::str::from_utf8(package).ok();
         let other = name.and_then(|name| self.files.other_package(name));
         let listed = other.as_ref().map_or_default(Self::listed);
-        let files = listed.into_iter().map(|(file, _)| GameFile {
-            package: package.to_vec(),
-            ..file
-        });
-        files.collect()
+        listed.into_iter().map(|(file, _)| file).collect()
     }
 
     fn write(&self, name: &[u8], bytes: &[u8]) -> Result<(), Refused> {

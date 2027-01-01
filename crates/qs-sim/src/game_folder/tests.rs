@@ -71,6 +71,8 @@ fn hidden_files_are_listed_and_read() {
     let other = game.other_package(b"other/");
     let file = other.iter().find(|file| file.name == b"c.txt").unwrap();
     assert_eq!(file.package, b"other/");
+    let read = text(game.read_listed(file));
+    assert_eq!(read.as_deref(), Some("not searched"));
     assert!(game.other_package(b"none").is_empty());
     assert!(game.other_package(b"\xff").is_empty());
 }
