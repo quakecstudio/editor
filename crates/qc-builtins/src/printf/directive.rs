@@ -16,7 +16,7 @@ use crate::DECIMAL;
 /// The longest precision written out. A longer one only adds digits past the buffer, or
 /// zeros that `%g` strips, since a double's exact decimal has fewer than 1100 digits after
 /// its point. It is also the most that Rust's own formatting takes.
-const MAX_PRECISION: usize = 65535;
+pub(super) const MAX_PRECISION: usize = 65535;
 
 /// `%p`'s width when none is given, eight hexadecimal digits (BUILTIN-18.8).
 const POINTER_WIDTH: i64 = 8;

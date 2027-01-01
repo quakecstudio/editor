@@ -107,6 +107,14 @@ void() among = {
 	number("from three", 1 / bound(below, zero, 1)); number("and above", 1 / bound(-1, zero, below));
 };
 
+void() signs = {
+	local entity old;
+	place("a top", vectoangles('1 2 3', '3 1 -2')); makevectors('10 20 30'); rotatevectorsbyangle('40 50 60'); place("forward", v_forward); place("up", v_up);
+	old = self; self = spawn();
+	self.gravitydir = '1 2 3'; self.angles = '10 40 20'; self.ideal_yaw = 90; self.yaw_speed = 20; changeyaw(); place("turned", self.angles);
+	self = old;
+};
+
 void() turned = {
 	number("anglemod", anglemod(725.5)); number("below 0", anglemod(-10.25)); number("a turn", anglemod(360)); number("no turn", anglemod(0));
 	number("anglesub", anglesub(10, 350)); number("backwards", anglesub(350, 10)); number("half", anglesub(180, 0)); number("half below", anglesub(0, 180));
@@ -156,4 +164,6 @@ void() entities = {
 	self = old;
 };
 
-void() test = { written(); read(); parts(); among(); turned(); entities(); };
+void() test = { written(); read(); parts(); among(); turned();
+	cvar_set("r_meshroll", "-1"); signs(); cvar_set("r_meshpitch", "1"); signs(); cvar_set("r_meshroll", "5"); signs(); cvar_set("r_meshpitch", "0"); signs(); cvar_set("r_meshpitch", "-1"); cvar_set("r_meshroll", "1");
+	 entities(); };

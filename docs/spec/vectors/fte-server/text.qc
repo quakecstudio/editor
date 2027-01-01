@@ -124,7 +124,8 @@ void() marked = {
 	bytes("past 16 bits", strdecolorize("^{1f600}"));
 	bytes("not a character", strdecolorize("^{110000}")); bytes("UTF-8", strdecolorize(chr2str(0xc3, 0xa9))); bytes("no UTF-8", strdecolorize(chr2str(97, 0xe9, 98, 0xc3, 0xa9)));
 	bytes("in UTF-8", strdecolorize("^`u8:a`=b")); bytes("KOI8", strdecolorize(strcat("=`k8:", chr2str(0xc1, 0xb3, 0x61, 0x33), "`=b")));
-	bytes("first byte", strdecolorize(chr2str(1, 97)));
+	bytes("first byte", strdecolorize(chr2str(1, 97))); bytes("a first 3", strdecolorize(chr2str(3, 97)));
+	cvar_set("dpcompat_console", "1"); bytes("for DarkPlaces", strdecolorize(chr2str(3, 97))); cvar_set("dpcompat_console", "0");
 	text("digits of any kind", strdecolorize("^U004A^U041g^U003z")); text("no part", strdecolorize("a=`b^`c=`k8")); bytes("the last character", strdecolorize("^{10ffff}"));
 	bytes("past a part's step", strdecolorize(strcat("^`u8:", strpad(31, "a"), chr2str(0xc3, 0xa9))));
 	number("a long part", strlennocol(strcat("^`u8:", strpad(1500, "a")))); number("cut in a part", strlennocol(strcat("^`u8:", strpad(991, "a"), chr2str(0xc3, 0xa9), "b")));

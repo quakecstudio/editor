@@ -63,6 +63,7 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
   is not 0 the message is printed instead, the call gives 0, and the program goes on.
 - **FTEBI-2.5** `dprint` prints only when the setting `developer` is not 0.
 - **FTEBI-2.6** One print writes at most 4094 bytes. The rest of the text is lost, its line end included.
+  FTE's `coredump` writes the entities to a file. Here it prints them, each line by itself, so none is lost.
 
 ## FTEBI-3 Text
 
@@ -79,7 +80,8 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
   when the text is Quake's. Their result is cut at 8191 bytes, where FTE writes past the end of its buffer.
 - **FTEBI-3.4** `strlennocol` counts the characters that show, and `strdecolorize` gives them. What marks a colour, a
   link or a style, such as `^1`, `^x123`, `^&12`, `^m` and `^[`, does not show. `^^` shows one `^`. Marks
-  that start with `&` count while the setting `ezcompat_markup` is not 0.
+  that start with `&` count while the setting `ezcompat_markup` is not 0. A first byte of 1 or 2 does not show, nor does
+  one of 3 while `dpcompat_console` is not 0.
 - **FTEBI-3.5** `strncmp` with offsets starts in its first string at the first offset. It does not read the second
   offset of its second string, but `strncasecmp` does.
 - **FTEBI-3.6** `strpad` puts spaces after the text until it is as wide as the number, or before it for a number below
@@ -118,7 +120,8 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
 - **FTEBI-5.1** `anglemod` adds or takes 360 until the angle is at least 0 and below 360. It does not round the angle.
 - **FTEBI-5.2** `anglesub` gives the first angle less the second, from -180 to 180.
 - **FTEBI-5.3** `vectoangles` gives whole precision, where id's gives whole degrees. With a second vector it also gives
-  the roll that points the top along that vector.
+  the roll that points the top along that vector. The settings `r_meshpitch` and `r_meshroll` say which way pitch and
+  roll go. They are -1 and 1, and Hexen II's roll is -1. The turns of FTEBI-5.5 and FTEBI-5.6 follow them too.
 - **FTEBI-5.4** `vectorvectors` gives the direction itself as `v_forward`, a level `v_right` and the `v_up` at right
   angles to both. For a direction straight up or down `v_right` is `'0 -1 0'`.
 - **FTEBI-5.5** `rotatevectorsbyangle` and `rotatevectorsbyvectors` turn `v_forward`, `v_right` and `v_up` as they are.

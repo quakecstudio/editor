@@ -342,7 +342,13 @@ impl Call<'_, '_, '_> {
             0 => Ampersands::Text,
             _ => Ampersands::Marks,
         };
-        Ok(shown_text(&text, GLYPHS, encoding, ampersands))
+        Ok(shown_text(
+            &text,
+            GLYPHS,
+            encoding,
+            ampersands,
+            self.engine.escapes(),
+        ))
     }
 
     fn strlennocol(&mut self) -> Outcome {

@@ -10,7 +10,7 @@
 use qc_types::PROGS_VECTOR_SLOTS;
 use std::fmt::Write as _;
 
-use super::directive::{Directive, Flags, Kind, Reader};
+use super::directive::{Directive, Flags, Kind, MAX_PRECISION, Reader};
 use super::{Aligned, Args, Out, Side};
 use crate::BuiltinError;
 
@@ -208,7 +208,11 @@ impl Directive {
                     Kind::Integer => i64::from(int_arg(&*args, first, self.arg)),
                 };
                 let [a, b, c, d, ..] = value.to_le_bytes();
-                let text = args.character(u32::from_le_bytes([a, b, c, d]));
+                let text = if self.flags.alternate {
+                    vec![a]
+                } else {
+                    args.character(u32::from_le_bytes([a, b, c, d]))
+                };
                 self.character(args, &text)
             }
             b's' => {
@@ -365,6 +369,8 @@ impl Flags {
     }
     /// `%f`: the value rounded to `precision` places, a point kept with `#`.
     fn fixed(self, value: f64, precision: usize) -> String {
+        // `%g` asks for more places than it has digits when the value is below 0.1.
+        let precision = precision.min(MAX_PRECISION);
         let mut text = format!("{value:.precision$}");
         if precision == 0 && self.alternate {
             text.push('.');

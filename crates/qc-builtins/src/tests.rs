@@ -1696,6 +1696,20 @@ mod bodies {
         assert!(least > 10.0 && least < 11.0 && most > 19.0 && most < 20.0);
     }
 
+    // spec BUILTIN-16.5: `coredump` prints every edict, though one print is cut (FTEBI-2.6)
+    #[test]
+    fn ftes_coredump_prints_every_edict() {
+        const EDICTS: usize = 400;
+        let mut f = Fixture::under(super::fteqw(), 28, 0, vec![0], 0);
+        for _ in 0..EDICTS {
+            _ = f.machine.edicts_mut().alloc(1.0).unwrap();
+        }
+        f.run_ok(ServerState::Active);
+        let printed = f.printed();
+        assert!(printed.len() > 4094);
+        assert_eq!(printed.matches("EDICT ").count(), EDICTS + 1);
+    }
+
     // spec FTEBI-4.7: one number is the most that `random` goes to
     #[test]
     fn ftes_random_goes_up_to_a_number() {

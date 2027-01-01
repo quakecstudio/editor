@@ -562,7 +562,7 @@ type Settings = &'static [(&'static str, &'static str)];
 
 /// The settings that FTE's host has whatever the game, which its console, its choice of a program
 /// (FTEBI-53.2, FTEBI-53.6) and its builtins (FTEBI-3, FTEBI-4, FTEBI-10) read.
-const FTE_SETTINGS: [(&str, &str); 9] = [
+const FTE_SETTINGS: [(&str, &str); 11] = [
     ("cl_warncmd", "1"),
     ("com_parseutf8", "1"),
     ("dpcompat_console", "0"),
@@ -570,6 +570,8 @@ const FTE_SETTINGS: [(&str, &str); 9] = [
     ("ezcompat_markup", "1"),
     ("pr_brokenfloatconvert", "0"),
     ("pr_tempstringsize", "4096"),
+    ("r_meshpitch", "-1"),
+    ("r_meshroll", "1"),
     ("sv_progs", ""),
     ("utf8_enable", "0"),
 ];

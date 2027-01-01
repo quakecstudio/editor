@@ -11,6 +11,7 @@ use qs_bytes::unicode::{
     Decoded, Encoding, LAST, Markup, QUAKE, REPLACEMENT, unicode_encode, utf8_decode, utf8_encode,
 };
 
+use super::parse::Escapes;
 use super::text::LONGEST_RESULT;
 
 /// `CON_CHARMASK`: the bits of a character in a `conchar_t`.
@@ -59,6 +60,8 @@ struct Reader<'a> {
     room: usize,
     encoding: Encoding,
     ampersands: Ampersands,
+    /// `dpcompat_console`, under which a first byte of 3 gives a colour too.
+    escapes: Escapes,
 }
 
 /// Ends the line: there is no more room.
@@ -72,10 +75,11 @@ pub(crate) fn shown_text(
     glyphs: usize,
     encoding: Encoding,
     ampersands: Ampersands,
+    escapes: Escapes,
 ) -> Vec<u8> {
     let mut room = LONGEST_RESULT.saturating_sub(1);
     let mut out = Vec::new();
-    for character in characters(text, glyphs, encoding, ampersands).0 {
+    for character in characters(text, glyphs, encoding, ampersands, escapes).0 {
         if character.seen == Seen::Hidden {
             continue;
         }
@@ -95,17 +99,19 @@ fn characters(
     room: usize,
     encoding: Encoding,
     ampersands: Ampersands,
+    escapes: Escapes,
 ) -> (Vec<Character>, usize) {
     let mut reader = Reader {
-        // A first byte of 1 or 2 only gives the line its colour.
-        rest: match text {
-            [1 | 2, rest @ ..] => rest,
-            text => text,
+        // A first byte of 1 or 2 only gives the line its colour, and for DarkPlaces one of 3.
+        rest: match (text, escapes) {
+            ([1 | 2, rest @ ..], _) | ([3, rest @ ..], Escapes::DarkPlaces) => rest,
+            (text, _) => text,
         },
         out: Vec::new(),
         room,
         encoding,
         ampersands,
+        escapes,
     };
     let _full = reader.read();
     (reader.out, room.saturating_sub(reader.room))
@@ -159,7 +165,13 @@ impl Reader<'_> {
             }
             // FTE gives the room that it counts in glyphs as bytes, and a glyph has four.
             let room = self.room.wrapping_shr(2);
-            let (read, glyphs) = characters(&text, room, Encoding::Utf8Forced, self.ampersands);
+            let (read, glyphs) = characters(
+                &text,
+                room,
+                Encoding::Utf8Forced,
+                self.ampersands,
+                self.escapes,
+            );
             self.room = self.room.saturating_sub(glyphs);
             self.out.extend(read);
             if self.rest.starts_with(b"`=") {
@@ -338,12 +350,13 @@ fn koi8(byte: u8) -> u32 {
 mod tests {
     use qs_bytes::unicode::Encoding;
 
-    use super::{Ampersands, shown_text};
+    use super::{Ampersands, Escapes, shown_text};
 
     // spec FTEBI-3.4: a character past 16 bits takes the room of two
     #[test]
     fn a_character_past_16_bits_is_two_glyphs() {
-        let shown = |text: &[u8]| shown_text(text, 4, Encoding::Utf8, Ampersands::Marks);
+        let shown =
+            |text: &[u8]| shown_text(text, 4, Encoding::Utf8, Ampersands::Marks, Escapes::None);
         assert_eq!(shown(b"abcd"), b"abc");
         assert_eq!(shown(b"^{1f600}ab"), "\u{1f600}a".as_bytes());
         assert_eq!(shown(b"^{ffff}ab"), "\u{ffff}ab".as_bytes());

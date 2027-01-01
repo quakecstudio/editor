@@ -44,6 +44,31 @@ pub(crate) fn negate(v: Vector) -> Vector {
     v.map(|part| -part)
 }
 
+/// `r_meshpitch` and `r_meshroll`: which way a model's pitch and roll go, each 1 or -1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MeshSigns {
+    pitch: f32,
+    roll: f32,
+}
+
+impl MeshSigns {
+    /// As FTEQW starts for every game but Hexen II, which sets `r_meshroll` to -1.
+    pub(crate) const QUAKE: Self = Self {
+        pitch: -1.0,
+        roll: 1.0,
+    };
+
+    /// The signs that the settings' values ask for, `r_meshpitch_callback`. A setting that there is
+    /// none of is as in [`Self::QUAKE`].
+    pub(crate) fn from_settings(pitch: Option<f32>, roll: Option<f32>) -> Self {
+        let sign = |value: f32| if value <= 0.0 { -1.0 } else { 1.0 };
+        Self {
+            pitch: pitch.map_or(Self::QUAKE.pitch, sign),
+            roll: roll.map_or(Self::QUAKE.roll, sign),
+        }
+    }
+}
+
 /// Three directions at right angles: forward, left and up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Axes(pub(crate) [Vector; 3]);
@@ -68,8 +93,9 @@ impl Axes {
     /// The axes a thing with these mesh angles has, `AngleVectorsMesh` with its right turned to
     /// its left.
     #[must_use]
-    pub(crate) fn of_mesh_angles(angles: Vector) -> Self {
-        Self::of_angles([-angles[0], angles[1], angles[2]])
+    pub(crate) fn of_mesh_angles(angles: Vector, signs: MeshSigns) -> Self {
+        let [pitch, yaw, roll] = angles;
+        Self::of_angles([pitch * signs.pitch, yaw, roll * signs.roll])
     }
 
     /// The axes of a view with these angles.
@@ -99,15 +125,23 @@ impl Axes {
 
     /// The mesh angles of the axes.
     #[must_use]
-    pub(crate) fn mesh_angles(self) -> Vector {
-        vector_angles(self.0[0], Some(self.0[2]))
+    pub(crate) fn mesh_angles(self, signs: MeshSigns) -> Vector {
+        vector_angles(self.0[0], Some(self.0[2]), signs)
     }
 
     /// `World_changeyaw` for an entity that falls along these axes: its new angles, and its new yaw
     /// as it stands.
     #[must_use]
-    pub(crate) fn change_yaw(self, angles: Vector, ideal: f32, speed: f32) -> (Vector, f32) {
-        let seen = Self::of_mesh_angles(angles).seen_from(self).mesh_angles();
+    pub(crate) fn change_yaw(
+        self,
+        angles: Vector,
+        ideal: f32,
+        speed: f32,
+        signs: MeshSigns,
+    ) -> (Vector, f32) {
+        let seen = Self::of_mesh_angles(angles, signs)
+            .seen_from(self)
+            .mesh_angles(signs);
         let mut turned = ideal - anglemod(seen[1]);
         if turned > HALF_TURN {
             turned -= TURN;
@@ -116,7 +150,7 @@ impl Axes {
         }
         let yaw = anglemod(seen[1] + at_most(turned, speed));
         let turned = Self::of_angles([0.0, yaw, 0.0]).within(self);
-        (turned.mesh_angles().map(anglemod), yaw)
+        (turned.mesh_angles(signs).map(anglemod), yaw)
     }
 }
 
@@ -155,10 +189,9 @@ pub(crate) fn vector_vectors(forward: Vector) -> (Vector, Vector) {
 /// `VectorAngles` with `meshpitch`: the mesh angles of something that faces `forward`, its top
 /// towards `up` (FTEBI-5.3).
 #[must_use]
-pub(crate) fn vector_angles(forward: Vector, up: Option<Vector>) -> Vector {
-    // `r_meshpitch` is -1 and `r_meshroll` 1.
+pub(crate) fn vector_angles(forward: Vector, up: Option<Vector>, signs: MeshSigns) -> Vector {
     let [pitch, yaw, roll] = direction_angles(forward, up);
-    [-pitch, yaw, roll].map(whole_turn)
+    [pitch * signs.pitch, yaw, roll * signs.roll].map(whole_turn)
 }
 
 /// A negative angle as the one a turn above it.
@@ -220,7 +253,7 @@ fn at_most(turned: f32, speed: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axes, perpendicular};
+    use super::{Axes, MeshSigns, perpendicular};
 
     // spec FTEBI-5.6: half a turn is made the way it is counted, and a speed below 0 turns away
     #[test]
@@ -230,7 +263,7 @@ mod tests {
             (180.0, 0.0, 20.0, 160.0),
             (0.0, 0.0, -5.0, 5.0),
         ] {
-            let (_, yaw) = Axes::WORLD.change_yaw([0.0, from, 0.0], ideal, speed);
+            let (_, yaw) = Axes::WORLD.change_yaw([0.0, from, 0.0], ideal, speed, MeshSigns::QUAKE);
             assert!((yaw - expected).abs() < 0.01, "{from} to {ideal}: {yaw}");
         }
     }

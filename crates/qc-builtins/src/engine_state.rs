@@ -325,6 +325,14 @@ impl EngineState {
             .extend_from_slice(text.get(..most).unwrap_or(text));
     }
 
+    /// Prints a text that the engine writes a piece at a time, as `ED_Print` does an edict's fields:
+    /// each line is a print of its own.
+    pub fn print_lines(&mut self, text: &[u8]) {
+        for line in text.split_inclusive(|byte| *byte == b'\n') {
+            self.print(line);
+        }
+    }
+
     /// `Con_DPrintf`: [`Self::print`] when the setting `developer` is not 0.
     pub fn print_for_developer(&mut self, text: impl AsRef<[u8]>) {
         if self.is_developer() {

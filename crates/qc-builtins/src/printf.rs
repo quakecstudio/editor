@@ -308,6 +308,11 @@ mod tests {
         let long: &'static str = Box::leak(long.into_boxed_str());
         assert_eq!(print("%s", &[S(long)]).len(), 1023);
         assert_eq!(print("%2000d", &[F(1.0)]).len(), 1023);
+        // The digits of a number below 0.1 start later, and its places are still no more than Rust takes.
+        for format in ["%.65535g", "%.99999g"] {
+            assert!(print(format, &[F(0.01)]).starts_with("0.0099999997"));
+            assert!(print(format, &[F(0.000_123)]).starts_with("0.000123"));
+        }
         // A directive that has no room left is not looked at.
         assert_eq!(print("%2000d%s", &[F(1.0), Arg::Bad]).len(), 1023);
     }

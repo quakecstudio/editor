@@ -21,7 +21,9 @@ use crate::dispatch::engine_vars::{
 };
 use crate::error::BuiltinError;
 use crate::fte::text::{ftos, stoh, stov, vtos};
-use crate::fte::vectors::{Axes, Vector, cross, dot, negate, turn, vector_angles, vector_vectors};
+use crate::fte::vectors::{
+    Axes, MeshSigns, Vector, cross, dot, negate, turn, vector_angles, vector_vectors,
+};
 use crate::fte::{FteError, Function};
 use crate::math;
 use crate::userinfo::atoi;
@@ -333,6 +335,12 @@ impl Call<'_, '_, '_> {
         self.return_vector(vector)
     }
 
+    /// `r_meshpitch` and `r_meshroll`.
+    fn mesh_signs(&self) -> MeshSigns {
+        let value = |name: &str| self.engine.cvars.value(name);
+        MeshSigns::from_settings(value("r_meshpitch"), value("r_meshroll"))
+    }
+
     /// The axes entity `number` falls along, when it has a `gravitydir`.
     fn gravity_axes(&mut self, number: EdictNumber) -> Option<Axes> {
         let gravity = self.named_vector(number, b"gravitydir")?;
@@ -345,7 +353,7 @@ impl Call<'_, '_, '_> {
         let ideal = read_field_float(self.context, entity, SysField::IdealYaw)?;
         let speed = read_field_float(self.context, entity, SysField::YawSpeed)?;
         if let Some(axes) = self.gravity_axes(entity) {
-            (angles, _) = axes.change_yaw(angles, ideal, speed);
+            (angles, _) = axes.change_yaw(angles, ideal, speed, self.mesh_signs());
         } else {
             let yaw = math::anglemod(angles[1]);
             #[expect(clippy::float_cmp, reason = "spec FTEBI-5.6: `if (current == ideal)`")]
@@ -393,11 +401,11 @@ impl Call<'_, '_, '_> {
         } else {
             None
         };
-        self.return_vector(vector_angles(forward, up))
+        self.return_vector(vector_angles(forward, up, self.mesh_signs()))
     }
 
     fn rotatevectorsbyangles(&mut self) -> Outcome {
-        let turned = Axes::of_mesh_angles(self.vector(0)?);
+        let turned = Axes::of_mesh_angles(self.vector(0)?, self.mesh_signs());
         self.rotate_view(turned)
     }
 

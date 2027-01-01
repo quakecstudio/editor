@@ -55,6 +55,7 @@ void() quoting = {
 };
 
 void() formatting = {
+	local string s;
 	text("sprintf", sprintf("%d %5.2f %s %%", 3, 1.5, "abc")); text("wide", sprintf("%6s|%-6s|%.2s|%06d|%+d", "abc", "abc", "abc", 42, 42)); text("integers", sprintf("%i %x %#X %o %u", 7i, 255i, 255i, 8i, 7i));
 	text("floats", sprintf("%g %e %G", 0.0001, 12345.678, 100000.0 * 100000.0)); text("vector", sprintf("%v %.1v", '1 2 3', '1.25 2 3')); text("by place", sprintf("%2$s %1$s", "a", "b")); text("star", sprintf("%*d|%-*d", 5, 42, 5, 42));
 	text("a character", sprintf("%c%3c", 65, 66)); text("quoted", sprintf("%S %S", "a b", "a\"b")); text("not given", sprintf("%s %d|", "a"));
@@ -63,7 +64,7 @@ void() formatting = {
 	cvar_set("utf8_enable", "1"); cvar_set("com_parseutf8", "1");
 	number("in characters", call_strlen(sprintf("%4s", chr2str(0xe9, 0x263a)))); number("in bytes", call_strlen(sprintf("%#4s", chr2str(0xe9, 0x263a))));
 	number("cut in characters", call_strlen(sprintf("%.1s", chr2str(0xe9, 0x263a)))); number("a wide character", call_strlen(sprintf("%3c", 0x263a)));
-	number("a cut character", call_strlen(sprintf("%-4s|", chr2str(0xe9)))); text("one byte", sprintf("%#c", 65)); number("quoted characters", call_strlen(sprintf("%6S|", chr2str(0xe9))));
+	number("a cut character", call_strlen(sprintf("%-4s|", chr2str(0xe9)))); text("one byte", sprintf("%#c", 65)); s = sprintf("%#c", 0xe9); cvar_set("utf8_enable", "0"); number("one past ASCII", call_strlen(s)); cvar_set("utf8_enable", "1"); number("quoted characters", call_strlen(sprintf("%6S|", chr2str(0xe9))));
 	cvar_set("utf8_enable", "0");
 };
 

@@ -123,6 +123,8 @@ no UTF-8 97 105 98 67 41
 in UTF-8 97 98
 KOI8 208 176 208 129 97 51 98
 first byte 97
+a first 3 3 97
+for DarkPlaces 97
 digits of any kind [J\xd0\x903]
 no part [a=`b^`c=`k8]
 the last character 244 143 191 191
