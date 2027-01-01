@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_VarString, PR_BIError
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, PR_ValueString, PR_UglyValueString, ED_WriteGlobals, PR_SaveCallStack, ED_ParseEval, ED_ParseEpair, PR_SaveEnt, PR_RestoreEnt, ED_ParseEdict, ED_FindFunction
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qcc_cmdlib.c, QCC_COM_Parse
 
@@ -11,7 +13,7 @@ use std::borrow::Cow;
 
 use qc_edict::EdictNumber;
 use qc_progs::{Def, Progs};
-use qc_types::Slot;
+use qc_types::{Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, double_to_long, float_to_int, int_to_float};
 use qc_vm::{Machine, StringValue};
 use qs_bytes::atof::{atof, strtod};
@@ -19,12 +21,16 @@ use qs_bytes::cursor::Cursor;
 use qs_bytes::integer::{strtoll, strtoull};
 use qs_bytes::stdio::format_f;
 
+use super::FteError;
 use super::state::MapMusic;
 use crate::engine_state::EngineState;
+use crate::error::RuntimeError;
 use crate::music::MusicKey;
 use crate::printf::convert::general;
 use crate::userinfo::atoi;
 
+/// `VARSTRINGLEN`: the text that `PF_VarString` joins, with its ending 0.
+const JOINED_SIZE: usize = 65536 + 8;
 /// `sizeof(line)-2`, how long the text of a string may get.
 const LONGEST_TEXT: usize = 4096 - 2;
 /// `sizeof(string)` in `ED_ParseEval`, for the text of a vector.
@@ -329,6 +335,39 @@ impl Values<'_, '_> {
         };
         self.engine.print(format!("{warning} {value:x}\n"));
         Vec::new()
+    }
+
+    /// `PF_VarString`: the text of the current call's parameters from `first` on, joined
+    /// (FTEBI-3.1).
+    ///
+    /// # Errors
+    ///
+    /// When the program's globals end before a parameter.
+    pub(crate) fn joined(&mut self, first: u16) -> Result<Vec<u8>, RuntimeError> {
+        let argc = u16::try_from(self.machine.argc()).unwrap_or(u16::MAX);
+        if argc.checked_sub(first) == Some(1) {
+            return self.parameter_text(first);
+        }
+        let mut text = Vec::new();
+        for n in first..argc {
+            text.extend(self.parameter_text(n)?);
+            if text.len() >= JOINED_SIZE.saturating_sub(1) {
+                self.engine.print_for_developer(format!(
+                    "VarString (builtin call ending with strings) exceeded maximum string length \
+                     of {JOINED_SIZE} chars"
+                ));
+            }
+            text.truncate(JOINED_SIZE.saturating_sub(1));
+        }
+        Ok(text)
+    }
+
+    /// `PR_GetStringOfs`: the text of parameter `n` of the current call.
+    fn parameter_text(&mut self, n: u16) -> Result<Vec<u8>, RuntimeError> {
+        let slot = ofs_parm(n).ok_or(RuntimeError::NoParameter { number: n })?;
+        let value = self.machine.global(i32::from(slot));
+        let value = value.map_err(|_| RuntimeError::ParameterOutOfRange)?;
+        Ok(self.text_of(value.as_i32()))
     }
 
     /// The fields of the program that have a name, in its order (FTEBI-16.1).
@@ -776,6 +815,53 @@ impl Values<'_, '_> {
 }
 
 impl EngineState {
+    /// `PR_StringToNative`: the text of the string `value` of the program, empty and with a warning
+    /// for a value that names none (FTEVM-5.2).
+    pub fn text_of(&mut self, machine: &mut Machine, progs: &Progs<'_>, value: i32) -> Vec<u8> {
+        self.values(machine, progs).text_of(value)
+    }
+
+    /// `PF_VarString`: the text of the current call's parameters from `first` on, joined
+    /// (FTEBI-3.1).
+    ///
+    /// # Errors
+    ///
+    /// When the program's globals end before a parameter.
+    pub fn joined_text(
+        &mut self,
+        machine: &mut Machine,
+        progs: &Progs<'_>,
+        first: u16,
+    ) -> Result<Vec<u8>, RuntimeError> {
+        self.values(machine, progs).joined(first)
+    }
+
+    fn values<'r, 'p>(
+        &'r mut self,
+        machine: &'r mut Machine,
+        progs: &'r Progs<'p>,
+    ) -> Values<'r, 'p> {
+        Values {
+            machine,
+            progs,
+            engine: self,
+        }
+    }
+
+    /// `PR_BIError` (FTEBI-2.4): `error` ends the program, or for a developer is only printed, and
+    /// the call gives 0.
+    ///
+    /// # Errors
+    ///
+    /// `error` itself, when it ends the program.
+    pub fn refuse(&mut self, error: FteError) -> Result<(), RuntimeError> {
+        if !self.is_developer() {
+            return Err(RuntimeError::Fte(error));
+        }
+        self.print(format!("{error}\n"));
+        Ok(())
+    }
+
     /// `ED_ParseEdict`: sets `entity` from the text after its `{`, and gives the length up to the
     /// `}` and with it, `None` when there is no `}` (FTEBI-16.6). An entity without a pair is a free
     /// one.
@@ -786,11 +872,7 @@ impl EngineState {
         entity: EdictNumber,
         text: &[u8],
     ) -> Option<usize> {
-        let mut values = Values {
-            machine: &mut *machine,
-            progs,
-            engine: self,
-        };
+        let mut values = self.values(&mut *machine, progs);
         match values.read_pairs(entity, text) {
             Pairs::Unfinished => None,
             Pairs::Read { length, has_pair } => {

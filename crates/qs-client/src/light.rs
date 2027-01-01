@@ -20,6 +20,9 @@ use qs_units::{Axis, Vec3};
 /// (REND-5.4): 256 is the light as the map was lit.
 pub type StyleScale<'a> = &'a dyn Fn(u8) -> u32;
 
+/// The same for the red, green and blue of a style, which FTE's server may colour (FTEBI-32.8).
+pub type StyleColors<'a> = &'a dyn Fn(u8) -> [u32; CHANNELS];
+
 /// The scale of every style before any light string is set (REND-5.2).
 pub const UNSET_STYLE_SCALE: u32 = 256;
 
@@ -199,7 +202,7 @@ impl LightColor {
     /// its four nearest samples from `lightdata`, the world's [`Bsp::light_data`], each
     /// style's scaled as `styles` says (REND-13.20).
     #[must_use]
-    pub fn at(bsp: &Bsp<'_>, lightdata: &[u8], styles: StyleScale<'_>, point: Vec3) -> Self {
+    pub fn at(bsp: &Bsp<'_>, lightdata: &[u8], styles: StyleColors<'_>, point: Vec3) -> Self {
         Self::traced(ColorPoint::QuakeSpasm, (bsp, lightdata), styles, point)
     }
 
@@ -211,7 +214,7 @@ impl LightColor {
     pub fn uhexen2_at(
         bsp: &Bsp<'_>,
         lightdata: &[u8],
-        styles: StyleScale<'_>,
+        styles: StyleColors<'_>,
         point: Vec3,
     ) -> Self {
         Self::traced(ColorPoint::Uhexen2, (bsp, lightdata), styles, point)
@@ -221,7 +224,7 @@ impl LightColor {
     fn traced(
         engine: ColorPoint,
         (bsp, lightdata): (&Bsp<'_>, &[u8]),
-        styles: StyleScale<'_>,
+        styles: StyleColors<'_>,
         point: Vec3,
     ) -> Self {
         if lightdata.is_empty() {
@@ -250,7 +253,7 @@ impl LightColor {
     #[must_use]
     pub fn for_model(
         (bsp, lightdata): (&Bsp<'_>, &[u8]),
-        styles: StyleScale<'_>,
+        styles: StyleColors<'_>,
         origin: Vec3,
         top: f32,
     ) -> Self {
@@ -270,7 +273,7 @@ struct ColorTrace<'b, 's> {
     engine: ColorPoint,
     bsp: &'b Bsp<'b>,
     lightdata: &'b [u8],
-    styles: StyleScale<'s>,
+    styles: StyleColors<'s>,
     origin: Vec3,
     maxdist: f32,
     rgb: [f32; CHANNELS],
@@ -384,11 +387,11 @@ impl ColorTrace<'_, '_> {
         let mut sums = [[0_i32; CHANNELS]; CORNERS];
         for map in 0..face.style_count() {
             let style = face.styles.get(map).copied().unwrap_or(NO_STYLE);
-            let scale = style_scale((self.styles)(style));
+            let scales = (self.styles)(style).map(style_scale);
             let first = i32::try_from(map).unwrap_or(i32::MAX).wrapping_mul(size);
             for (sum, corner) in sums.iter_mut().zip(corners) {
                 let sample = self.sample(face, first.wrapping_add(at).wrapping_add(corner));
-                for (channel, byte) in sum.iter_mut().zip(sample) {
+                for ((channel, byte), scale) in sum.iter_mut().zip(sample).zip(scales) {
                     *channel = truncate(float_of(*channel) + f32::from(byte) * scale);
                 }
             }

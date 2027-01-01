@@ -267,6 +267,7 @@ fn a_quakeworld_scenario_plays_in_its_gamedir() {
 
 // spec SCN-2.12: a scenario played as FTEQW reads FTE's search path, runs the program that the
 // manifest names, and gives it the manifest's settings.
+// spec FTEBI-23.2: a model that is not in the list is added, where id's server stops
 #[test]
 fn a_scenario_on_fteqw_starts_as_fte_does() {
     let game = dir("fte-start");
@@ -288,12 +289,9 @@ fn a_scenario_on_fteqw_starts_as_fte_does() {
     let words = ["-basedir".to_owned(), game.to_string_lossy().into_owned()];
     let scenario = Scenario::parse("map room\nframes 1\n").unwrap();
     let profile = GameProfile::new(Game::Quake, Engine::Fteqw).unwrap();
-    let error = super::play_on_game(&words, &scenario, profile).unwrap_err();
-    // Past worldspawn: the empty program has no player to run a frame for.
-    assert!(
-        error.to_string().starts_with("a server frame failed: "),
-        "{error}"
-    );
+    // The program precaches no model for its player, which FTE adds as the frame asks for it.
+    let report = super::play_on_game(&words, &scenario, profile).unwrap();
+    assert!(report.passed, "{:?}", report.error);
 }
 
 // spec SCN-2.10, H2-8.7: a Hexen II scenario reads Hexen II's search path, which checks Raven's

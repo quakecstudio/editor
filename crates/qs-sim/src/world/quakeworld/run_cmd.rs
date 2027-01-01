@@ -18,6 +18,7 @@ use qs_units::{Axis, Bounds, Vec3};
 
 use crate::clients::{ClientId, Lifecycle, Role};
 use crate::collision::{CollisionError, Host, Solid};
+use crate::messages::MoveUse;
 use crate::player::UserCmd;
 use crate::pmove::{
     Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,
@@ -125,17 +126,33 @@ impl ServerCall<'_, '_, '_> {
         let mut touched = BTreeSet::new();
         if net_drop < MAX_CATCH_UP {
             for _ in LOST_COMMANDS..net_drop {
-                self.run_cmd(id, role, lastcmd, &mut touched)?;
+                self.read_cmd(id, role, lastcmd, &mut touched)?;
             }
             if net_drop > 1 {
-                self.run_cmd(id, role, oldest, &mut touched)?;
+                self.read_cmd(id, role, oldest, &mut touched)?;
             }
             if net_drop > 0 {
-                self.run_cmd(id, role, oldcmd, &mut touched)?;
+                self.read_cmd(id, role, oldcmd, &mut touched)?;
             }
         }
-        self.run_cmd(id, role, newcmd, &mut touched)?;
+        self.read_cmd(id, role, newcmd, &mut touched)?;
         self.post_run_cmd(id, role)
+    }
+
+    /// Runs the command `cmd`, which goes nowhere while it answers a question (FTEBI-25.12).
+    fn read_cmd(
+        &mut self,
+        id: ClientId,
+        role: Role,
+        mut cmd: MoveCmd,
+        touched: &mut BTreeSet<usize>,
+    ) -> Result<(), RunError> {
+        let [forward, side, up] = cmd.moves;
+        match self.answer_prompt(id, f32::from(forward), f32::from(side)) {
+            MoveUse::Moves => {}
+            MoveUse::Answers => cmd.moves = [0, 0, up],
+        }
+        self.run_cmd(id, role, cmd, touched)
     }
 
     /// `SV_ExecuteClientMessage`'s check byte that differs (QW-11.5): `Con_DPrintf ("Failed

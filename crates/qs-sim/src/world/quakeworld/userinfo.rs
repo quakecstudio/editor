@@ -22,7 +22,7 @@ use crate::clients::connection::{Msg, NetAdr, Phase};
 use crate::clients::{
     ClientId, ClientSlot, Connection, Lifecycle, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
 };
-use crate::messages::PRINT_HIGH;
+use crate::messages::{FteClient, PRINT_HIGH};
 use crate::protocol::quakeworld::{SVC_DISCONNECT, SVC_SETINFO};
 use crate::server::ServerCall;
 use crate::user_commands::atoi;
@@ -207,6 +207,7 @@ impl World {
         if let Some(client) = self.server.clients.get_mut(id) {
             client.kind = SlotKind::Local;
             client.name.clear();
+            client.fte = FteClient::default();
             if let Some(state) = match client.lifecycle_mut() {
                 Lifecycle::QuakeWorld(client) => Some(&mut **client),
                 Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,

@@ -669,22 +669,13 @@ impl Demos {
         match (stage, level) {
             (Some(Stage::Loading), Level::Loaded(client)) => {
                 if let Some(playing) = self.playing.as_mut() {
+                    // H2-18: a Hexen II client stays one, of its edition.
+                    *client = client.for_same_server();
                     match &playing.demo {
-                        // H2-18: a Hexen II client stays one, of its edition.
-                        Played::Quake(_) => {
-                            *client = match client.game_state() {
-                                GameState::Hexen2(h2) => {
-                                    Client::hexen2(h2.edition(), h2.mission_pack())
-                                }
-                                GameState::Quake | GameState::QuakeWorld(_) => {
-                                    Client::new(client.game())
-                                }
-                            };
-                        }
+                        Played::Quake(_) => {}
                         // QW-26.5: a QuakeWorld client of its own reads the demo from its
                         // serverdata.
                         Played::QuakeWorld(demo) => {
-                            *client = client.for_same_server();
                             if let Err(error) =
                                 client.play_quakeworld_demo(demo.clone(), playing.pace)
                             {

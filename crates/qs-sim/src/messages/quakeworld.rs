@@ -35,16 +35,16 @@ use crate::pmove::MoveCmd;
 use crate::protocol::quakeworld::{
     A2C_PRINT, MAX_CL_STATS, MAX_CLIENTS, MAX_PACKET_ENTITIES, OUT_OF_BAND, PF_COMMAND, PF_DEAD,
     PF_EFFECTS, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3,
-    PF_WEAPONFRAME, PROTOCOL_VERSION, SND_ATTENUATION, SND_VOLUME, STAT_ACTIVEWEAPON, STAT_AMMO,
-    STAT_ARMOR, STAT_CELLS, STAT_HEALTH, STAT_ITEMS, STAT_MONSTERS, STAT_NAILS, STAT_ROCKETS,
-    STAT_SECRETS, STAT_SHELLS, STAT_TOTALMONSTERS, STAT_TOTALSECRETS, STAT_WEAPON, SVC_CDTRACK,
-    SVC_CENTERPRINT, SVC_CHOKECOUNT, SVC_DAMAGE, SVC_DELTAPACKETENTITIES, SVC_ENTGRAVITY,
-    SVC_LIGHTSTYLE, SVC_MAXSPEED, SVC_MODELLIST, SVC_NAILS, SVC_PACKETENTITIES, SVC_PLAYERINFO,
+    PF_WEAPONFRAME, PROTOCOL_VERSION, PrecacheList, SND_ATTENUATION, SND_VOLUME, STAT_ACTIVEWEAPON,
+    STAT_AMMO, STAT_ARMOR, STAT_CELLS, STAT_HEALTH, STAT_ITEMS, STAT_MONSTERS, STAT_NAILS,
+    STAT_ROCKETS, STAT_SECRETS, STAT_SHELLS, STAT_TOTALMONSTERS, STAT_TOTALSECRETS, STAT_WEAPON,
+    SVC_CDTRACK, SVC_CENTERPRINT, SVC_CHOKECOUNT, SVC_DAMAGE, SVC_DELTAPACKETENTITIES,
+    SVC_ENTGRAVITY, SVC_LIGHTSTYLE, SVC_MAXSPEED, SVC_NAILS, SVC_PACKETENTITIES, SVC_PLAYERINFO,
     SVC_PRINT, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SOUND,
-    SVC_SOUNDLIST, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STUFFTEXT,
-    SVC_UPDATEENTERTIME, SVC_UPDATEFRAGS, SVC_UPDATEPING, SVC_UPDATEPL, SVC_UPDATESTAT,
-    SVC_UPDATESTATLONG, SVC_UPDATEUSERINFO, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_EFFECTS,
-    U_FRAME, U_MODEL, U_MOREBITS, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_REMOVE, U_SKIN, U_SOLID,
+    SVC_SPAWNBASELINE, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STUFFTEXT, SVC_UPDATEENTERTIME,
+    SVC_UPDATEFRAGS, SVC_UPDATEPING, SVC_UPDATEPL, SVC_UPDATESTAT, SVC_UPDATESTATLONG,
+    SVC_UPDATEUSERINFO, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_EFFECTS, U_FRAME, U_MODEL,
+    U_MOREBITS, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_REMOVE, U_SKIN, U_SOLID,
 };
 use crate::server::ServerCall;
 
@@ -77,7 +77,7 @@ const SKINS_BYTES: usize = 8;
 /// `SV_FullClientUpdateToClient`'s estimate, `24 + strlen(client->userinfo)`.
 const FULL_CLIENT_UPDATE_ESTIMATE: usize = 24;
 /// `MAX_MSGLEN/2`: a list reply stops once the message holds this much.
-const LIST_STOP: usize = MAX_MSGLEN.div_euclid(2);
+pub(super) const LIST_STOP: usize = MAX_MSGLEN.div_euclid(2);
 /// `DEFAULT_SOUND_PACKET_VOLUME`.
 const DEFAULT_VOLUME: i32 = 255;
 /// `PF_sound`'s `volume = G_FLOAT(OFS_PARM3) * 255;` and `PF_ambientsound`'s `vol*255`.
@@ -180,7 +180,7 @@ enum Multicast {
 
 /// Whether a multicast goes to the clients' datagrams or their reliable messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Delivery {
+pub(super) enum Delivery {
     Datagram,
     Reliable,
 }
@@ -500,30 +500,6 @@ struct ModelNumbers {
     player: i32,
 }
 
-/// Which list `SV_Soundlist_f` or `SV_Modellist_f` sends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PrecacheList {
-    Sounds,
-    Models,
-}
-
-impl PrecacheList {
-    /// `svc_soundlist` or `svc_modellist`.
-    const fn svc(self) -> u8 {
-        match self {
-            Self::Sounds => SVC_SOUNDLIST,
-            Self::Models => SVC_MODELLIST,
-        }
-    }
-
-    const fn precache(self) -> Precache {
-        match self {
-            Self::Sounds => Precache::Sound,
-            Self::Models => Precache::Model,
-        }
-    }
-}
-
 impl ServerCall<'_, '_, '_> {
     /// The run error of `SZ_GetSpace`'s `Sys_Error` for a write of `length` bytes.
     fn size_error(&self, error: SizeError, length: usize) -> RunError {
@@ -540,7 +516,7 @@ impl ServerCall<'_, '_, '_> {
             .and_then(ClientSlot::link_mut)
     }
 
-    fn client_link(&self, id: ClientId) -> Option<&Link> {
+    pub(super) fn client_link(&self, id: ClientId) -> Option<&Link> {
         self.server
             .clients
             .get(id)
@@ -1149,15 +1125,26 @@ impl ServerCall<'_, '_, '_> {
         for id in targets {
             match delivery {
                 Delivery::Reliable => self.reliable_block(id, held.len(), &held)?,
-                Delivery::Datagram => {
-                    let written = self
-                        .client_link_mut(id)
-                        .map_or(Ok(()), |link| link.datagram.write(&held));
-                    written.map_err(|error| self.size_error(error, held.len()))?;
-                }
+                Delivery::Datagram => self.quake_world_datagram(id, &held)?,
             }
         }
         Ok(())
+    }
+
+    /// `bytes` in client `id`'s datagram, `client->datagram`.
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error.
+    pub(super) fn quake_world_datagram(
+        &mut self,
+        id: ClientId,
+        bytes: &[u8],
+    ) -> Result<(), RunError> {
+        let written = self
+            .client_link_mut(id)
+            .map_or(Ok(()), |link| link.datagram.write(bytes));
+        written.map_err(|error| self.size_error(error, bytes.len()))
     }
 
     /// `SV_FindModelNumbers`: the last precache entry of each name.
@@ -1182,7 +1169,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Slot `slot`'s userinfo, empty for a slot the world does not have.
-    fn userinfo(&self, slot: InfoSlot) -> &InfoString {
+    pub(super) fn userinfo(&self, slot: InfoSlot) -> &InfoString {
         self.server
             .builtins
             .engine()
@@ -1252,6 +1239,8 @@ impl ServerCall<'_, '_, '_> {
     ///
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn update_to_reliable(&mut self) -> Result<(), RunError> {
+        self.tell_centres()?;
+        self.tell_waiting()?;
         let ids: Vec<ClientId> = self.server.clients.max().ids().collect();
         for &id in &ids {
             if !self
@@ -1981,8 +1970,12 @@ impl ServerCall<'_, '_, '_> {
             .skip(n.saturating_add(1))
             .map(|name| name.as_bytes().to_vec())
             .collect();
-        let start = i32::try_from(n).unwrap_or(0);
-        self.message_write(id, &Msg::of(list.svc()).byte(start))?;
+        // id's server cuts the number to a byte.
+        let said = match self.server.builtins.engine().profile.starts_as_fte() {
+            true => n,
+            false => n & usize::from(u8::MAX),
+        };
+        self.message_write(id, &Msg::default().raw(&list.start(said)))?;
         let mut next = n;
         let mut more = false;
         for name in names {
@@ -1996,12 +1989,8 @@ impl ServerCall<'_, '_, '_> {
             self.message_write(id, &Msg::default().string(&name))?;
             next = next.saturating_add(1);
         }
-        let next = if more {
-            i32::try_from(next).unwrap_or(0)
-        } else {
-            0
-        };
-        self.message_write(id, &Msg::default().byte(0).byte(next))
+        let next = if more { PrecacheList::next(next) } else { 0 };
+        self.message_write(id, &Msg::default().byte(0).byte(i32::from(next)))
     }
 
     /// `SV_PreSpawn_f`'s reply for signon buffer `buf` (QW-13.8): the buffer, then the
@@ -2052,6 +2041,36 @@ impl ServerCall<'_, '_, '_> {
             let msg = self.full_client_update(other);
             self.reliable_block(id, estimate, msg.bytes())?;
         }
+        self.send_styles(id)?;
+        if let Some(link) = self.client_link_mut(id) {
+            link.stats = [0; MAX_CL_STATS];
+        }
+        let global = |call: &Self, name: &str| float_to_int(call.global(name).as_f32());
+        for (stat, value) in [
+            (STAT_TOTALSECRETS, global(self, "total_secrets")),
+            (STAT_TOTALMONSTERS, global(self, "total_monsters")),
+            (STAT_SECRETS, global(self, "found_secrets")),
+            (STAT_MONSTERS, global(self, "killed_monsters")),
+        ] {
+            let msg = Msg::of(SVC_UPDATESTATLONG)
+                .byte(i32::try_from(stat).unwrap_or(0))
+                .long(value);
+            self.reliable_block(id, UPDATESTATLONG_BYTES, msg.bytes())?;
+        }
+        let msg = Msg::of(SVC_STUFFTEXT).string(b"skins\n");
+        self.reliable_block(id, SKINS_BYTES, msg.bytes())
+    }
+
+    /// Tells client `id`, which comes in, of the light styles: id's 64, under FTE with their colours
+    /// (FTEBI-32.2). The ones past them wait.
+    fn send_styles(&mut self, id: ClientId) -> Result<(), RunError> {
+        if self.server.builtins.engine().profile.starts_as_fte() {
+            for message in self.style_messages() {
+                self.reliable_block(id, message.len(), &message)?;
+            }
+            self.tell_entering(id);
+            return Ok(());
+        }
         let styles: Vec<Option<Vec<u8>>> = self
             .server
             .builtins
@@ -2072,23 +2091,7 @@ impl ServerCall<'_, '_, '_> {
                 .string(&style.unwrap_or_default());
             self.reliable_block(id, estimate, msg.bytes())?;
         }
-        if let Some(link) = self.client_link_mut(id) {
-            link.stats = [0; MAX_CL_STATS];
-        }
-        let global = |call: &Self, name: &str| float_to_int(call.global(name).as_f32());
-        for (stat, value) in [
-            (STAT_TOTALSECRETS, global(self, "total_secrets")),
-            (STAT_TOTALMONSTERS, global(self, "total_monsters")),
-            (STAT_SECRETS, global(self, "found_secrets")),
-            (STAT_MONSTERS, global(self, "killed_monsters")),
-        ] {
-            let msg = Msg::of(SVC_UPDATESTATLONG)
-                .byte(i32::try_from(stat).unwrap_or(0))
-                .long(value);
-            self.reliable_block(id, UPDATESTATLONG_BYTES, msg.bytes())?;
-        }
-        let msg = Msg::of(SVC_STUFFTEXT).string(b"skins\n");
-        self.reliable_block(id, SKINS_BYTES, msg.bytes())
+        Ok(())
     }
 
     /// `SV_Begin_f`'s messages once the client has begun (QW-13.8): a warning to everyone

@@ -854,7 +854,7 @@ impl MapMesh {
             face.blit(&texels, &mut self.lightmap.rgba);
             changes.add(face.at, face.size);
         }
-        self.lightmaps.applied = *styles;
+        styles.clone_into(&mut self.lightmaps.applied);
         self.lightmaps.marks = marks;
         changes.patches(&self.lightmap)
     }
@@ -1754,7 +1754,7 @@ impl PlacedLight {
         match &self.light {
             FaceLight::Samples { styles: used, .. } => used
                 .iter()
-                .any(|&style| styles.value(style) != applied.value(style)),
+                .any(|&style| styles.scales(style) != applied.scales(style)),
             FaceLight::Full | FaceLight::Dark => false,
         }
     }
@@ -1898,9 +1898,9 @@ impl FaceLight {
             } => {
                 let mut sums = vec![[0_u32; 3]; size];
                 for (&style, map) in used.iter().zip(maps) {
-                    let scale = styles.scale(style);
+                    let scales = styles.scales(style);
                     for (sum, sample) in sums.iter_mut().zip(map) {
-                        for (channel, &value) in sum.iter_mut().zip(sample) {
+                        for ((channel, &value), scale) in sum.iter_mut().zip(sample).zip(scales) {
                             *channel = channel.wrapping_add(u32::from(value).wrapping_mul(scale));
                         }
                     }

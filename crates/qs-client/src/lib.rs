@@ -67,7 +67,7 @@ pub use hud::{
     PlayerReading, Printed, PuzzleNames, QuakeWorldBar, RRE_CENTER_WRAP_COLUMNS, Rows, Sbar,
     Showing, Story, TextBreaks, color_for_map, sort_frags,
 };
-pub use light::{LightColor, StyleScale, UNSET_STYLE_SCALE, light_point};
+pub use light::{LightColor, StyleColors, StyleScale, UNSET_STYLE_SCALE, light_point};
 pub use menu::{
     BigFont, Grabbed, Hexen2Settings, MENU_BIGFONT, MENU_BIGFONT_OLD, MENU_BIGFONT_SIZES,
     MENU_BINDINGS, MENU_HELP_PAGES, MENU_HEXEN2_BINDINGS, MENU_HEXEN2_HELP, MENU_HEXEN2_PICTURES,

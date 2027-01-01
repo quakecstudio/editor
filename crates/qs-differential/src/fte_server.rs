@@ -524,6 +524,7 @@ mod tests {
                 "entities",
                 "extensions",
                 "files",
+                "lists",
                 "memory",
                 "moves",
                 "numbers",
@@ -544,6 +545,17 @@ mod tests {
     #[test]
     fn ids_builtins_do_what_ftes_do() {
         prints_what_ftes_printed("server");
+    }
+
+    // spec FTEBI-2.2: the lists have room for more names than id's
+    // spec FTEBI-30.2, FTEBI-30.3: names that are added, and names that are no names
+    // spec FTEBI-30.4, FTEBI-30.5: numbers of names and names of numbers
+    // spec FTEBI-30.6, FTEBI-30.7: the models of weapons, and effects
+    // spec FTEBI-31.3, FTEBI-31.4: sizes and models that the program gives
+    // spec FTEBI-32.1, FTEBI-32.3, FTEBI-32.4, FTEBI-32.5, FTEBI-32.6, FTEBI-32.7: light styles
+    #[test]
+    fn the_lists_are_ftes() {
+        prints_what_ftes_printed("lists");
     }
 
     // spec FTEBI-2.6: a print of more than 4094 bytes loses the rest and its line end

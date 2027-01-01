@@ -577,3 +577,25 @@ fn a_disconnect_stops_every_sound() {
     audio.handle(&[Event::StopAllSounds], &mut NoRand);
     assert!(!playing(&audio));
 }
+
+// spec FTEBI-30.9: a sound that the server names late plays by its number
+#[test]
+fn a_late_sound_has_its_number() {
+    let mut audio = Audio::open(
+        Box::new(|name: &str| (name == "sound/late.wav").then(short_wav)),
+        Device::None,
+        None,
+        Box::new(NoMusic),
+    );
+    let playing = |audio: &Audio| audio.mixer.channels().iter().any(|c| c.sfx.is_some());
+    audio.handle(&[Event::LocalSound(5)], &mut NoRand);
+    assert!(!playing(&audio));
+    let named = Event::PrecacheSound {
+        index: 5,
+        name: "late.wav".to_owned(),
+    };
+    audio.handle(&[named, Event::LocalSound(4)], &mut NoRand);
+    assert!(!playing(&audio));
+    audio.handle(&[Event::LocalSound(5)], &mut NoRand);
+    assert!(playing(&audio));
+}

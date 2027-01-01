@@ -251,6 +251,7 @@ impl FteState {
             pushed: Vec::new(),
             cycle_wrapped: named(b"cycle_wrapped"),
             watch: None,
+            is_stopping: false,
         }
     }
 }

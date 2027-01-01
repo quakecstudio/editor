@@ -110,6 +110,13 @@ impl EngineState {
         Ok(())
     }
 
+    /// The bounds that were read for the model `name`; `None` when none were.
+    #[must_use]
+    pub fn known_bounds(&self, name: &str) -> Option<ModelBounds> {
+        let known = self.model_bounds.iter().find(|(key, _)| key == name);
+        known.map(|(_, bounds)| *bounds)
+    }
+
     /// The bounds for a model list entry's name, by the DIFF-6.3 rule.
     ///
     /// Entry 0 is `'0 0 0'`/`'0 0 0'`; a name a `model` directive gave uses those bounds; any
@@ -123,8 +130,8 @@ impl EngineState {
                 maxs: [0.0; 3],
             };
         }
-        if let Some((_, bounds)) = self.model_bounds.iter().find(|(key, _)| key == name) {
-            return *bounds;
+        if let Some(bounds) = self.known_bounds(name) {
+            return bounds;
         }
         if name.as_bytes().ends_with(b".mdl") {
             return ModelBounds {

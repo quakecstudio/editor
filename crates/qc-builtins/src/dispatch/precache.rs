@@ -15,7 +15,8 @@ use crate::error::{BuiltinError, RuntimeError};
 
 impl BaseBuiltins {
     /// Whether the first byte of `text`, read as a signed char, is a space or below (BUILTIN-10.2).
-    pub(super) fn bad_precache_string(text: &[u8]) -> bool {
+    #[must_use]
+    pub fn bad_precache_string(text: &[u8]) -> bool {
         match text.first() {
             None => true,
             Some(&byte) => byte >= 0x80 || byte <= b' ',

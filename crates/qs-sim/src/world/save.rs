@@ -21,6 +21,7 @@ use qs_bytes::stdio::format_f;
 
 use super::{SpawnWatch, Spawner, World};
 use crate::clients::{ClientId, NUM_SPAWN_PARMS};
+use crate::messages::split_saved;
 use crate::protocol::EntAlpha;
 use crate::spawn::{FieldDef, ParseRules, Parser, SpawnError, Token, c_atof, parse_value};
 
@@ -210,6 +211,7 @@ impl World {
         for n in 0..self.machine.edicts().num_edicts() {
             self.write_edict(progs, n, &mut bytes)?;
         }
+        bytes.extend_from_slice(&self.server.saved_lines());
         Ok(bytes)
     }
 
@@ -224,12 +226,11 @@ impl World {
     pub fn restore(&mut self, progs: &Progs<'_>, save: &SaveGame) -> Result<(), SaveError> {
         // A saved game's edicts are not the map's: no map entity is in the game.
         self.map_entities = super::map_entities::MapEntities::default();
-        let engine = self.server.builtins.engine_mut();
-        for (slot, style) in engine.lightstyles.iter_mut().zip(&save.lightstyles) {
-            *slot = Some(String::from_utf8_lossy(style).into_owned());
-        }
+        self.server.restore_styles(&save.lightstyles);
+        let (mut rest, lines) = split_saved(&save.blocks);
+        // The names first, since an entity may have a model that was added late (FTEBI-30.12).
+        self.call(progs).restore_lines(lines);
         let mut entnum: Option<usize> = None;
-        let mut rest = save.blocks.as_slice();
         let mut linked = Vec::new();
         loop {
             let (block, after) = next_block(rest)?;

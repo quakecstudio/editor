@@ -3122,6 +3122,7 @@ mod engine;
 mod files;
 mod fte_entities;
 mod fte_map;
+mod fte_messages;
 mod fte_physics;
 mod fte_scripts;
 mod fte_spawning;

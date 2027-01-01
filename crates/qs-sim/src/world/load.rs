@@ -663,6 +663,9 @@ impl World {
         let clients = self.server.clients.active();
         let game = self.game();
         let mut call = self.call(progs);
+        // FTEBI-30.1: FTE's two frames are a part of the level's start.
+        let engine = call.server.builtins.engine_mut();
+        engine.server_active = !engine.profile.starts_as_fte();
         for _ in 0..2 {
             // QW-7.3: QuakeWorld's physics take their time from its clock.
             call.server.builtins.engine_mut().fte.realtime += SETTLE_FRAMETIME;
@@ -677,6 +680,7 @@ impl World {
             Game::Quake | Game::Hexen2 => {}
         }
         call.create_baselines().map_err(WorldError::Frame)?;
+        call.server.builtins.engine_mut().server_active = true;
         // QW-9.4, FTEBI-48.3: the level's name in the serverinfo once it has spawned,
         // `Info_SetValueForKey (svs.info, "map", sv.name, MAX_SERVERINFO_STRING);`.
         let tells_name = match game {
@@ -721,7 +725,9 @@ impl World {
                     .edict_room(engine.cvars.value(MAX_EDICTS).unwrap_or(0.0)),
                 precaches: match BuiltinSet::from(engine.profile) {
                     BuiltinSet::Id | BuiltinSet::QuakeWorld | BuiltinSet::Hexen2 => {
-                        self.protocol.precache_room()
+                        // FTE's lists are its own under any protocol (FTEBI-2.2).
+                        let room = self.protocol.precache_room();
+                        room.filter(|_| !engine.profile.starts_as_fte())
                     }
                     BuiltinSet::VkQuake => None,
                 },

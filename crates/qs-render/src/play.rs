@@ -924,6 +924,7 @@ impl Play {
         }
         let mut player_skins = Vec::new();
         let scale = |style| styles.scale(style);
+        let scales = |style| styles.scales(style);
         let (look, surfaces) = (self.look, mesh.surfaces);
         // The light an alias or MD5 model is drawn in at `origin`: GLQuake's (REND-4.10,
         // REND-4.11), QuakeSpasm's (REND-13.20, REND-13.21) or uHexen2's RGBA build's (H2-28.6),
@@ -938,7 +939,7 @@ impl Play {
             )),
             Look::QuakeSpasm => {
                 let (top, shading) = drawn.lit_as();
-                let color = LightColor::for_model((bsp, &mesh.lightdata), &scale, origin, top);
+                let color = LightColor::for_model((bsp, &mesh.lightdata), &scales, origin, top);
                 shading.color(color, kind, origin, &scene.lights, surfaces)
             }
             Look::Hexen2 => {
@@ -946,7 +947,7 @@ impl Play {
                 if kind != AliasKind::ViewModel {
                     point[Axis::Z] += drawn.middle();
                 }
-                let color = LightColor::uhexen2_at(bsp, &mesh.lightdata, &scale, point);
+                let color = LightColor::uhexen2_at(bsp, &mesh.lightdata, &scales, point);
                 AliasLight::uhexen2(color, kind, origin, &scene.lights)
             }
         };

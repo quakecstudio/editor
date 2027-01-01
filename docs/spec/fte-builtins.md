@@ -52,8 +52,8 @@ standard build compiles it. A row whose function is `PF_Fixme` is a builtin that
   FTE writes outside its table for a number that is not 0 to 1023. Ours passes over the pair.
 
 A builtin of FTE's that this project does not have yet ends the program with an error that names it. Phase 9 brings
-them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex_finaleFinished`,
-`ex_CheckPlayerEXFlags` and `ex_walkpathtogoal` do what QuakeSpasm's do (RRE-4).
+them, a kind at a time. Until then `ex_localsound`, `ex_finaleFinished`, `ex_CheckPlayerEXFlags` and
+`ex_walkpathtogoal` do what QuakeSpasm's do (RRE-4).
 
 ## FTEBI-2 The engine around them
 
@@ -64,6 +64,7 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
 - **FTEBI-2.1** The settings that FTE's server and its builtins read exist from the start, each with FTE's first value.
   The manifest's commands then set some of them for the game that was found (FTEBI-53.1). For Quake they set
   `com_parseutf8` to 0, and for Hexen II to -1. `lang` starts empty, where FTE gives it the computer's language.
+- **FTEBI-2.2** A server has room for 16384 models and 4096 sounds, number 0 of each included.
 - **FTEBI-2.4** An error that a builtin raises itself ends the server with the message. When the setting `developer`
   is not 0 the message is printed instead, the call gives 0, and the program goes on.
 - **FTEBI-2.5** `dprint` prints only when the setting `developer` is not 0.
@@ -746,6 +747,185 @@ the first program that has the name, and -3 the last. A game has one program her
 - **FTEBI-22.9** `movetogoal` steps `self` on the way it was going. When it cannot go on, or one time in four, it looks
   for a new way to its `goalentity`: straight, along one axis, on as before, any other, and back last. It does nothing
   when it has an enemy and is next to its goal.
+
+## FTEBI-23 Names added late
+
+**Source:** `server/sv_init.c`, `SV_ModelIndex`.
+
+- **FTEBI-23.2** A model that a field names and that is not in the list is added to it, the clients are told of it
+  (FTEBI-30.3), and a developer reads `WARNING: SV_ModelIndex: model` and the name, and `not precached`. When the list
+  is full the model's number is the length of the list.
+
+## FTEBI-25 Texts for the players
+
+**Source:** `server/pr_cmds.c`, `PF_bprint`, `PF_sprint`, `PF_isbackbuffered`, `PF_centerprint_Internal`,
+`PF_stuffcmd_Internal`, `PF_conprint`, `PF_sprint_qex`, `PF_bprint_qex`, `PF_centerprint_qex`, `SV_Prompt_Input`,
+`SV_Prompt_Resend`, `PF_prompt_qex`, `PF_promptchoice_qex`; `server/sv_send.c`, `SV_PrintToClient`,
+`SV_BroadcastPrintf`, `SV_WriteCenterPrint`; `server/sv_user.c`, `SVNQ_Spawn_f`; `common/translate.c`, `TL_Reformat`.
+
+- **FTEBI-25.1** `bprint` prints to every client. `sprint` prints to one client. In a program of QuakeWorld's a level
+  comes before the text, and a client is not sent a print below its own level. FTE prints a `bprint` on the system's
+  console too, and not on the one of the client that runs the server. Ours does that for a program of QuakeWorld's
+  alone. In the other games the preview host has one console, which prints what the player is sent (BRIDGE-3.7).
+- **FTEBI-25.2** While `ClientConnect` runs, the client that connects is not told what `bprint` prints.
+- **FTEBI-25.3** For an entity that is no client `sprint` and `centerprint` print "tried to sprint to a non-client" or
+  "tried to centerprint to a non-client" on the console.
+- **FTEBI-25.4** A spectator is told what the player it follows is told. `sv_specprint` is a set of bits that allows
+  this, and the spectator's own `sp` key is another: 1 for centre prints, 2 for prints and 4 for commands. FTE allows
+  the first two at the start.
+- **FTEBI-25.5** A client is sent the last `centerprint` of a frame only, at the end of the frame. It waits while the
+  client has messages that wait for room. For a program of Hexen II's FTE puts a byte 2 before the text and makes each
+  `@` a line's end. Ours sends the text as it is, because our client of Hexen II does that itself (H2-18).
+- **FTEBI-25.6** `stuffcmd` sends a client a command to run. `stuffcmdflags` has a set of bits before the text: 2 is for
+  a recording alone, so nothing is sent, 4 is for every client, and 8 may be lost. With 4, FTE passes over each client
+  that no other shares a connection with, which is every ordinary one. Ours sends the command to all that play. The
+  command `disconnect` is not sent. FTE drops a client of the network for it, and leaves the one on the server's own
+  computer alone, as all of ours are.
+- **FTEBI-25.7** `isbackbuffered` says whether a client has messages that wait for room.
+- **FTEBI-25.8** The re-release's prints take a format and up to seven texts. Each text is looked up in the
+  localization. `{0}` is the first text after the format, and `{}` is the one after the last used. `{0,5}` takes at most
+  five bytes. `{{` is `{`. A place without an end ends the text, which is at most 1023 bytes long.
+- **FTEBI-25.9** `conprint` prints on the server's console alone.
+- **FTEBI-25.10** A bot is not sent a text. What it is told to show or to run is kept for its own program.
+- **FTEBI-25.11** `ex_prompt` asks a client something, and each `ex_promptchoice` adds an answer. The client is shown
+  the question, the chosen answer in brackets, and the one before and after it. It is shown again each second and when
+  the choice changes, in the place of any centre print. `ex_clearprompt` takes the question away.
+- **FTEBI-25.12** While a client is asked, moving forward or back changes the choice and it goes round at the ends.
+  Moving right takes the choice, which sets the client's `impulse`. The client does not move.
+- **FTEBI-25.13** In a program of Quake's, what `ClientConnect` and `PutClientInServer` send to the client that comes in
+  reaches it, after the names, the light styles and the counts of the level. id's server drops it there (NET-2.4).
+
+## FTEBI-30 The lists of names
+
+**Source:** `server/sv_init.c`, `SV_SpawnServer`; `server/pr_cmds.c`, `PF_precache_sound_Internal`, `PF_precache_sound`,
+`PF_getsoundindex`, `PF_soundnameforindex`, `PF_precache_model_Internal`, `PF_precache_model`, `PF_getmodelindex`,
+`PF_modelnameforindex`, `PF_precache_vwep_model`, `PF_sv_particleeffectnum`, `SV_ParticlePrecache_Add`;
+`common/common.c`, `COM_Effectinfo_Enumerate`.
+
+A level has a list of its models, one of its sounds, and one of its effects. A message names each by its number.
+
+- **FTEBI-30.1** The first two frames are a part of the level's start. A program may do in them all that it may do while
+  the level loads, and no client is told of what it does.
+- **FTEBI-30.2** `precache_sound` adds a sound to the list, once, and gives its parameter back. With
+  `dpcompat_precachesoundhack` it gives the sound's number. These names are not added:
+  - An empty name is number 0.
+  - A name that starts with a blank is refused with "PF_precache_sound: Bad string".
+  - A name for which the list has no room is refused with "PF_precache_sound: overflow".
+- **FTEBI-30.3** `precache_model` does the same for a model. A developer reads "precache_model: empty string" for a name
+  that is empty or starts with a blank. A name of 127 bytes or more is refused with "Precache name too long", and one
+  without room with "PF_precache_model: overflow". A sound or a model that is added after the level's start is told to
+  the clients. A developer reads "Delayed model precache" or "Delayed sound precache", and the name.
+- **FTEBI-30.4** `getmodelindex` and `getsoundindex` give a name's number, and add the name when it is not there. With a
+  second parameter that is not 0 they add nothing, and give 0.
+- **FTEBI-30.5** `modelnameforindex` and `soundnameforindex` give a number's name. Number 0, and a number that the list
+  does not have, give the null string.
+- **FTEBI-30.6** `precache_vwep_model` adds a model of a weapon in a player's hands to a list of 32, and gives its
+  number from 0. The first time it gives no number, and leaves the return value as it was. It gives 0 and the console
+  says why in three cases:
+  - The name is empty, or has a `"`, a `;`, a tab or a line's end in it.
+  - The name is a new one, and the level has started.
+  - The list is full.
+- **FTEBI-30.7** `particleeffectnum` gives an effect's number, from 1, and adds the effect when it is not there. An
+  empty name is 0. Every client is told of a new one (FTEBI-30.11), whatever `dimension_send` is. FTE tells only the
+  clients that see the dimension. A name for which there is no room is refused with "PF_precache_particles: overflow".
+- **FTEBI-30.8** DarkPlaces numbers its own effects first, and then those of the game's `effectinfo.txt`. That file
+  names one in each line that starts with `effect`. They are added in that order before the program's first effect when
+  the game has the file and one of these holds:
+  - The name of the first effect starts with `effectinfo.`.
+  - `sv_listen_dp` is set.
+- **FTEBI-30.9** `svcfte_precache` is a short and a name. The short is the name's number, with 0x8000 for a sound and
+  0x4000 for an effect. The client takes the name into its list, so that it draws the model or plays the sound by that
+  number:
+  - A model that the client cannot read is not drawn, and the game goes on.
+  - A name that the client has at that number already changes nothing.
+  - For a number outside the list the console says "svc_precache: model index", or `sound`, the number, and the range.
+  - A demo whose recording starts later has these messages at its start, where FTE writes the lists again.
+
+  **Source:** `client/cl_parse.c`, `CL_ParsePrecache`.
+- **FTEBI-30.10** A client of a QuakeWorld program asks for the lists a part at a time (QW-13.8). A part begins with how
+  many names came before it. `svc_soundlist` and `svc_modellist` have a byte for that number. Past 255 names the part is
+  `svcfte_soundlistshort` or `svcfte_modellistshort`, with a short. The byte that ends a part is the low byte of the
+  number of names sent, or 255 when that byte is 0, which would end the list. FTE's server counts the names itself. Ours
+  starts where the client asks, so our client asks by the names that it has.
+
+  **Source:** `server/sv_user.c`, `SV_SendClientPrespawnInfo`; `client/cl_parse.c`, `CL_ParseSoundlist`,
+  `CL_ParseModellist`.
+- **FTEBI-30.11** A program may name hundreds of things in one frame, which no message has room for. So each client has
+  a set of what it is still to be told of: models, sounds, effects and light styles. Each frame a client that plays is
+  told of some of them, until its message is half full. It is told of a thing once, as the thing is then. A client that
+  comes in is told in this way of every effect, and of each style past id's 64 that is set. FTE's server sends the
+  clients that come in the effects and the styles a part at a time, and sends the others each change at once.
+
+  **Source:** `server/sv_user.c`, `SV_SendClientPrespawnInfo`.
+- **FTEBI-30.12** The format of a saved game has no place for a name that was added late, nor for a style's colour. So
+  FTE writes lines of its own after the entities, between `/*` and `*/`. The first says `// FTE extended savegame`. Each
+  other has a key, a number and a text. The keys are `sv.lightstyles`, `sv.model_precache`, `sv.sound_precache` and
+  `sv.particle_precache`. Ours has the text in quotes, and a style's three colours after it, which is the form that FTE
+  reads. Ours has the lines in a level of a Hexen II hub too. When a game is loaded, the 64 styles of its format are
+  white and the others are not set, and then the lines are read:
+  - A style is set with its colour.
+  - A name whose number is the next of its list is added. Any other is passed over, because the level's start has added
+    the names before it.
+  - FTE's other lines, such as `sv.serverflags`, are passed over.
+
+  **Source:** `server/savegame.c`, `SV_LegacySavegame`, `SV_Loadgame_Legacy`, `SV_ExtendedSaveData`.
+
+## FTEBI-31 How an entity looks
+
+**Source:** `server/pr_cmds.c`, `PF_objerror`, `PF_setsize`, `PF_setmodel_Internal`; `qclib/pr_edict.c`,
+`ED_Print`.
+
+- **FTEBI-31.1** `objerror` prints the entity in `self`, and then "Program error:" and its text. It frees the entity,
+  and ends the functions that run. The server goes on.
+- **FTEBI-31.2** An entity is printed as its number and a line for each field. A field whose value is 0 is left out, and
+  so is one whose name ends in `_` and one more character. A free entity is printed as `FREE`.
+- **FTEBI-31.3** `setsize` takes a size as it is, even when the least is above the greatest. A protected or free entity
+  is left as it is (FTEBI-15.8).
+- **FTEBI-31.4** `setmodel` adds a model that is not in the list. The console says "WARNING: SV_ModelIndex: model" and
+  the name, and "not precached", and the clients are told of it. A model for which there is no room ends the program's
+  run with "no precache". An empty name is number 0.  An entity that is free or protected is left as it is (FTEBI-15.8).
+- **FTEBI-31.5** `setmodel` gives the entity a box:
+  - The box of a model of the map, or of a `.bsp` file, is the model's own.
+  - The box of any other model is 16 units to each side. For a program of QuakeWorld's this is done only with
+    `sv_gameplayfix_setmodelsize_qw`, and otherwise the entity keeps its box.
+  - For a program of Hexen II's the box is the model's own with 10 units more to each side. A sprite has no more.
+  - With `sv_gameplayfix_setmodelrealbox` the box is the model's own in every game.
+  - A model of the map that does not exist changes no box. Neither does a `.bsp` file that does not, nor a file that
+    Hexen II does not find.
+
+## FTEBI-32 Light
+
+**Source:** `server/pr_cmds.c`, `PF_applylightstyle`, `PF_lightstyle`, `PF_getlightstyle`, `PF_getlightstylergb`,
+`PF_lightstylevalue`, `PF_lightstylestatic`, `PF_sv_getlight`; `server/sv_send.c`, `SV_SendLightstyle`.
+
+- **FTEBI-32.1** A level has up to 65536 light styles, each with a text and a colour. The colour is `'1 1 1'` unless
+  `lightstyle` has a third parameter. The console warns of a text of 64 bytes or more, and the style is set. A number
+  that is no style's changes nothing, and the console says "WARNING: Bad lightstyle".
+- **FTEBI-32.2** The clients are told of a style by id's message when it is white and its number fits one byte. Any
+  other style has `svcfte_lightstylecol`: a byte of the number, a byte of bits, and then the parts that the bits say.
+  - Bits 1, 2 and 4 are the colours red, green and blue.
+  - Bit 0x40 says that the high byte of the number follows.
+  - Bit 0x80 says that the three colours follow, each as a number of 1024ths. It is set when a colour is neither 0 nor
+    1.
+
+  A client that comes in is sent id's 64 styles first, and the others wait (FTEBI-30.11).
+- **FTEBI-32.3** `getlightstyle` gives a style's text, and its colour in the second parameter. A style that was not set
+  gives the null string, and the colour `'0 0 0'`.
+- **FTEBI-32.4** `getlightstylergb` gives a style's light now, which is its colour times a brightness. The text has ten
+  letters a second, and a letter's brightness is its distance from `a` over 256. A text that starts with `=` has the
+  brightness itself after it. A style without a text is as bright as 264 of 256. FTE divides by 0 for one whose text is
+  empty, which ours takes as one without a text.
+- **FTEBI-32.5** `lightstylevalue` gives the distance from `a` of the first letter, and 0 without a text.
+- **FTEBI-32.6** `lightstylestatic` sets a style to one letter, from a number between 0 and 24. A number outside that
+  range is brought into it.
+- **FTEBI-32.7** `getlight` gives `'128 128 128'`. A dedicated server of FTE's loads no light of the map.
+- **FTEBI-32.8** The client draws a style's light as its brightness now (FTEBI-32.4) times each part of its colour. The
+  brightness does not blend from one letter to the next. A part below 0 gives no light. The client cuts a text to 63
+  bytes, and a style whose text is empty is white. A
+  model is lit by the colours of the face below it.
+
+  **Source:** `client/cl_parse.c`, its case for `svcfte_lightstylecol`; `gl/gl_rlight.c`, `R_UpdateLightStyle`,
+  `R_AnimateLight`, `GLRecursiveLightPoint3C`.
 
 ## FTEBI-36 What the engine has
 

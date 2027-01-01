@@ -427,10 +427,10 @@ impl Server {
         }
     }
 
-    /// The model just precached as model index `index`, `name`: a BSP is loaded for its hulls
+    /// The model just precached as number `number`, `name`: a BSP is loaded for its hulls
     /// and bounds, a sprite for its bounds, and under Hexen II an alias model for its bounds
     /// (H2-10.5); under the others an alias model has the bounds `qc-builtins` gives (WORLD-8.2).
-    fn loaded(&mut self, index: usize, name: &str, game: Game) {
+    pub(crate) fn loaded(&mut self, number: usize, name: &str, game: Game) {
         if name.ends_with(".bsp") {
             let Some(bytes) = (self.files)(name) else {
                 return;
@@ -440,7 +440,7 @@ impl Server {
             let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), format, &[]) else {
                 return;
             };
-            self.collision.add_brush(index, &bsp);
+            self.collision.add_brush(number, &bsp);
             if let Some(model) = bsp.models.first() {
                 self.push_bounds(
                     name,
@@ -696,12 +696,14 @@ impl FteHost for Server {
         self.messages.set_alpha(entity.index(), EntAlpha::DEFAULT);
     }
 
-    fn map_builtin(
+    fn world_builtin(
         &mut self,
         function: Function,
         context: &mut Context<'_, '_>,
     ) -> Option<Result<(), RunError>> {
-        ServerCall::in_builtin(context, self).map_builtin(function)
+        let mut call = ServerCall::in_builtin(context, self);
+        call.map_builtin(function)
+            .or_else(|| call.fte_message(function))
     }
 
     fn reads_messages(&self, entity: EdictNumber) -> bool {

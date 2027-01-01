@@ -1103,7 +1103,7 @@ fn quake_has_no_tracearea_or_movestep() {
 
 /// An alias model of one frame whose two vertices sit at (-8, -8, 0) and (8, 24, 40): scale 1,
 /// scale_origin (-8, -8, 0) (MDL-1, MDL-5).
-fn two_vertex_model() -> Vec<u8> {
+pub(super) fn two_vertex_model() -> Vec<u8> {
     let mut out = b"IDPO".to_vec();
     out.extend(6_i32.to_le_bytes());
     for v in [1.0_f32, 1.0, 1.0, -8.0, -8.0, 0.0, 10.0, 0.0, 0.0, 22.0] {

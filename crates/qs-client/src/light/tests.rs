@@ -17,6 +17,7 @@ use qs_units::Vec3;
 
 /// Every style as the map was lit.
 pub(crate) const UNSET: &dyn Fn(u8) -> u32 = &|_| UNSET_STYLE_SCALE;
+const UNCOLORED: &dyn Fn(u8) -> [u32; 3] = &|_| [UNSET_STYLE_SCALE; 3];
 
 /// One face of a test map: a 64 by 32 rectangle in the z = 0 plane.
 pub(crate) struct MapSpec {
@@ -325,7 +326,7 @@ fn the_light_point_reads_the_styles() {
 
 /// QuakeSpasm's light point's colour at `point`.
 fn color(map: &Bsp<'_>, point: [f32; 3]) -> [f32; 3] {
-    LightColor::at(map, &map.light_data(None), UNSET, Vec3::from(point)).rgb()
+    LightColor::at(map, &map.light_data(None), UNCOLORED, Vec3::from(point)).rgb()
 }
 
 // spec REND-13.20: a map with no light data is 255 in each channel; otherwise the line goes
@@ -336,7 +337,7 @@ fn the_color_looks_8192_down() {
     let unlit = LightColor::at(
         &bsp(&MapSpec::default(), &[]),
         &[],
-        UNSET,
+        UNCOLORED,
         Vec3::new(8.0, 8.0, 1.0),
     );
     assert_eq!((unlit.rgb(), unlit.level()), ([255.0; 3], 255));
@@ -383,7 +384,7 @@ fn the_color_scales_each_style() {
         ..MapSpec::default()
     };
     let map = bsp(&spec, &lighting);
-    let half = |style: u8| if style == 1 { 128 } else { UNSET_STYLE_SCALE };
+    let half = |style: u8| [if style == 1 { 128 } else { UNSET_STYLE_SCALE }; 3];
     // 10 + int(10 + 21 * 0.5) = 20: the int keeps no half.
     let lit = LightColor::at(&map, &map.light_data(None), &half, Vec3::new(8.0, 8.0, 1.0));
     assert_eq!(lit.rgb(), [20.0; 3]);
@@ -428,7 +429,7 @@ fn a_black_model_looks_again_from_above() {
     let map = bsp(&MapSpec::default(), &lighting);
     let light = map.light_data(None);
     let at = |z: f32, top: f32| {
-        LightColor::for_model((&map, &light), UNSET, Vec3::new(8.0, 8.0, z), top).rgb()
+        LightColor::for_model((&map, &light), UNCOLORED, Vec3::new(8.0, 8.0, z), top).rgb()
     };
     assert_eq!(at(1.0, 40.0), [64.0; 3]);
     // Below the face: black, then from 20 above, z = 10, lit.
@@ -447,7 +448,7 @@ fn the_color_reads_the_lit_file() {
         .flat_map(|v| [v, v >> 1, 7])
         .collect();
     let light = map.light_data(Some(&Lit { rgb: &rgb }));
-    let at = |point| LightColor::at(&map, &light, UNSET, point).rgb();
+    let at = |point| LightColor::at(&map, &light, UNCOLORED, point).rgb();
     assert_eq!(at(Vec3::new(32.0, 16.0, 10.0)), [70.0, 35.0, 7.0]);
     // Between samples 70, 80, 120 and 130 as the_color_blends_the_four_nearest_samples, the
     // greens 35, 40, 60, 65: ((40-35)*8 >> 4) + 35 = 37, ((65-60)*8 >> 4) + 60 = 62,
@@ -455,7 +456,7 @@ fn the_color_reads_the_lit_file() {
     assert_eq!(at(Vec3::new(40.0, 20.0, 10.0)), [87.0, 43.0, 7.0]);
     let short = map.light_data(Some(&Lit { rgb: &rgb[..3] }));
     assert_eq!(
-        LightColor::at(&map, &short, UNSET, Vec3::new(32.0, 16.0, 10.0)).rgb(),
+        LightColor::at(&map, &short, UNCOLORED, Vec3::new(32.0, 16.0, 10.0)).rgb(),
         [0.0; 3],
         "past the samples is 0"
     );
@@ -463,7 +464,7 @@ fn the_color_reads_the_lit_file() {
 
 /// uHexen2's light point's colour at `point`.
 fn uhexen2_color(map: &Bsp<'_>, point: [f32; 3]) -> [f32; 3] {
-    LightColor::uhexen2_at(map, &map.light_data(None), UNSET, Vec3::from(point)).rgb()
+    LightColor::uhexen2_at(map, &map.light_data(None), UNCOLORED, Vec3::from(point)).rgb()
 }
 
 // spec H2-28.6: uHexen2's R_LightPointColor is 255 in each channel with no light data, and
@@ -473,7 +474,7 @@ fn uhexen2s_color_looks_2048_down() {
     let unlit = LightColor::uhexen2_at(
         &bsp(&MapSpec::default(), &[]),
         &[],
-        UNSET,
+        UNCOLORED,
         Vec3::new(8.0, 8.0, 8.0),
     );
     assert_eq!(unlit.rgb(), [255.0; 3]);
@@ -498,9 +499,30 @@ fn uhexen2s_color_blends_and_scales_as_quakespasms() {
         ..MapSpec::default()
     };
     let map = bsp(&spec, &lighting);
-    let half = |style: u8| if style == 1 { 128 } else { UNSET_STYLE_SCALE };
+    let half = |style: u8| [if style == 1 { 128 } else { UNSET_STYLE_SCALE }; 3];
     let lit = LightColor::uhexen2_at(&map, &map.light_data(None), &half, Vec3::new(8.0, 8.0, 1.0));
     assert_eq!(lit.rgb(), [20.0; 3]);
+    let red = |_| [UNSET_STYLE_SCALE, 128, 0];
+    let lit = LightColor::uhexen2_at(&map, &map.light_data(None), &red, Vec3::new(8.0, 8.0, 1.0));
+    assert_eq!(lit.rgb(), [31.0, 15.0, 0.0]);
+}
+
+// spec FTEBI-32.8: a model is lit in the colours of the styles of the face below it
+#[test]
+fn a_model_takes_the_color_of_a_style() {
+    let lighting = samples(&[10, 21]);
+    let spec = MapSpec {
+        styles: [0, 1, 255, 255],
+        ..MapSpec::default()
+    };
+    let map = bsp(&spec, &lighting);
+    let colored = |style: u8| match style {
+        1 => [UNSET_STYLE_SCALE, 0, 2 * UNSET_STYLE_SCALE],
+        _ => [UNSET_STYLE_SCALE; 3],
+    };
+    let light = map.light_data(None);
+    let lit = LightColor::for_model((&map, &light), &colored, Vec3::new(8.0, 8.0, 1.0), 0.0);
+    assert_eq!(lit.rgb(), [31.0, 10.0, 52.0]);
 }
 
 // spec H2-28.6: a lit face with no samples ends uHexen2's search with no light, where

@@ -256,11 +256,7 @@ impl Client {
                 }
                 SVC_LIGHTSTYLE => {
                     let i = r.byte();
-                    let slot = usize::try_from(i)
-                        .ok()
-                        .and_then(|i| self.level.lightstyles.get_mut(i))
-                        .ok_or(ParseError::LightStyle(i))?;
-                    *slot = r.string();
+                    self.set_light_style(i, r.string())?;
                 }
                 SVC_SOUND => {
                     let sound = self.parse_sound(&mut r)?;
@@ -403,7 +399,8 @@ impl Client {
                         .ok_or(ParseError::LocalSound(sound))?;
                     events.push(Event::LocalSound(sound));
                 }
-                other => return Err(ParseError::Illegible(other)),
+                // Nothing of this game's holds a model's number that may move.
+                other => drop(self.read_fteqw(other, &mut r, models, events)?),
             }
         }
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use super::quakeworld::PrecacheList;
 use super::{
     EntAlpha, EntScale, Protocol, ProtocolFlags, ProtocolVersion, WireAngle, WireCoord, q_rint,
 };
@@ -7,6 +8,23 @@ use super::{
 /// RMQ's 999 with `flags`.
 fn rmq(flags: ProtocolFlags) -> Protocol {
     Protocol::new(ProtocolVersion::Rmq, flags)
+}
+
+// spec FTEBI-30.10: past 255 names a part begins with a short, and no part ends with a 0 but the last
+#[test]
+fn a_part_of_a_list_has_the_number_of_names_before_it() {
+    let parts = [0, 255, 256, 0x1234].map(|names| PrecacheList::Sounds.start(names));
+    assert_eq!(parts[0], [46, 0]);
+    assert_eq!(parts[1], [46, 255]);
+    assert_eq!(parts[2], [56, 0, 1]);
+    assert_eq!(parts[3], [56, 0x34, 0x12]);
+    assert_eq!(PrecacheList::Models.start(7), [45, 7]);
+    assert_eq!(PrecacheList::Models.start(300), [60, 44, 1]);
+    assert_eq!(PrecacheList::Models.start(1 << 16), [45, 0]);
+    assert_eq!(
+        [1, 255, 256, 300].map(PrecacheList::next),
+        [1, 255, 255, 44]
+    );
 }
 
 // spec NET-6.1: 666 by default; 999 with PRFL_INT32COORD | PRFL_SHORTANGLE; the numbers 15,

@@ -569,10 +569,11 @@ impl Viewer {
             ),
         };
         if let Some(events) = events {
-            // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
+            // QW-14.2: a QuakeWorld client's models arrive after its level loaded, and FTE's
+            // server names more while it goes on (FTEBI-30.3).
             if events
                 .iter()
-                .any(|event| matches!(event, Event::NewMap { .. }))
+                .any(|event| matches!(event, Event::NewMap { .. } | Event::PrecacheModel))
             {
                 self.level.load_models();
                 self.install_renderer();

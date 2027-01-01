@@ -22,6 +22,7 @@ mod demo;
 mod drawn;
 mod error;
 mod event;
+mod fteqw;
 mod game_state;
 mod heard;
 mod hexen2;
@@ -134,6 +135,8 @@ pub struct Client {
     /// Its game's own state, fixed when it is made: QuakeWorld's (QW-14), Hexen II's (H2-18),
     /// or none for Quake's.
     state: GameState,
+    /// What FTE's server tells besides its game's own messages, none for any other engine's.
+    fteqw: Option<fteqw::Told>,
     /// `cls.signon`.
     signon: i32,
     /// A playing demo's view angles and pace (CLIENT-10.6), none while none plays.
@@ -175,6 +178,7 @@ impl Client {
             limits,
             protocol: Protocol::NETQUAKE,
             state: GameState::Quake,
+            fteqw: None,
             signon: 0,
             playback: None,
             clock: Clock::default(),
@@ -211,6 +215,7 @@ impl Client {
             screen: self.screen.cleared(),
             heard: core::mem::take(&mut self.heard).before_next_level(),
             counts: core::mem::take(&mut self.counts).cleared(),
+            fteqw: self.fteqw.as_ref().map(|_| fteqw::Told::default()),
             ..Self::with_limits(self.game, self.limits)
         };
         self.particles.clear();
@@ -220,7 +225,7 @@ impl Client {
     /// and a QuakeWorld client for the same map when this one is one (QW-14).
     #[must_use]
     pub fn for_same_server(&self) -> Self {
-        match &self.state {
+        let client = match &self.state {
             GameState::QuakeWorld(qw) => {
                 let mut client = Self::quake_world(self.game, qw.map_check(), qw.qport());
                 if let Some(new) = match &mut client.state {
@@ -233,6 +238,10 @@ impl Client {
             }
             GameState::Hexen2(h2) => Self::hexen2(h2.edition(), h2.mission_pack()),
             GameState::Quake => Self::new(self.game),
+        };
+        match self.fteqw {
+            Some(_) => client.on_fteqw_server(),
+            None => client,
         }
     }
 
@@ -366,6 +375,7 @@ impl Client {
                 }
                 Event::Print(text) => self.heard.lines.read(Shown::Console, text),
                 Event::NewMap { sounds, .. } => self.heard.sounds.names.clone_from(sounds),
+                Event::PrecacheSound { index, name } => self.heard.sounds.add_name(*index, name),
                 Event::Sound(start) => self.heard.sounds.start(self.level.viewentity, start),
                 _ => {}
             }

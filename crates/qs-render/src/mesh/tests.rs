@@ -20,7 +20,7 @@ use qs_bsp::{
 };
 use qs_units::Vec3;
 
-use qs_client::{DynamicLight, LightKind};
+use qs_client::{DynamicLight, LightKind, Scene, StyleRates};
 
 use super::{
     Changes, Extras, GlowingColours, Image, MapMesh, MeshBuilder, MeshError, NO_LIGHTMAP, Palette,
@@ -971,6 +971,28 @@ fn a_texel_sums_its_styles_at_their_values() {
     assert_eq!(texel_for(&mesh, &style(2, b"z")), [140, 140, 140, 255]);
     let bright = build(&MapSpec::default(), &samples(&[200]));
     assert_eq!(texel_for(&bright, &style(0, b"z"))[0], 255, "capped");
+}
+
+// spec FTEBI-32.8: a style's colour is the colour of its light, and a new colour lights the face again
+#[test]
+fn a_style_lights_in_its_color() {
+    let colored = |color: [f32; 3]| {
+        let scene = Scene {
+            lightstyles: vec![b"=0.5".to_vec()],
+            style_rates: StyleRates::Fteqw,
+            style_colors: vec![(0, color.into())],
+            ..Scene::default()
+        };
+        LightStyles::of_scene(&scene, StyleLerp::Off)
+    };
+    let mut mesh = build(&MapSpec::default(), &samples(&[100]));
+    assert_eq!(
+        texel_for(&mesh, &colored([1.0, 0.5, 0.0])),
+        [100, 50, 0, 255]
+    );
+    mesh.relight(&colored([1.0, 0.5, 0.0]));
+    assert!(!mesh.relight(&colored([1.0, 0.0, 0.0])).is_empty());
+    assert!(mesh.relight(&colored([1.0, 0.0, 0.0])).is_empty());
 }
 
 // spec REND-5.4: the unsigned sum is read as a signed int: a negative one, from a letter

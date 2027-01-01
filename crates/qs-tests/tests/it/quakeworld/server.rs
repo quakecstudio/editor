@@ -118,7 +118,7 @@ pub(super) fn settled(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
 }
 
 /// [`settled`] on `engine`.
-fn settled_on(engine: Engine, progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
+pub(super) fn settled_on(engine: Engine, progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
     let options = LoadOptions {
         profile: GameProfile::new(Game::QuakeWorld, engine).unwrap(),
         ..LoadOptions::default()

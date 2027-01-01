@@ -12,9 +12,11 @@
 use qs_units::{Axis, DBounds, DVec3};
 use std::rc::Rc;
 
+use qc_progs::Engine;
 use qs_bsp::{Bsp, BspLoader};
 use qs_client::{
-    Client, Event, MissionPacks, ModelInfo, Models, QuakeWorldSettings, Random, Stage,
+    Client, DemoPace, Event, MissionPacks, ModelInfo, Models, QuakeWorldDemo, QuakeWorldSettings,
+    Random, Stage,
 };
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_nav::{Areas, MovingEntities, PredictionResult, Reachability, Scene, TravelType};
@@ -22,7 +24,8 @@ use qs_sim::quakeworld_client::Collision;
 use qs_sim::{ClientId, Files, LoadOptions, MemoryFiles, NetAdr, QcValue, UserCmd, World};
 
 use super::server::{
-    TIC, checked_models, compiled, options, quake_world, read, settled, source, two_players,
+    TIC, checked_models, compiled, options, quake_world, read, settled, settled_on, source,
+    two_players,
 };
 use crate::navigation::{over, room};
 use crate::play_from_here::map;
@@ -154,6 +157,57 @@ fn text(events: &[Event]) -> String {
         }
     }
     String::from_utf8_lossy(&text).into_owned()
+}
+
+// spec FTEBI-2.2, FTEBI-30.10: a client reads lists of more names than a byte counts, and a demo that
+// it records has them too
+#[test]
+fn a_client_signs_on_to_lists_of_many_names() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&source(
+        "local float n; local string name; while (n < 600) { name = ftos(n);\n\
+         name = strcat(\"progs/\", name); name = strcat(name, \".mdl\"); precache_model(name);\n\
+         name = ftos(n); name = strcat(name, \".wav\"); precache_sound(name); n = n + 1; }",
+        "string(string s) precache_sound = #19;\nstring(float n) ftos = #26;\n\
+         string(string a, string b) strcat = #115;\nvoid() info_player_start = {};",
+    ));
+    let progs = read(&bytes);
+    let mut world = settled_on(Engine::Fteqw, &progs, &bsp);
+    let (id, client) = connected(&mut world, bsp.map_checksums().checksum2);
+    let mut client = client.on_fteqw_server();
+    let files = Rc::new(MemoryFiles::default());
+    client.set_files(Files::new(files.clone()), "base");
+    let is_active = |client: &Client| {
+        let qw = client.game_state().quake_world().unwrap();
+        qw.stage() == Stage::Active
+    };
+    for _ in 0..1000 {
+        frame(&mut world, &progs, id, &mut client);
+        if is_active(&client) {
+            break;
+        }
+    }
+    assert!(is_active(&client));
+    let names = client.model_names().to_vec();
+    assert_eq!(
+        names.iter().position(|name| name == "progs/599.mdl"),
+        Some(602)
+    );
+
+    let argv = [b"record".to_vec(), b"many".to_vec()];
+    client.record_quakeworld(&argv).unwrap();
+    client.stop_quakeworld_recording();
+    let demo = QuakeWorldDemo::open(files.file("base/qw/many.qwd").unwrap());
+    assert_eq!(demo.map().as_deref(), Some("room"));
+    let mut player = client.for_same_server();
+    player
+        .play_quakeworld_demo(demo, DemoPace::EveryFrame)
+        .unwrap();
+    while player.quakeworld_demo_playing() && player.model_names().len() < names.len() {
+        player.frame(0.0, &[], &mut AnyModel, &mut NoRand).unwrap();
+    }
+    assert_eq!(player.model_names(), names);
 }
 
 // spec QW-14.9: a local client connects with the oracle's userinfo, asks for the serverdata

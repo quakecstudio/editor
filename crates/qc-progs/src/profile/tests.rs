@@ -142,12 +142,20 @@ fn message_buffer_sizes() {
     holds(GameProfile::signon_size, 8192, &with(31_500));
 }
 
-// spec LIMIT-6.2, H2-4.8, BUILTIN-18.3: the precache lists
+// spec LIMIT-6.2, H2-4.8, BUILTIN-18.3, FTEBI-2.2: the precache lists
 #[test]
 fn precache_list_sizes() {
-    let with = |vkquake| [(UHEXEN2, 512), (FTE_H2, 512), (VKQUAKE, vkquake)];
-    holds(GameProfile::max_models, 256, &with(8192));
-    holds(GameProfile::max_sounds, 256, &with(2048));
+    let with = |vkquake, fte| {
+        [
+            (UHEXEN2, 512),
+            (VKQUAKE, vkquake),
+            (FTE_QUAKE, fte),
+            (FTE_QW, fte),
+            (FTE_H2, fte),
+        ]
+    };
+    holds(GameProfile::max_models, 256, &with(8192, 16384));
+    holds(GameProfile::max_sounds, 256, &with(2048, 4096));
 }
 
 // spec ENGT-3.16: each engine is given the first game it plays

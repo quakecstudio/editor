@@ -4,7 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_findchainflags, PF_findchainfloat, PF_findchain, PF_FindFlags, PF_FindFloat, PF_FindString, PF_FindList, PF_WasFreed, PF_num_for_edict, PF_edict_for_num, PF_findradius, PF_findradius_list, PF_nextent, PF_Spawn, PF_respawnedict, PF_copyentity, PF_entityprotection, PF_touchtriggers
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, ED_Spawned, PF_Remove, PF_RemoveInstant, PF_h2spawn_temp, PF_setorigin, PF_setsize, PF_setmodel_Internal
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, ED_Spawned, PF_objerror, PF_Remove, PF_RemoveInstant, PF_h2spawn_temp, PF_setorigin, PF_setsize, PF_setmodel_Internal
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, ED_Alloc, ED_Free
 
 //! The builtins that find, make, copy and remove entities (FTEBI-15).
@@ -595,6 +595,7 @@ impl HostCall<'_, '_, '_> {
                 self.remove(now)
             }
             Function::RemoveInstant => self.remove(0.0),
+            Function::Objerror => self.objerror(),
             _ => return None,
         })
     }
@@ -605,16 +606,38 @@ impl HostCall<'_, '_, '_> {
         let mut call = self.call();
         let entity = call.edict(0)?;
         let was_free = call.is_free(entity);
-        let is_ready = call.can_free(entity);
+        self.free(entity, time);
         if was_free {
-            call.engine
+            self.call()
+                .engine
                 .print_for_developer("Tried removing free entity at:\n");
-        } else if is_ready {
+        }
+        Ok(())
+    }
+
+    /// `ED_Free`: takes `entity` out of the map and frees it at `time`, when it may be.
+    fn free(&mut self, entity: EdictNumber, time: f64) {
+        let mut call = self.call();
+        if !call.can_free(entity) {
+            return;
+        }
+        if !call.is_free(entity) {
             call.context.machine().edicts_mut().free(entity, time);
         }
-        if is_ready {
-            self.host.unlink(entity);
-        }
+        self.host.unlink(entity);
+    }
+
+    /// `objerror` (FTEBI-31.1).
+    fn objerror(&mut self) -> Outcome {
+        let mut call = self.call();
+        let message = call.var_string(0)?;
+        let entity = checked_self(call.context)?;
+        call.print_entity(entity);
+        call.engine
+            .print([b"Program error: ".as_slice(), &message, b"\n"].concat());
+        let now = call.engine.clock;
+        self.free(entity, now);
+        self.context.machine().stop_run();
         Ok(())
     }
 

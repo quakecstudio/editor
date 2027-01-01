@@ -184,13 +184,9 @@ impl Client {
                 SVC_SETVIEW => self.level.viewentity = usize::try_from(r.short()).unwrap_or(0),
                 SVC_LIGHTSTYLE => {
                     let i = r.byte();
-                    let slot = usize::try_from(i)
-                        .ok()
-                        .and_then(|i| self.level.lightstyles.get_mut(i))
-                        .ok_or(ParseError::LightStyle(i))?;
                     let mut style = r.string();
                     style.truncate(STYLE_STRING.saturating_sub(1));
-                    *slot = style;
+                    self.set_light_style(i, style)?;
                 }
                 SVC_SOUND => {
                     if let Some(sound) = self.parse_sound_hexen2(&mut r)? {
@@ -446,7 +442,11 @@ impl Client {
                 SVC_MOD_NAME | SVC_SKYBOX => {
                     drop(r.string());
                 }
-                other => return Err(ParseError::Illegible(other)),
+                other => {
+                    if let Some(moved) = self.read_fteqw(other, &mut r, models, events)? {
+                        h2.follow_model(moved);
+                    }
+                }
             }
         }
     }

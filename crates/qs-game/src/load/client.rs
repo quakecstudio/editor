@@ -46,7 +46,7 @@ impl Args {
     /// (QW-13.8).
     pub(super) fn new_client(&self, search_path: &Vfs<StdFs>, map_checksum2: u32) -> Client {
         let packs = MissionPacks::for_game_dirs(search_path.game_names());
-        match self.profile.game() {
+        let client = match self.profile.game() {
             qc_progs::Game::QuakeWorld => {
                 // QW-21.1: the first local client's qport, as the world connected it.
                 let mut client =
@@ -66,6 +66,11 @@ impl Args {
                 } => Client::hexen2(edition, mission_pack),
                 qs_vfs::GameEdition::Quake(_) => Client::new(packs),
             },
+        };
+        if self.profile.starts_as_fte() {
+            client.on_fteqw_server()
+        } else {
+            client
         }
     }
 }

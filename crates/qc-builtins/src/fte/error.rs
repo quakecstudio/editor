@@ -3,7 +3,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_Fixme
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_Fixme, PF_setmodel_Internal
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_memalloc, PF_memrealloc, PF_memcpy, PF_min, PF_max, PF_externcall, PF_error
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, ED_Alloc, ED_AllocIndex
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/initlib.c, PF_memgetval, PF_memsetval
@@ -60,6 +60,8 @@ pub enum FteError {
     NoFunction(String),
     /// `error`, with the program's own text (FTEBI-14.6).
     Program(String),
+    /// An entity was given a model that the list has no room for (FTEBI-31.4).
+    NoPrecache(String),
     /// A builtin refused what it was given, with this message.
     Refused(&'static str),
     /// `memcpy` of fewer than 0 bytes (FTEBI-9.4).
@@ -132,6 +134,7 @@ impl fmt::Display for FteError {
                 number.cast_unsigned()
             ),
             Self::NoFunction(name) => write!(f, "Couldn't find function {name}"),
+            Self::NoPrecache(name) => writeln!(f, "no precache: {name}"),
             Self::Program(text) => write!(f, "Program error: {text}"),
             Self::Refused(message) => f.write_str(message),
             Self::CopySize(size) => writeln!(f, "PF_memcpy: invalid size {size:#x}"),

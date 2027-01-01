@@ -2131,3 +2131,22 @@ fn hexen2_the_weapon_takes_the_power_mode() {
     .unwrap();
     assert_eq!(drawn(&mut c), 128 | 2);
 }
+
+// spec FTEBI-30.9: a stream that runs keeps its model, whose place the server gives another
+#[test]
+fn a_running_stream_follows_its_model() {
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent).on_fteqw_server();
+    read(&mut c, serverinfo(19, 2, 0, None)).unwrap();
+    read(&mut c, stream(29, 2, 2, [0.0; 3])).unwrap();
+    let held = |c: &Client| h2(c).streams()[0].models[0];
+    let before = held(&c);
+    assert_eq!(c.model_name(before), Some("models/stclrbm.mdl"));
+    let late = one(|m| {
+        m.write_byte(77);
+        m.write_short(i32::try_from(before.get()).unwrap());
+        m.write_string(b"models/late.mdl");
+    });
+    read(&mut c, late).unwrap();
+    assert_eq!(c.model_name(before), Some("models/late.mdl"));
+    assert_eq!(c.model_name(held(&c)), Some("models/stclrbm.mdl"));
+}

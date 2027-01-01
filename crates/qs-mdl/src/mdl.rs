@@ -1028,6 +1028,17 @@ impl<'a> Mdl<'a> {
     /// [`MDL_H2_BOUNDS_MARGIN`] on each side. Implements H2-10.5.
     #[must_use]
     pub fn hexen2_bounds(&self) -> ([f32; 3], [f32; 3]) {
+        let (mins, maxs) = self.pose_bounds();
+        (
+            mins.map(|min| min - MDL_H2_BOUNDS_MARGIN),
+            maxs.map(|max| max + MDL_H2_BOUNDS_MARGIN),
+        )
+    }
+
+    /// The box that holds every vertex of every pose, placed by [`Mdl::position`]. A model with no
+    /// vertex has the box that starts from [`MDL_H2_BOUNDS_START`].
+    #[must_use]
+    pub fn pose_bounds(&self) -> ([f32; 3], [f32; 3]) {
         let mut mins: [f32; 3] = std::array::from_fn(|_| MDL_H2_BOUNDS_START);
         let mut maxs: [f32; 3] = std::array::from_fn(|_| -MDL_H2_BOUNDS_START);
         let poses = self.frames.iter().flat_map(|entry| match entry {
@@ -1049,10 +1060,7 @@ impl<'a> Mdl<'a> {
                 }
             }
         }
-        (
-            mins.map(|min| min - MDL_H2_BOUNDS_MARGIN),
-            maxs.map(|max| max + MDL_H2_BOUNDS_MARGIN),
-        )
+        (mins, maxs)
     }
 
     /// A vertex's position in the model: `v * scale + scale_origin` on each axis, in single

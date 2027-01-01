@@ -86,6 +86,55 @@ fn a_program_that_makes_too_many_entities_ends_the_server() {
     assert!(last.contains("made"), "{last}");
 }
 
+// spec FTEVM-18.9: only the run that a builtin started stops
+// spec FTEVM-21.2: what the stopped functions covered is as it was
+// spec FTEBI-31.1: an entity with an error is printed and freed, and the server goes on
+#[test]
+fn an_error_of_an_entity_stops_its_functions() {
+    let source = "void() fails = { local float n = 3; objerror(\"is bad\"); print(\"never\"); };\n\
+        void() stops = { local float n = 4; fails(); print(\"never\"); };\n\
+        void() call = { local float n = 7; local entity me = self; self = spawn(); \
+        self.t_name = \"bad one\"; local entity bad = self; callfunction(\"stops\"); self = me; \
+        if (n == 7) print(\"goes on \", ftos(wasfreed(bad)), \"\\n\"); };\n";
+    let source = format!("void(string s) objerror = #0;\nfloat(entity e) wasfreed = #0;\n{source}");
+    let text = console(&played(&source, LoadOptions::default()).unwrap());
+    let (before, after) = text.split_once("Program error: is bad\n").unwrap();
+    assert!(before.contains("bad one\n"), "{text}");
+    assert!(after.contains("goes on 1\n"), "{text}");
+    assert!(!text.contains("never"), "{text}");
+}
+
+// spec FTEBI-31.2: an entity's fields, but those that are 0 and the parts of a vector
+#[test]
+fn an_entity_in_error_is_printed() {
+    let printed = |calls: &str| {
+        let source = format!(
+            "void(string s) objerror = #0;\nvoid() fails = {{ objerror(\"is bad\"); }};\n\
+             void() call = {{ local entity me = self; self = spawn(); {calls} \
+             callfunction(\"fails\"); self = me; }};\n"
+        );
+        let text = console(&played(&source, LoadOptions::default()).unwrap());
+        let (before, _) = text.split_once("Program error: is bad\n").unwrap();
+        before.to_owned()
+    };
+    let text = printed("self.t_name = \"bad one\"; self.avelocity = '0 2 0';");
+    let (_, fields) = text.split_once("\nEDICT ").unwrap();
+    let fields: Vec<&str> = fields.lines().skip(1).collect();
+    let line = |name: &str| {
+        let mut named = fields.iter().filter(|line| line.starts_with(name));
+        named
+            .next()
+            .map(|line| line.trim_start_matches(name).trim())
+    };
+    assert_eq!(line("t_name"), Some("bad one"));
+    assert_eq!(line("avelocity"), Some("'0 2 0'"));
+    assert_eq!(line("avelocity_y"), None);
+    assert_eq!(line("velocity"), None);
+    let text = printed("remove(self);");
+    assert!(text.ends_with("FREE\n"), "{text}");
+    assert!(!text.contains("EDICT"), "{text}");
+}
+
 // spec FTEBI-15.2: what a new entity starts with, and how often its number was used
 #[test]
 fn a_new_entity_has_ftes_values() {

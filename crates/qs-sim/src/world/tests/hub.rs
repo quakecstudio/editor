@@ -10,8 +10,9 @@
     reason = "test code: a failed unwrap or index is a failed test; the text sliced is ASCII"
 )]
 
+use qc_builtins::engine_state::Precache;
 use qc_edict::system::SystemDefs;
-use qc_progs::{H2_PROGS_V112_CRC, Progs, ReadOptions};
+use qc_progs::{Engine, Game, GameProfile, H2_PROGS_V112_CRC, Progs, ReadOptions};
 use qc_types::{PROGS_OFS_PARM0, Slot};
 use qc_vm::convert::double_to_float;
 use qs_bytes::stdio::format_f;
@@ -860,4 +861,58 @@ fn hexen2_console_sets_the_player_class() {
     assert_eq!(typed("playerclass 9\n"), "Invalid player class.");
     assert_eq!(run.world.setting_text("_cl_playerclass"), Some("3.000000"));
     assert_eq!(float_global(&run, "cl_playerclass"), 3.0);
+}
+
+// spec FTEBI-30.12: a level of a hub that FTE runs has its late names and styles again
+#[test]
+fn a_level_of_ftes_keeps_late_names() {
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let things = entity("thing", "0 0 64", "");
+    let start = || {
+        hexen2_with(
+            &hexen2_ledge(),
+            SOURCE,
+            &things,
+            Vec::new(),
+            options.clone(),
+        )
+    };
+    let mut first = start();
+    first.connect();
+    let bytes = first.progs.clone();
+    let progs = progs(&bytes);
+    let sounds = first
+        .world
+        .server
+        .builtins
+        .engine()
+        .precache_names(Precache::Sound)
+        .len()
+        .max(1);
+    let late = [
+        format!("sv.sound_precache {sounds} \"late.wav\"\n"),
+        "sv.particle_precache 1 \"late.smoke\"\n".to_owned(),
+        "sv.lightstyles 3 \"ab\" 1 0.5 0\n".to_owned(),
+        "sv.lightstyles 300 \"cd\" 1 1 1\n".to_owned(),
+    ];
+    first
+        .world
+        .call(&progs)
+        .restore_lines(late.concat().as_bytes());
+    let text = saved(&mut first, GamestateScope::Level(&stamp()));
+    let state = SavedLevel::read(text.as_bytes()).unwrap();
+    let mut again = start();
+    again
+        .world
+        .restore_level(&progs, &state, RestoreMode::Loadgame)
+        .unwrap();
+    let lines = String::from_utf8(again.world.server.saved_lines()).unwrap();
+    for line in late {
+        assert!(lines.contains(&line), "{line}");
+    }
+    let clients = saved(&mut first, GamestateScope::Clients);
+    assert!(!clients.contains("sv."), "they have none of it");
 }

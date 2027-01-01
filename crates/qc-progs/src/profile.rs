@@ -36,6 +36,10 @@ pub const VKQUAKE_MAX_MODELS: usize = 8192;
 
 /// vkQuake's `MAX_SOUNDS` (BUILTIN-18.3).
 pub const VKQUAKE_MAX_SOUNDS: usize = 2048;
+/// `MAX_PRECACHE_MODELS` in FTE's `engine/common/bothdefs.h` (FTEBI-2.2).
+const FTE_MAX_MODELS: usize = 16384;
+/// `MAX_PRECACHE_SOUNDS` in FTE's `engine/common/bothdefs.h` (FTEBI-2.2).
+const FTE_MAX_SOUNDS: usize = 4096;
 
 /// vkQuake's runaway count in LIMIT-4.3's terms: a run executes at most 0x1000000 statements
 /// (BUILTIN-18.26).
@@ -384,17 +388,17 @@ impl GameProfile {
     }
 
     /// The entries of the model precache list: 256 for Quake and QuakeWorld (LIMIT-6.2), 512
-    /// for Hexen II (H2-4.8), 8192 for vkQuake (BUILTIN-18.3).
+    /// for Hexen II (H2-4.8), 8192 for vkQuake (BUILTIN-18.3) and 16384 for FTEQW (FTEBI-2.2).
     #[must_use]
     pub const fn max_models(self) -> usize {
         match self.engine {
             Engine::VkQuake => VKQUAKE_MAX_MODELS,
+            Engine::Fteqw => FTE_MAX_MODELS,
             Engine::Vanilla
             | Engine::QuakeSpasm
             | Engine::Ironwail
             | Engine::DarkPlaces
             | Engine::Kex
-            | Engine::Fteqw
             | Engine::QuakeWorld
             | Engine::Hexen2 => match self.game {
                 Game::Quake | Game::QuakeWorld => LIMIT_MAX_MODELS,
@@ -404,17 +408,17 @@ impl GameProfile {
     }
 
     /// The entries of the sound precache list: 256 for Quake and QuakeWorld (LIMIT-6.2), 512
-    /// for Hexen II (H2-4.8), 2048 for vkQuake (BUILTIN-18.3).
+    /// for Hexen II (H2-4.8), 2048 for vkQuake (BUILTIN-18.3) and 4096 for FTEQW (FTEBI-2.2).
     #[must_use]
     pub const fn max_sounds(self) -> usize {
         match self.engine {
             Engine::VkQuake => VKQUAKE_MAX_SOUNDS,
+            Engine::Fteqw => FTE_MAX_SOUNDS,
             Engine::Vanilla
             | Engine::QuakeSpasm
             | Engine::Ironwail
             | Engine::DarkPlaces
             | Engine::Kex
-            | Engine::Fteqw
             | Engine::QuakeWorld
             | Engine::Hexen2 => match self.game {
                 Game::Quake | Game::QuakeWorld => LIMIT_MAX_SOUNDS,

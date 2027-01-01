@@ -437,6 +437,9 @@ In these cases the C reads or writes memory that is not the program's, or stops 
 - **FTEVM-18.8** The bytes after the text of a new temporary string, up to the multiple of 4 that is its size,
   are 0. `PR_AllocTempStringLen` in `initlib.c` does not set them. The server gives it `BZ_Malloc`
   (`engine/common/zone.c`), which does not clear the memory, so in FTE they are what was there before.
+- **FTEVM-18.9** When a function that a builtin runs is stopped (FTEVM-21.2), the function that called
+  the builtin goes on. In FTE it stops too, because `PR_AbortStack` leaves the statement at -1. FTE
+  never puts that function's locals back either.
 
 ## FTEVM-19 Number types
 
@@ -477,6 +480,13 @@ In these cases the C reads or writes memory that is not the program's, or stops 
 
   It frees every string that no word of the program's memory has the value of, whatever the word is for. When half
   the numbers still have a string, the room doubles. When every number has one, the room doubles and grows by 1024.
+
+## FTEVM-21 Stopping a run
+
+**Source:** `pr_exec.c`, `PR_AbortStack`, `PR_ExecuteCode`.
+
+- **FTEVM-21.2** A builtin can stop the run it was called from. Every function of the run returns, and
+  the globals that their locals covered are put back. The return slots keep what they have.
 
 ## FTEVM-22 A watched word
 

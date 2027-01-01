@@ -4,7 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_Fixme
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PR_BIError, PF_VarString
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PR_BIError
 
 //! The builtins of a program that FTEQW runs, which their numbers are looked up for (FTEBI-1).
 //!
@@ -41,9 +41,6 @@ use crate::error::{BuiltinError, RuntimeError};
 use crate::fte::value::Values;
 use crate::fte::{Answer, FteError, Function, Numbers};
 
-/// `VARSTRINGLEN`: the text that `PF_VarString` joins, with its ending 0.
-const JOINED_SIZE: usize = 65536 + 8;
-
 /// What a builtin leaves behind: its result is in `OFS_RETURN`.
 type Outcome = Result<(), BuiltinError>;
 
@@ -79,9 +76,9 @@ pub trait FteHost: Builtins {
     /// `World_UnlinkEdict`: takes `entity` out of the map.
     fn unlink(&mut self, _entity: EdictNumber) {}
 
-    /// Answers a call of `function` when it is one that looks at the map or moves things through it;
-    /// `None` when it is not.
-    fn map_builtin(
+    /// Answers a call of `function` when it is one that looks at the map, moves things through it or
+    /// tells the clients something; `None` when it is not.
+    fn world_builtin(
         &mut self,
         _function: Function,
         _context: &mut Context<'_, '_>,
@@ -157,7 +154,7 @@ impl<'m, 'p> HostCall<'_, 'm, 'p> {
             .or_else(|| self.programs(function))
             .or_else(|| self.call().function(function))
             .or_else(|| {
-                let answer = self.host.map_builtin(function, self.context)?;
+                let answer = self.host.world_builtin(function, self.context)?;
                 Some(answer.map_err(BuiltinError::from))
             })
     }
@@ -226,10 +223,7 @@ impl Call<'_, '_, '_> {
     /// `PR_BIError` (FTEBI-2.4): `error` ends the program, or for a developer is printed, and the
     /// call gives 0.
     fn refuse(&mut self, error: FteError) -> Outcome {
-        if !self.engine.is_developer() {
-            return Err(BuiltinError::from(RuntimeError::Fte(error)));
-        }
-        self.engine.print(format!("{error}\n"));
+        self.engine.refuse(error)?;
         self.return_vector([0.0; PROGS_VECTOR_SLOTS])
     }
 
@@ -297,22 +291,7 @@ impl Call<'_, '_, '_> {
 
     /// `PF_VarString`: the text of the parameters from `first` on, joined (FTEBI-3.1).
     fn var_string(&mut self, first: u16) -> Result<Vec<u8>, BuiltinError> {
-        let argc = self.argc();
-        if argc.checked_sub(first) == Some(1) {
-            return self.string(first);
-        }
-        let mut text = Vec::new();
-        for n in first..argc {
-            text.extend(self.string(n)?);
-            if text.len() >= JOINED_SIZE.saturating_sub(1) {
-                self.engine.print_for_developer(format!(
-                    "VarString (builtin call ending with strings) exceeded maximum string length \
-                     of {JOINED_SIZE} chars"
-                ));
-            }
-            text.truncate(JOINED_SIZE.saturating_sub(1));
-        }
-        Ok(text)
+        Ok(self.values().joined(first)?)
     }
 
     /// The three slots of parameter `n`, whatever they hold.

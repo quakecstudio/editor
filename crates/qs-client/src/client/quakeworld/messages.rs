@@ -18,7 +18,8 @@ use crate::client::quakeworld::{
     Role, SCOREBOARD_NAME, SPECTATOR_BIT, Stage, download, frame_index,
 };
 use crate::client::{
-    CLIENT_BEAM_MODELS, Client, Event, GameState, ParseError, Score, SoundRef, SoundStart, stat,
+    CLIENT_BEAM_MODELS, CLIENT_MAX_MODELS, CLIENT_MAX_SOUNDS, Client, Event, GameState, ParseError,
+    Score, SoundRef, SoundStart, stat,
 };
 use crate::message::{
     Reader, SOUND_ATTENUATION_STEP, SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL,
@@ -44,8 +45,6 @@ use qs_sim::quakeworld_client::MoveVars;
 use qs_sim::{ParseRules, next_line, tokenize};
 use qs_units::Vec3;
 
-/// `MAX_MODELS` and `MAX_SOUNDS`: the precache lists are sent as bytes.
-const MAX_PRECACHES: usize = 256;
 /// `PRINT_CHAT`: a print that plays `misc/talk.wav` and is drawn in the high characters.
 const PRINT_CHAT: i32 = 3;
 /// What `Con_Print` reads as a chat line's mark, standing for `con_ormask = 128`.
@@ -185,11 +184,7 @@ impl Client {
                 }
                 SVC_LIGHTSTYLE => {
                     let i = r.byte();
-                    let slot = usize::try_from(i)
-                        .ok()
-                        .and_then(|i| self.level.lightstyles.get_mut(i))
-                        .ok_or(ParseError::LightStyle(i))?;
-                    *slot = r.string();
+                    self.set_light_style(i, r.string())?;
                 }
                 SVC_SOUND => {
                     let sound = Self::parse_sound_quakeworld(&mut r)?;
@@ -340,8 +335,14 @@ impl Client {
                     let choked = r.byte();
                     self.qw_reading()?.mark_choked(choked);
                 }
-                SVC_MODELLIST => self.parse_modellist(&mut r, models, events)?,
-                SVC_SOUNDLIST => self.parse_soundlist(&mut r, models, events)?,
+                SVC_MODELLIST => {
+                    let before = r.byte();
+                    self.parse_modellist(before, &mut r, models, events)?;
+                }
+                SVC_SOUNDLIST => {
+                    let before = r.byte();
+                    self.parse_soundlist(before, &mut r, models, events)?;
+                }
                 SVC_PACKETENTITIES => self.parse_packet_entities(&mut r, Update::Full)?,
                 SVC_DELTAPACKETENTITIES => self.parse_packet_entities(&mut r, Update::Delta)?,
                 SVC_MAXSPEED => self.qw_reading()?.prediction.movevars.maxspeed = r.float(),
@@ -350,7 +351,8 @@ impl Client {
                     self.level.paused = r.byte() != 0;
                     events.push(Event::Pause(self.level.paused));
                 }
-                other => return Err(ParseError::Illegible(i32::from(other))),
+                // Nothing of this game's holds a model's number that may move.
+                other => drop(self.read_fteqw(i32::from(other), &mut r, models, events)?),
             }
         }
         if r.bad() {
@@ -427,16 +429,18 @@ impl Client {
     /// `CL_ParseSoundlist` (QW-14.2): the names from the count the message starts at, then
     /// the next part asked for, or with the list whole `Sound_NextDownload` from its start
     /// (QW-24.3).
-    fn parse_soundlist(
+    pub(in crate::client) fn parse_soundlist(
         &mut self,
+        before: i32,
         r: &mut Reader<'_>,
         models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        let names = Self::read_list(r)?;
+        let limit = self.list_limit(CLIENT_MAX_SOUNDS, self.limits.sounds);
+        let names = Self::read_list(before, limit, r)?;
+        let n = self.next_part(r.byte(), before, names.len());
         let qw = self.qw_reading()?;
         qw.sound_names.extend(names);
-        let n = r.byte();
         if n != 0 {
             events.push(qw.list_command("soundlist", n));
             return Ok(());
@@ -449,15 +453,17 @@ impl Client {
 
     /// `CL_ParseModellist` (QW-14.2): the names from the count, then the next part asked for,
     /// or with the list whole `Model_NextDownload` from its start (QW-24.3).
-    fn parse_modellist(
+    pub(in crate::client) fn parse_modellist(
         &mut self,
+        before: i32,
         r: &mut Reader<'_>,
         models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        let names = Self::read_list(r)?;
+        let limit = self.list_limit(CLIENT_MAX_MODELS, self.limits.models);
+        let names = Self::read_list(before, limit, r)?;
+        let n = self.next_part(r.byte(), before, names.len());
         self.qw_reading()?.model_names.extend(names);
-        let n = r.byte();
         if n != 0 {
             events.push(self.qw_reading()?.list_command("modellist", n));
             return Ok(());
@@ -502,10 +508,10 @@ impl Client {
         Ok(())
     }
 
-    /// A list's names: its first count byte, then strings to an empty one, each counted,
-    /// `if (numsounds == MAX_SOUNDS) Host_EndGame ("Server sent too many sound_precache");`.
-    fn read_list(r: &mut Reader<'_>) -> Result<Vec<String>, ParseError> {
-        let mut count = usize::try_from(r.byte()).unwrap_or(0);
+    /// A list's names after the `before` of its earlier parts: strings to an empty one, each
+    /// counted, `if (numsounds == MAX_SOUNDS) Host_EndGame ("Server sent too many sound_precache");`.
+    fn read_list(before: i32, limit: usize, r: &mut Reader<'_>) -> Result<Vec<String>, ParseError> {
+        let mut count = usize::try_from(before).unwrap_or(0);
         let mut names = Vec::new();
         loop {
             let name = r.string();
@@ -513,7 +519,7 @@ impl Client {
                 return Ok(names);
             }
             count = count.saturating_add(1);
-            if count == MAX_PRECACHES {
+            if count == limit {
                 return Err(ParseError::TooManyPrecaches);
             }
             names.push(String::from_utf8_lossy(&name).into_owned());

@@ -106,7 +106,8 @@ impl Client {
             particles: self.scene_particles(),
             particle_texture: self.state.particle_texture(),
             lightstyles: self.level.lightstyles.clone(),
-            style_rates: self.state.style_rates(),
+            style_rates: self.style_rates(),
+            style_colors: self.style_colors(),
             colors: self.level.scores.iter().map(|score| score.colors).collect(),
             wearing: self.state.wearing(),
         }

@@ -14,7 +14,7 @@ use qs_bsp::{Bsp, BspVersion, Submodel};
 use crate::clients::Clients;
 use crate::collision::Collision;
 use crate::debug::Debugger;
-use crate::messages::{ServerMessages, Vis};
+use crate::messages::{FteLevel, ServerMessages, Vis};
 use crate::physics::Sound;
 use crate::physics::fteqw::FteFrames;
 use crate::physics::quakeworld::QuakeWorldServer;
@@ -78,6 +78,8 @@ pub struct Server {
     pub(crate) rules: PhysicsRules,
     /// What FTEQW's frames keep from one to the next (FTEBI-21).
     pub(crate) frames: FteFrames,
+    /// What FTEQW's server keeps of the level for its clients (FTEBI-25, FTEBI-30 to FTEBI-32).
+    pub(crate) fte: FteLevel,
 }
 
 impl Server {
@@ -117,6 +119,7 @@ impl Server {
             quakeworld: QuakeWorldServer::default(),
             rules: PhysicsRules::from(profile),
             frames: FteFrames::default(),
+            fte: FteLevel::default(),
         }
     }
 
