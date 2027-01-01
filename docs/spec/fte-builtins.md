@@ -761,7 +761,7 @@ the first program that has the name, and -3 the last. A game has one program her
 **Source:** `server/pr_cmds.c`, `PF_bprint`, `PF_sprint`, `PF_isbackbuffered`, `PF_centerprint_Internal`,
 `PF_stuffcmd_Internal`, `PF_conprint`, `PF_sprint_qex`, `PF_bprint_qex`, `PF_centerprint_qex`, `SV_Prompt_Input`,
 `SV_Prompt_Resend`, `PF_prompt_qex`, `PF_promptchoice_qex`; `server/sv_send.c`, `SV_PrintToClient`,
-`SV_BroadcastPrintf`, `SV_WriteCenterPrint`; `common/translate.c`, `TL_Reformat`.
+`SV_BroadcastPrintf`, `SV_WriteCenterPrint`; `server/sv_user.c`, `SVNQ_Spawn_f`; `common/translate.c`, `TL_Reformat`.
 
 - **FTEBI-25.1** `bprint` prints to every client. `sprint` prints to one client. In a program of QuakeWorld's a level
   comes before the text, and a client is not sent a print below its own level. FTE prints a `bprint` on the system's
@@ -792,6 +792,8 @@ the first program that has the name, and -3 the last. A game has one program her
   the choice changes, in the place of any centre print. `ex_clearprompt` takes the question away.
 - **FTEBI-25.12** While a client is asked, moving forward or back changes the choice and it goes round at the ends.
   Moving right takes the choice, which sets the client's `impulse`. The client does not move.
+- **FTEBI-25.13** In a program of Quake's, what `ClientConnect` and `PutClientInServer` send to the client that comes in
+  reaches it, after the names, the light styles and the counts of the level. id's server drops it there (NET-2.4).
 
 ## FTEBI-30 The lists of names
 

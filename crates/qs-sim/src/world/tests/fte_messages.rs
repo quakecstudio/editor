@@ -254,6 +254,22 @@ fn a_command_is_for_whom_its_flags_say() {
     assert_eq!(who(&sent, b"\x09a mark\0"), FIRST);
 }
 
+// spec FTEBI-25.13: what a player is sent while it comes in reaches it
+// spec FTEBI-25.6: with 8 a command may be lost, as it is for a player that is not in yet
+#[test]
+fn a_command_may_be_lost() {
+    let setup = Setup {
+        more: "void() ClientConnect = { stuffcmdflags(self, 8, \"is lost\"); \
+               stuffcmdflags(self, 0, \"a mark\"); };",
+        ..Setup::default()
+    };
+    let mut told = setup.loaded();
+    told.enter();
+    let sent = told.sent();
+    assert_eq!(who(&sent, b"is lost"), NONE);
+    assert_eq!(who(&sent, MARK), ALL);
+}
+
 // spec FTEBI-25.7: a player of ours reads all that it is sent, and the world is none
 #[test]
 fn a_player_has_nothing_that_waits() {
@@ -1047,4 +1063,30 @@ fn a_saved_game_keeps_late_names() {
     loaded.world.restore(&progs, &save).unwrap();
     assert!(has_late_names(&loaded));
     assert_eq!(loaded.world.light_style(70), None);
+}
+
+// spec FTEBI-30.12: a line is taken when its name is the next of its own list
+#[test]
+fn a_saved_line_is_the_next_of_its_list() {
+    let mut told = calling("").played();
+    let progs = told.run.progs.clone();
+    let progs = Progs::read_with(&progs, ReadOptions::UNCHECKED).unwrap();
+    let world = &mut told.run.world;
+    let count = |world: &World, kind| world.server.builtins.engine().precache_names(kind).len();
+    let [models, sounds] = [Precache::Model, Precache::Sound].map(|kind| count(world, kind));
+    assert_ne!(models, sounds);
+    let lines = format!(
+        "sv.model_precache {sounds} \"progs/a.mdl\"\nsv.sound_precache {models} \"b.wav\"\n\
+         sv.unknown {models} \"c\"\nsv.particle_precache 2 \"d\"\n\
+         sv.lightstyles 65536 \"e\" 1 1 1\n"
+    );
+    let before = world.server.saved_lines();
+    world.call(&progs).restore_lines(lines.as_bytes());
+    assert_eq!(world.server.saved_lines(), before);
+    for number in 1..1030 {
+        let line = format!("sv.particle_precache {number} \"effect {number}\"\n");
+        world.call(&progs).restore_lines(line.as_bytes());
+    }
+    let saved = String::from_utf8(world.server.saved_lines()).unwrap();
+    assert_eq!(saved.matches("sv.particle_precache").count(), 1023);
 }
