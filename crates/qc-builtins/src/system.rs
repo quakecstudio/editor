@@ -61,6 +61,16 @@ pub trait System {
     /// [`Refused`] when there is none.
     fn rename(&self, from: &[u8], to: &[u8]) -> Result<(), Refused>;
 
+    /// From now on the host remembers what each change takes away, for a debugger that runs a
+    /// frame again from its start. A host whose files a copy of the engine copies does nothing.
+    fn remember_changes(&self) {}
+
+    /// The files are as they were when the host began to remember, which it goes on with.
+    fn undo_changes(&self) {}
+
+    /// The changes stay, and the host remembers no more.
+    fn keep_changes(&self) {}
+
     /// How the player's place tells the time at `time`, in seconds since 1970.
     fn zone(&self, _time: i64) -> Zone {
         Zone::default()
@@ -268,3 +278,6 @@ impl System for MemorySystem {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -74,6 +74,7 @@ fn found(pattern: &str, flags: i32, package: Option<&str>) -> Vec<String> {
 #[test]
 fn a_search_goes_through_the_packages() {
     assert_eq!(found("*.txt", 0, None), ["b.txt", "a.txt", "c.txt"]);
+    assert_eq!(found("a*:b*", 16, None), ["a.txt", "b.txt"]);
     assert_eq!(
         found("*.txt", 4, None),
         ["b.txt", "a.txt", "A.txt", "c.txt"]

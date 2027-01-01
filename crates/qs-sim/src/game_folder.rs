@@ -3,8 +3,10 @@
 //! [`GameFolder`]: the files on the disk that a game's programs read and write (BUILTIN-18.52,
 //! FTEBI-53.8).
 
+use core::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,15 +24,31 @@ pub struct GameFolder {
     files: Rc<Vfs<StdFs>>,
     /// The folder that new files are written in.
     root: PathBuf,
+    /// The files changed since the host began to remember, each with the bytes that it had then,
+    /// `None` for a file that was not there.
+    changed: RefCell<Option<Before>>,
 }
+
+/// Files, each with the bytes that it had before it was changed.
+type Before = BTreeMap<PathBuf, Option<Vec<u8>>>;
 
 impl GameFolder {
     /// The game on the search path `files`.
     #[must_use]
     pub fn new(files: Rc<Vfs<StdFs>>) -> Self {
         Self {
-            root: PathBuf::from(files.game_dir()),
+            root: files.game_path(),
             files,
+            changed: RefCell::new(None),
+        }
+    }
+
+    /// Keeps what the file `path` has before it is changed, while the host remembers.
+    fn will_change(&self, path: &Path) {
+        if let Some(changed) = &mut *self.changed.borrow_mut()
+            && !changed.contains_key(path)
+        {
+            changed.insert(path.to_owned(), fs::read(path).ok());
         }
     }
 
@@ -156,6 +174,7 @@ impl System for GameFolder {
 
     fn write(&self, name: &[u8], bytes: &[u8]) -> Result<(), Refused> {
         let path = self.own_path(name)?;
+        self.will_change(&path);
         let folder = path.parent().unwrap_or(&self.root);
         let written = fs::create_dir_all(folder).and_then(|()| fs::write(&path, bytes));
         written.map_err(|_| Refused)
@@ -163,12 +182,47 @@ impl System for GameFolder {
 
     fn remove(&self, name: &[u8]) -> Result<(), Refused> {
         let path = self.own_path(name)?;
+        self.will_change(&path);
         fs::remove_file(&path).map_err(|_| Refused)
     }
 
     fn rename(&self, from: &[u8], to: &[u8]) -> Result<(), Refused> {
         let (from, to) = (self.own_path(from)?, self.own_path(to)?);
-        fs::rename(&from, to).map_err(|_| Refused)
+        if !from.exists() {
+            return Err(Refused);
+        }
+        self.will_change(&from);
+        self.will_change(&to);
+        // FTEBI-11.6: `FS_Rename2` makes the folder of the new name first.
+        let folder = to.parent().unwrap_or(&self.root);
+        let renamed = fs::create_dir_all(folder).and_then(|()| fs::rename(&from, &to));
+        renamed.map_err(|_| Refused)
+    }
+
+    fn remember_changes(&self) {
+        self.changed.replace(Some(Before::new()));
+    }
+
+    fn undo_changes(&self) {
+        let changed = self.changed.replace(None);
+        let Some(changed) = changed else {
+            return;
+        };
+        for (path, bytes) in changed {
+            let undone = match bytes {
+                Some(bytes) => fs::write(&path, bytes),
+                None if path.exists() => fs::remove_file(&path),
+                None => Ok(()),
+            };
+            if let Err(error) = undone {
+                tracing::warn!(path = %path.display(), %error, "a file was not put back");
+            }
+        }
+        self.remember_changes();
+    }
+
+    fn keep_changes(&self) {
+        self.changed.replace(None);
     }
 
     fn zone(&self, time: i64) -> Zone {

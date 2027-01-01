@@ -94,6 +94,8 @@ them, a kind at a time. Until then the re-release's prints, `ex_localsound`, `ex
   | `sv_gameplayfix_multiplethinks` | `sv_gameplayfix_multiplethinksperframe` |
   | `sv_nqplayerphysics` | `sv_nomsec` |
   | `sv_progs` | `progs` |
+- **FTEBI-2.10** `pr_maxedicts` is how many entities the next level has room for. Ours has room for 32000 at most
+  (NET-6.12), where FTE has as many as the setting says.
 
 ## FTEBI-3 Text
 
@@ -179,6 +181,9 @@ as C's conversion to a `size_t` gives on id's machine.
   letters match in either case.
 - **FTEBI-6.6** `buf_cvarlist` fills a buffer with the sorted names of the settings that match one pattern and not the
   other. A pattern without `*` or `?` matches the start of a name.
+- **FTEBI-6.7** FTE's saved game has each buffer whose second parameter of `buf_create` was odd, or was not given
+  (`PR_buf_savegame`). Ours has none of them yet. After a load the program has the buffers that its spawn functions made
+  as the level loaded, and no others.
 
 ## FTEBI-7 Hash tables
 
@@ -193,9 +198,11 @@ as C's conversion to a `size_t` gives on id's machine.
   the newest of the type asked for, or the one a number of places after it.
 - **FTEBI-7.4** `hash_delete` takes the newest value of a name out and gives it.
 - **FTEBI-7.5** `hash_getkey` counts along the table's lists. `Hash_Key` says which list a name is in, and the newest
-  name of a list is first.
+  name of a list is first. A table asked for with fewer than 4 lists has 64. `hash_getcb` does nothing in FTE.
 - **FTEBI-7.6** Table 0 exists without being made and outlives the map. Its values are texts unless a value says
   otherwise.
+- **FTEBI-7.7** FTE's saved game has every table of the program (`PR_hash_savegame`). Ours has none of them yet. After a
+  load the program has table 0, and those that its spawn functions made as the level loaded.
 
 ## FTEBI-8 Settings
 
@@ -210,6 +217,9 @@ as C's conversion to a `size_t` gives on id's machine.
   leaves out the zeros at the end.
 - **FTEBI-8.3** `registercvar` reads its value only when the program gives flags too. It gives 1 when it made the
   setting, and 0 when there was one or the name cannot be a setting's.
+  With flag 32 the setting is saved, with 256 the clients of a QuakeWorld server are told of it, and with 2048 it is
+  private. FTE marks a cheat with 16 and a player's own with 512, and ours does nothing for either. The console names
+  any other.
 - **FTEBI-8.4** `cvar_type` gives the sum of these numbers, and 0 when there is no such setting:
   - 1 for a setting that exists;
   - 2 for a saved one;
@@ -248,7 +258,7 @@ as C's conversion to a `size_t` gives on id's machine.
   - `pointer invalid - out of range`, when the 8 bytes before the address are not in memory;
   - `unable to free the non-null empty string constant`, when the same is so and an empty string is at the address.
 - **FTEBI-9.2** A pointer to a temporary string reads only the bytes the string has, less its last. Writing past them
-  makes the string longer, up to 1048576 bytes.
+  makes the string longer, up to 1048576 bytes, and it keeps the bytes that it had.
 - **FTEBI-9.3** For any other pointer the offset of `memcpy`, `memcmp` and `memfill8` moves the bytes that are checked,
   but not the bytes that are used. All those bytes must be in memory, and one more after them. Address 0 names no bytes.
 - **FTEBI-9.4** `memcpy` may copy between bytes that overlap. `memcmp` gives the difference of the first two bytes that
@@ -304,13 +314,14 @@ as C's conversion to a `size_t` gives on id's machine.
 - **FTEBI-11.5** A file is written when it is closed, whole. Until then the program and others read what was there. A
   file open to read takes no writing.
 - **FTEBI-11.6** `frename` and `fremove` give 0 when they are done, -1 for a refused name and -5 when the file is not in
-  `data/`. FTE's server for Unix has 0 and -5 of `fremove` the other way round. Its client for Linux and its programs
-  for Windows do not.
+  `data/`. `frename` makes the folders of the new name. FTE's server for Unix has 0 and -5 of `fremove` the other way
+  round. Its client for Linux and its programs for Windows do not.
 
   `fcopy` gives 0, or -1 when there is nothing to copy, or -2 when it cannot write. FTE's `fcopy` writes the copy to the
   file that it reads, so the copy is never made and the file can be lost. Ours writes the copy.
 - **FTEBI-11.7** A file that is still open when the program ends is closed, before the next level's program starts. The
-  console says so for one that was open to write, and for any other only to a developer.
+  console says so for one that was open to write, and for any other only to a developer. When the next level does not
+  load, this one goes on (CLIENT-12.2), and its program has open again what it had.
 - **FTEBI-11.8** `fexists` gives 0 always. FTE asks whether the file is in the first folder it searches, and counts the
   folders from 2. `rmtree` prints that it is not there. `whichpack` gives the name of the pack a file is in, empty for a
   file in no pack, and with flag 2 the path of the pack or the folder.
@@ -344,6 +355,7 @@ as C's conversion to a `size_t` gives on id's machine.
   local time as `2024-01-31 23:59:59`, and nothing for a file in a pack.
 - **FTEBI-12.5** The fourth parameter chooses one pack by its name, and with flag 2 a pack or a folder by its path. With
   flag 8 too, the pack or folder need not be one that the engine reads.
+- **FTEBI-12.6** A search that is still open when the program ends is closed, and the console says so to a developer.
 
 ## FTEBI-53 How a game starts
 
@@ -449,9 +461,12 @@ FS-7 says how the game's files are found, and what its manifest gives.
 
   FTE looks again at each level. Ours keeps the first level's game, so all the programs of a mod must be of one game.
 - **FTEBI-53.11** `set`, `seta` and `set_tp` give a setting its text, and make the setting when there is none:
-  - The text is the third word when that word is in quotes.
+  - The text is the third word when that word is in quotes, or is one that starts with `\"` (FTEBI-10.2).
   - Any other text is the rest of the line, up to a `//`, without the white space at its end.
   - With no name or no text, `%s %s <value>` is printed with the command and the name, or `<var>` for no name.
-  - A setting that `seta` has set is saved in the host's `config.cfg`, as a line of `seta`. Its text
-    is in quotes, unless the text has a quote in it.
+  - A setting that `seta` has set is saved in the host's `config.cfg`, as a line of `seta`.
   - A `$` in the text stays as it is. FTE puts the text of the setting that it names there.
+- **FTEBI-53.12** The console runs a line at a time. A line ends at a line end, or at a `;` that is in no comment and in no
+  quotes. Quotes that start with `\"` go on past `\"` and `\\`.
+- **FTEBI-53.13** `config.cfg` has each text as FTEBI-10.5 writes it. So a text with a line end or a `"` is one word of one
+  line, and the next host reads it as it was.

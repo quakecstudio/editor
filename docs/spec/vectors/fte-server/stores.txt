@@ -69,6 +69,8 @@ tables
 []
 [for the next map]
 2
+alpha delta gamma beta 
+beta delta alpha gamma 
 PF_hash_findtab: invalid hash table
 PF_hash_findtab: invalid hash table
 PF_hash_findtab: invalid hash table

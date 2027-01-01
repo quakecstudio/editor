@@ -84,9 +84,7 @@ impl Match {
 /// number below 0 to a `size_t` gives one past every list on id's machine.
 #[must_use]
 pub(crate) fn number_of(handle: f32, first: f32) -> Option<usize> {
-    let number = float_to_int(handle - first);
-    let below = handle - first <= -1.0;
-    usize::try_from(number).ok().filter(|_| !below)
+    usize::try_from(float_to_int(handle - first)).ok()
 }
 
 impl Buffers {

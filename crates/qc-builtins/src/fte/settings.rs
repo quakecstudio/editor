@@ -11,7 +11,7 @@
 pub(crate) const REFUSED: &[u8] = b"\"^$ \t\r\n;";
 
 /// The second names of settings, `name2`, each with the name of the setting it stands for.
-const SECOND_NAMES: [(&str, &str); 16] = [
+pub const SECOND_NAMES: [(&str, &str); 16] = [
     ("com_gamename", "com_protocolname"),
     ("edgefriction", "pm_edgefriction"),
     ("fs_basedir", "fs_basepath"),

@@ -13,7 +13,7 @@ use super::vkquake::text;
 use super::{Running, compile, compile_for_fteqw, entity, ledge, quake_on, running_from};
 use crate::fixtures::folder::Folder;
 use crate::settings::Setting;
-use crate::{GameFolder, HostState, LoadOptions};
+use crate::{GameFolder, HostState, LoadOptions, SaveGame};
 
 const BUILTINS: &str = "\
 float(string name, float mode) fopen = #110;
@@ -67,7 +67,18 @@ fn system(folder: &Folder, engine: Engine) -> Host {
 /// A level of the game in `folder` on `engine`, after the level that `host` is of, whose
 /// `worldspawn` does `body`.
 fn level(folder: &Folder, engine: Engine, body: &str, host: Option<HostState>) -> Running {
-    let source = format!("{BUILTINS}void() worldspawn = {{ {body} }};\n");
+    level_with(folder, engine, "", body, host)
+}
+
+/// [`level`] of a program that has `declared` too.
+fn level_with(
+    folder: &Folder,
+    engine: Engine,
+    declared: &str,
+    body: &str,
+    host: Option<HostState>,
+) -> Running {
+    let source = format!("{BUILTINS}{declared}\nvoid() worldspawn = {{ {body} }};\n");
     let program = if quake_on(engine).starts_as_fte() {
         compile_for_fteqw(&source)
     } else {
@@ -165,10 +176,37 @@ fn a_file_left_open_is_closed_at_the_end() {
         let write = "fputs(fopen(\"left.txt\", 2), \"kept\");";
         let mut first = level(&folder, engine, write, None);
         let mut host = first.world.host_state();
-        first.world.end_program(&mut host);
+        let _open = first.world.end_program(&mut host);
         let read = "said = strzone(fgets(fopen(\"left.txt\", 0)));";
         let second = level(&folder, engine, read, Some(host));
         assert_eq!(text(&second, "said"), "kept", "{engine:?}");
+    }
+}
+
+// spec FTEBI-11.7: a level that stays when no other loads has the files and the tables that its
+// program had
+#[test]
+fn a_program_resumes_with_what_it_had_open() {
+    for engine in ENGINES {
+        let folder = quake("resumed");
+        let write = "answer = fopen(\"left.txt\", 2); fputs(answer, \"kept\");";
+        let mut run = level(&folder, engine, write, None);
+        let before = run.world.server.builtins.engine().clone();
+        let mut host = run.world.host_state();
+        let open = run.world.end_program(&mut host);
+        let ended = run.world.server.builtins.engine();
+        assert_ne!(
+            (&ended.files, &ended.fte),
+            (&before.files, &before.fte),
+            "{engine:?}"
+        );
+        run.world.resume_program(open);
+        let resumed = run.world.server.builtins.engine();
+        assert_eq!(
+            (&resumed.files, &resumed.fte),
+            (&before.files, &before.fte),
+            "{engine:?}"
+        );
     }
 }
 
@@ -185,6 +223,23 @@ fn ftes_console_tells_of_a_file_left_open() {
         "{console}"
     );
     assert!(!console.contains("maps.txt was"), "{console}");
+}
+
+// spec FTEBI-12.6: a developer's console says so of a search that was left open
+#[test]
+fn ftes_console_tells_a_developer_of_an_open_search() {
+    let folder = quake("searching");
+    let search = "void(string name, string value) cvar_set = #72;\n\
+        float(string pattern, float flags, float quiet) search_begin = #0;";
+    for (developer, is_told) in [("0", false), ("1", true)] {
+        let body =
+            format!("cvar_set(\"developer\", \"{developer}\"); search_begin(\"*.txt\", 0, 1);");
+        let mut run = level_with(&folder, Engine::Fteqw, search, &body, None);
+        run.world.shut_down_server();
+        let console = String::from_utf8_lossy(&run.world.server.console_out);
+        let told = console.contains("search was still active (pattern: *.txt)\n");
+        assert_eq!(told, is_told, "{console}");
+    }
 }
 
 // spec FTEBI-7.6: the table that outlives a map has in the next level what it was given in this one
@@ -206,9 +261,43 @@ fn one_table_outlives_the_level() {
     };
     let mut first = on("hash_add(0, \"key\", \"value\");", None);
     let mut host = first.world.host_state();
-    first.world.end_program(&mut host);
+    let _open = first.world.end_program(&mut host);
     let second = on("said = strzone(hash_get(0, \"key\"));", Some(host));
     assert_eq!(text(&second, "said"), "value");
+}
+
+// spec FTEBI-6.7, FTEBI-7.7: after a load the program has the buffers and the tables of its spawn
+// functions, as they made them, and none that it made or changed later
+#[test]
+fn a_saved_game_has_no_buffers_and_tables() {
+    let source = format!(
+        "{BUILTINS}float() buf_create = #0;\n\
+         float(float buffer, string text, float order) bufstr_add = #0;\n\
+         float(float lists) hash_createtab = #0;\n\
+         void() make = {{ bufstr_add(buf_create(), \"text\", 1); hash_createtab(8); }};\n\
+         void() PutClientInServer = {{ self.health = 100; }};\n\
+         void() worldspawn = {{ make(); }};\nvoid() StartFrame = {{ make(); }};\n"
+    );
+    let program = compile_for_fteqw(&source);
+    let start = || {
+        let options = LoadOptions {
+            profile: quake_on(Engine::Fteqw),
+            ..LoadOptions::default()
+        };
+        running_from(&ledge(), program.clone(), "", Vec::new(), options)
+    };
+    let stores = |run: &Running| run.world.server.builtins.engine().fte.clone();
+    let progs = Progs::read_with(&program, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    let mut run = start();
+    run.world.connect(&progs).unwrap();
+    run.frames(2, 0.1).unwrap();
+    let save = SaveGame::read(&run.world.save_game(&progs).unwrap()).unwrap();
+
+    let mut loaded = start();
+    let fresh = stores(&loaded);
+    assert_ne!(stores(&run), fresh);
+    loaded.world.restore(&progs, &save).unwrap();
+    assert_eq!(stores(&loaded), fresh);
 }
 
 // spec NAV-3.6: a copy to try moves in reads the game's files, and what it writes is lost
@@ -312,4 +401,83 @@ fn an_address_opens_nothing() {
         let console = String::from_utf8_lossy(&run.world.server.console_out);
         assert!(!console.contains("Access denied"), "{address}: {console}");
     }
+}
+
+// spec FTEBI-11.6: a copy that cannot be written gives -2
+#[test]
+fn a_copy_finds_a_folder_of_its_name() {
+    let folder = quake("copy");
+    std::fs::create_dir_all(folder.path().join("mod/data/there")).unwrap();
+    let copy = "float(string from, string to) fcopy = #0;";
+    let body = "answer = fcopy(\"maps.txt\", \"there\") * 10; \
+        answer = answer + fcopy(\"maps.txt\", \"copy.txt\");";
+    let run = level_with(&folder, Engine::Fteqw, copy, body, None);
+    assert_eq!(global_float(&run, "answer"), -20.0);
+    let copy = std::fs::read(folder.path().join("mod/data/copy.txt")).unwrap();
+    assert_eq!(copy, b"start");
+}
+
+// spec FTEBI-12.4: when a file in a folder was written, and nothing when that is not known
+#[test]
+fn a_search_tells_when_a_file_was_written() {
+    let written = |seconds| {
+        let folder = quake("written");
+        let file = std::fs::File::options()
+            .write(true)
+            .open(folder.path().join("id1/maps.txt"))
+            .unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        file.set_modified(time).unwrap();
+        let search = "float(string pattern, float flags, float quiet) search_begin = #0;\n\
+            string(float search, float number) search_getfilemtime = #0;";
+        let body = "said = strzone(search_getfilemtime(search_begin(\"maps.txt\", 0, 1), 0));";
+        let run = level_with(&folder, Engine::Fteqw, search, body, None);
+        text(&run, "said")
+    };
+    // 01:46:40 on the 9th in Greenwich, and the 8th to the west of it.
+    let local = written(1_000_000_000);
+    assert!(local.starts_with("2001-09-0"), "{local}");
+    assert_eq!(local.len(), "2001-09-09 01:46:40".len());
+    assert_eq!(written(0), "");
+}
+
+// spec FTEBI-9.6: the last word of memory is outside it, and the one before is not
+#[test]
+fn the_last_word_of_memory_is_not_read() {
+    let source = "__variant(__variant *from, float word) memgetval = #0;\n\
+        float read;\n\
+        void() StartFrame = { if (parm1) { memgetval(__NULL__, parm1); read = read + 1; } };\n\
+        void() worldspawn = {};\n";
+    let options = LoadOptions {
+        profile: quake_on(Engine::Fteqw),
+        ..LoadOptions::default()
+    };
+    let program = compile_for_fteqw(source);
+    let mut run = running_from(&ledge(), program, "", Vec::new(), options);
+    let edicts = run.world.machine().edicts();
+    let memory = edicts.layout().fte_memory().unwrap();
+    let words = f64::from(memory.used(edicts.num_edicts())) / 4.0;
+    let mut reads = |word: f64| {
+        let word = word.to_string().parse::<f32>().unwrap();
+        run.set_raw_global("parm1", word.to_bits().cast_signed());
+        run.frames(1, 0.1).is_ok()
+    };
+    assert!(reads(words - 2.0));
+    assert!(!reads(words - 1.0));
+}
+
+// spec FTEBI-8.3: a flag of `registercvar` makes a setting that the clients are told of
+#[test]
+fn a_registered_setting_is_told_to_the_clients() {
+    let folder = quake("registered");
+    let register = "float(string name, string value, optional float flags) registercvar = #0;";
+    let body = "registercvar(\"served\", \"5\", 256); registercvar(\"served\", \"6\", 256); \
+        registercvar(\"odd name\", \"5\", 256); registercvar(\"saved\", \"5\", 32);";
+    let run = level_with(&folder, Engine::Fteqw, register, body, None);
+    let cvars = &run.world.server.builtins.engine().cvars;
+    let is_told = |name| cvars.server_info_name(name).is_some();
+    assert_eq!(
+        ["served", "odd name", "saved"].map(is_told),
+        [true, false, false]
+    );
 }

@@ -9,7 +9,7 @@
 
 use qc_progs::{Function as ProgramFunction, Game, GameProfile, Progs, ProgsFile, write};
 
-use super::buffers::number_of;
+use super::buffers::{Buffer, Match, number_of};
 use super::hash::{Tables, Value, ValueType};
 use super::{Answer, Function, Logic, Mvdsv, Numbers, Offered, Rules, Taken, Unnamed};
 use crate::engine_state::Cvars;
@@ -322,6 +322,29 @@ fn a_number_below_the_first_is_none() {
     assert_eq!(number_of(0.5, 1.0), Some(0));
     assert_eq!(number_of(0.0, 1.0), None);
     assert_eq!(number_of(-7.0, 0.0), None);
+}
+
+// spec FTEBI-6.2: the last place of a buffer is 1048576
+#[test]
+fn a_buffer_has_a_last_place() {
+    let mut buffer = Buffer::default();
+    assert_eq!(buffer.set(1_048_577, Vec::new()), None);
+    assert_eq!(buffer.set(1_048_576, Vec::new()), Some(()));
+}
+
+// spec FTEBI-6.5: each number of `bufstr_find` compares in its own way
+#[test]
+fn each_number_compares_in_its_own_way() {
+    let ways = [0, 1, 2, 3, 4, 5].map(Match::from_parm);
+    let wanted = [
+        Match::Pattern,
+        Match::Exact,
+        Match::Start,
+        Match::End,
+        Match::Within,
+        Match::Pattern,
+    ];
+    assert_eq!(ways, wanted);
 }
 
 // spec FTEBI-7.6: table 0 cannot be destroyed, and outlives the program

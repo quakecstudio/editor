@@ -2,10 +2,13 @@
 
 //! The files of commands that a game for FTEQW runs, and the settings they lock (FTEBI-53).
 
+use qc_builtins::fte::SECOND_NAMES;
 use qc_progs::{Engine, Progs};
+use qs_vfs::{StdFs, Vfs};
 
 use super::{Running, compile_for_fteqw, ledge, quake_on, running_from};
-use crate::LoadOptions;
+use crate::fixtures::folder::Folder;
+use crate::{FteStart, LoadOptions};
 
 /// A level of a game with `files`, whose host has run `startup`, and whose manifest has the
 /// commands `after_defaults`.
@@ -206,15 +209,17 @@ fn set_gives_a_setting_its_text() {
     assert_eq!(setting(&run, "mine"), "5");
 }
 
-// spec FTEBI-53.11: the host's file has a line of `seta` for each setting that `seta` gave a text,
+// spec FTEBI-53.11, FTEBI-53.13: the host's file has a line of `seta` for each setting that `seta` gave a text,
 // and running the line gives the same text again.
 #[test]
 fn seta_is_saved() {
     let mut run = game(&[]);
     console(
         &mut run,
-        "set passing 1\nseta kept some words\nkept \"now two\"\nseta said he said \"no\" twice\n",
+        "set passing 1\nseta kept some words\nkept \"now two\"\nseta said he said \"no\" twice\n\
+         seta lines \\\"one\\nunbindall; \\\"two\\\"\\\\\"\n",
     );
+    assert_eq!(setting(&run, "lines"), LINES);
     let saved = run.world.archived_settings();
     assert!(saved.contains("seta kept \"now two\"\n"), "{saved}");
     assert!(!saved.contains("passing"), "{saved}");
@@ -222,6 +227,76 @@ fn seta_is_saved() {
     console(&mut next, "");
     assert_eq!(setting(&next, "kept"), "now two");
     assert_eq!(setting(&next, "said"), "he said \"no\" twice");
+    assert_eq!(setting(&next, "lines"), LINES);
+    assert_eq!(next.world.archived_settings(), saved);
+}
+
+/// A text that would be three commands without its quotes.
+const LINES: &str = "one\nunbindall; \"two\"\\";
+
+// spec FTEBI-53.12: a line ends at a `;` that is in no quotes and in no comment
+#[test]
+fn a_line_ends_outside_quotes() {
+    let mut run = game(&[]);
+    for (line, printed) in [
+        ("echo one;echo two", "one\ntwo\n"),
+        ("echo \"a;b\";echo two", "a;b\ntwo\n"),
+        ("echo \\\"a\\\";b\";echo two", "a\";b\ntwo\n"),
+        ("echo \\\"a\\\\\";echo two", "a\\\ntwo\n"),
+        ("echo one // two;echo three", "one\n"),
+        ("echo one / two;echo three", "one / two\nthree\n"),
+        ("echo \"open;echo two\necho three", "open;echo two\nthree\n"),
+    ] {
+        assert_eq!(console(&mut run, &format!("{line}\n")), printed, "{line}");
+    }
+}
+
+// spec FTEBI-53.6: the next level's program is the one that `sv_progs` names now, if it names one.
+#[test]
+fn a_setting_names_the_next_program() {
+    let folder = Folder::new("next-program", &[("id1/a.txt", "")]);
+    let words = ["+set", "sv_progs", "first"].map(str::to_owned);
+    let files = Vfs::fteqw(StdFs, &words, &folder.path().to_string_lossy());
+    let start = FteStart::new(&files, &words);
+    let mut run = game(&[]);
+    let named = |run: &Running| start.named_program(Some(&run.world.host_state()));
+    assert_eq!(named(&run), None);
+    console(&mut run, "set sv_progs mine\n");
+    assert_eq!(named(&run).as_deref(), Some("mine"));
+}
+
+// spec FTEBI-2.8: both names of a setting are one setting, and the engine has each
+#[test]
+fn two_names_are_one_setting() {
+    let mut run = game(&[]);
+    for (name, second) in SECOND_NAMES.map(|(second, name)| (name, second)) {
+        console(&mut run, &format!("set {name} 1\nset {second} 2\n"));
+        assert_eq!(setting(&run, name), "2", "{name}");
+        console(&mut run, &format!("set {name} 3\n"));
+        assert_eq!(setting(&run, second), "3", "{second}");
+    }
+    let cvars = &run.world.server.builtins.engine().cvars;
+    let second = SECOND_NAMES.map(|(second, _)| second);
+    let own = second.map(|name| cvars.setting(name).unwrap().name() == name);
+    assert_eq!(own, [false; 16]);
+}
+
+// spec FTEBI-2.10: the room for entities is what either name of the setting says, to 32000
+#[test]
+fn a_setting_gives_the_room_for_entities() {
+    for (line, room) in [
+        ("", 32_000),
+        ("pr_maxedicts 1000", 1000),
+        ("max_edicts 1000", 1000),
+        ("max_edicts 99999", 32_000),
+    ] {
+        let run = started(&[], "", line);
+        assert_eq!(
+            run.world.machine().edicts().capacity().get(),
+            room,
+            "{line}"
+        );
+    }
 }
 
 // spec FTEBI-53.2: the commands are FTE's alone, and Quake's own engine runs id's `exec`.

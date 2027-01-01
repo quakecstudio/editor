@@ -52,19 +52,20 @@ impl Args {
         let mut host = game.world().host_state();
         // `Host_Loadgame_f`: "`CL_Disconnect_f ();`" first.
         demos.before_level(Connection::New, game, client);
-        game.end_program(&mut host);
+        let open = game.end_program(&mut host);
         let request = LevelRequest {
             save: Some(&save),
             recorder: Some(demos.recorder()),
             ..LevelRequest::new(&save.map, LevelHost::Kept(Box::new(host)))
         };
-        match self.load_map(request) {
+        let outcome = match self.load_map(request) {
             Ok(level) => Outcome::Load(level),
             Err(error) => {
                 game.console_line(&format!("{error}\n"));
                 Outcome::Stay
             }
-        }
+        };
+        outcome.or_resume(game, open)
     }
 
     /// Hexen II's `Host_Savegame_f` (H2-16.8): the game saved to the directory `name` in the
@@ -136,19 +137,20 @@ impl Args {
         };
         // `Host_Loadgame_f`: "`CL_Disconnect();`" first.
         demos.before_level(Connection::New, game, client);
-        game.end_program(&mut host);
+        let open = game.end_program(&mut host);
         let request = LevelRequest {
             arrival: Some(Arrival::Load),
             recorder: Some(demos.recorder()),
             ..LevelRequest::new(&map, LevelHost::Kept(Box::new(host)))
         };
-        match self.load_map(request) {
+        let outcome = match self.load_map(request) {
             Ok(level) => Outcome::Load(level),
             Err(error) => {
                 game.console_line(&format!("{error}\n"));
                 Outcome::Stay
             }
-        }
+        };
+        outcome.or_resume(game, open)
     }
 
     /// `FS_MakePath (FS_USERDIR, ..., name)`: a Hexen II saved game's directory, under the

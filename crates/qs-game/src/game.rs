@@ -11,8 +11,8 @@ use qs_bsp::{Bsp, BspLoader, ConsolePrint};
 use qs_render::{Look, SurfaceEffect, SurfaceSettings, Surfaces, TEXTURE_MODE};
 use qs_sim::debug::BreakpointEdit;
 use qs_sim::{
-    Arrival, EdictChange, Hexen2Save, HostCommand, HostState, RestartFrom, SaveStamp, SpawnParms,
-    World, WorldError,
+    Arrival, EdictChange, Hexen2Save, HostCommand, HostState, OpenProgram, RestartFrom, SaveStamp,
+    SpawnParms, World, WorldError,
 };
 use qs_units::Vec3;
 use serde_json::{Map, Value, json};
@@ -1004,9 +1004,10 @@ impl Game {
 
     /// Ends the level's program before another level loads, so that the next program finds the files
     /// that this one wrote (BUILTIN-18.53, FTEBI-11.7). `host` goes on to that level.
-    pub(crate) fn end_program(&mut self, host: &mut HostState) {
-        self.world.end_program(host);
+    pub(crate) fn end_program(&mut self, host: &mut HostState) -> OpenProgram {
+        let open = self.world.end_program(host);
         self.report_console();
+        open
     }
 
     /// Whether a level runs, `sv.active` (PHYS-13.14, H2-27.15).

@@ -159,13 +159,31 @@ impl Call<'_, '_, '_> {
         machine.read_memory(span.pointer.cast_unsigned(), span.size)
     }
 
-    /// `PR_PointerToNative_Resize`, and the store: a temporary string grows to hold the bytes.
-    /// `None` when there is no room.
+    /// `PR_PointerToNative_Resize`, and the store. `None` when there is no room.
     pub(super) fn write_span(&mut self, pointer: i32, offset: i32, bytes: &[u8]) -> Option<()> {
+        let span = Span {
+            pointer,
+            offset,
+            size: bytes.len(),
+        };
+        self.make_room(span)?;
         if let StringValue::Temporary = StringValue::of(pointer) {
             let start = usize::try_from(offset).ok()?;
             let end = start.checked_add(bytes.len())?;
             let buffer = self.engine.strings.buffer(pointer)?;
+            buffer.get_mut(start..end)?.copy_from_slice(bytes);
+            return Some(());
+        }
+        let machine = self.context.machine();
+        machine.write_memory(pointer.cast_unsigned(), bytes)
+    }
+
+    /// `PR_PointerToNative_Resize`: a temporary string grows to hold the bytes of `span`, and keeps
+    /// those that it has. `None` when the bytes cannot all be written.
+    pub(super) fn make_room(&mut self, span: Span) -> Option<()> {
+        if let StringValue::Temporary = StringValue::of(span.pointer) {
+            let end = usize::try_from(span.offset).ok()?.checked_add(span.size)?;
+            let buffer = self.engine.strings.buffer(span.pointer)?;
             if end >= buffer.len() {
                 if end > LONGEST_TEMPORARY {
                     return None;
@@ -173,28 +191,12 @@ impl Call<'_, '_, '_> {
                 let size = end.checked_next_multiple_of(WORD)?.max(buffer.len());
                 buffer.resize(size, 0);
             }
-            buffer.get_mut(start..end)?.copy_from_slice(bytes);
             return Some(());
         }
-        let span = Span {
-            pointer,
-            offset,
-            size: bytes.len(),
-        };
-        let machine = self.context.machine();
+        let machine = self.context.machine_view();
         machine.read_memory(span.checked_address(), span.size)?;
-        machine.write_memory(span.pointer.cast_unsigned(), bytes)
-    }
-
-    /// `PR_PointerToNative_Resize` alone: `None` when the bytes cannot all be written.
-    pub(super) fn make_room(&mut self, span: Span) -> Option<()> {
-        if self.read_span(span).is_some() {
-            return Some(());
-        }
-        if !self.has_room(span.pointer, span.size) {
-            return None;
-        }
-        self.write_span(span.pointer, span.offset, &vec![0; span.size])
+        machine.read_memory(span.pointer.cast_unsigned(), span.size)?;
+        Some(())
     }
 
     /// The address of a new block of `size` bytes, all 0.

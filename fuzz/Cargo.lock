@@ -710,6 +710,7 @@ dependencies = [
  "qs-vfs",
  "schemars",
  "serde",
+ "tracing",
 ]
 
 [[package]]

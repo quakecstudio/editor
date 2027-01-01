@@ -36,11 +36,18 @@ PF_memcmp: invalid source
 PF_memcmp: invalid size
 PF_memfill8: invalid dest
 PF_memfill8: invalid dest
+1
 PF_memptradd: non-integer offset
 PF_memptradd: offset is not 32-bit aligned.
 PF_memptradd: offset is not 32-bit aligned.
 PF_memptradd: special pointers cannot be offset.
 [XYcdef]
 [XYcdeftail]
+[abcdabcdef]
+PF_memcmp: invalid dest
+as long
+PF_memcmp: invalid dest
+[abcAAfg]
+[BbcAAfg]
 PF_memcmp: invalid dest
 @ended PF_memgetval: invalid dest

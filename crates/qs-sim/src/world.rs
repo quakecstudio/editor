@@ -82,7 +82,7 @@ pub use hub::{
 };
 pub use inspect::{NamedValue, QcValue};
 pub(crate) use level_change::KeptLevel;
-pub use level_change::{HostState, SpawnParms};
+pub use level_change::{HostState, OpenProgram, SpawnParms};
 pub(crate) use load::SOLID_BSP;
 pub use load::{LoadOptions, Room};
 pub use map_entities::MapPlace;

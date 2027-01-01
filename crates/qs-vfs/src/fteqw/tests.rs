@@ -4,8 +4,11 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
+    clippy::panic,
     reason = "test code: a failed unwrap or index is a failed test"
 )]
+
+use std::path::Path;
 
 use qc_progs::{Engine, Game, GameProfile};
 use qs_bsp::PathId;
@@ -13,7 +16,7 @@ use qs_bsp::PathId;
 use super::games::GAMES;
 use super::{BaseFolders, clean_path, com_clean_up_path};
 use crate::fixtures::{MemFs, pak, zip};
-use crate::{Element, GameEdition, MissionPack, Registration, Vfs};
+use crate::{Element, GameEdition, Location, MissionPack, Registration, Vfs};
 
 fn names(vfs: &Vfs<MemFs>) -> Vec<&str> {
     vfs.elements().iter().map(Element::name).collect()
@@ -60,6 +63,15 @@ fn quake_is_told_by_its_pak() {
     let vfs = play(quake(), &["-game", "mod"]);
     assert_eq!(names(&vfs)[..2], ["q/mod", "q/fte"]);
     assert_eq!(vfs.game_dir(), "q/mod");
+}
+
+// spec FS-7.6: the folder of new files is a path of the host's, also on Windows where `/` separates
+// nothing after `\\?\`
+#[test]
+fn the_games_folder_is_a_path() {
+    let path = |base| Vfs::fteqw(quake(), &["-game", "mod"], base).game_path();
+    assert_eq!(path("q"), Path::new("q/mod"));
+    assert_eq!(path(r"\\?\C:\q"), Path::new(r"\\?\C:\q\mod"));
 }
 
 // spec FS-7.2: an option names the game, whatever files are there.
@@ -511,6 +523,22 @@ fn depth_counts_folders() {
     assert_eq!(both("w.txt"), (Some(3), Some(2)));
     assert_eq!(both("a.txt"), (Some(4), Some(2)));
     assert_eq!(both("nothing"), (None, None));
+}
+
+// spec FTEBI-12.4: a file in a zip has the time that it was written, and one in a pak has none
+#[test]
+fn a_zip_tells_when_a_file_was_written() {
+    let host = quake().file("q/mod/z.pk3", &zip(&[("zipped.txt", b"")], false));
+    let vfs = play(host, &["-game", "mod"]);
+    let written = |name: &str| {
+        let file = vfs.find(name.as_bytes()).unwrap();
+        match (&vfs.elements()[file.element()], file.location()) {
+            (Element::Archive(archive), Location::Entry(number)) => archive.written(*number),
+            _ => panic!("{name} is in no pack"),
+        }
+    };
+    assert!(written("zipped.txt").is_some());
+    assert_eq!(written("a.txt"), None);
 }
 
 // spec BSP-18.4: a folder's packs have its path id.

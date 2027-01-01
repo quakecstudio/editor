@@ -275,9 +275,8 @@ impl OpenFile {
     fn make_room(&mut self, len: usize) {
         if let (Mode::Append | Mode::Write, Bytes::Ours(bytes)) = (self.mode, &mut self.bytes)
             && len <= LONGEST_FILE
-            && bytes.len() < len
         {
-            bytes.resize(len, 0);
+            bytes.resize(len.max(bytes.len()), 0);
         }
     }
 
