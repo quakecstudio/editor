@@ -508,6 +508,26 @@ fn a_walking_player_looks_so_far() {
     assert_eq!(looks(&[], on_a_wall, 85.0), [85.0, 20.0, 0.0]);
 }
 
+// spec FTEBI-21.56: a player whose feet are on a wall leans a third of the way off it to where it
+// looks, and one on the floor has the angles of any player
+#[test]
+fn a_model_leans_off_its_wall() {
+    const LOOKS: [f32; 3] = [0.0, 30.0, 0.0];
+    let mut run = entered(Spec::default());
+    with_call(&mut run, |call| {
+        assert_eq!(call.angles_on_wall(LOOKS, Vec3::ZERO), None);
+        assert_eq!(call.angles_on_wall(LOOKS, DOWN), None);
+        let wall = Vec3::new(0.0, 1.0, 0.0);
+        let [pitch, yaw, roll] = call.angles_on_wall(LOOKS, wall).unwrap();
+        // It looks 30 degrees into the wall: 0.866 along it and 0.5 into it.
+        let leans = (VIEW_SHARE * 0.5).atan2(1.0 - VIEW_SHARE * (1.0 - 0.866));
+        assert!((f64::from(yaw) - leans.to_degrees()).abs() < 0.01, "{yaw}");
+        assert!(pitch.abs() < 0.01, "{pitch}");
+        // Its right hand points down, as its feet are to its left.
+        assert!((roll - 90.0).abs() < 0.01, "{roll}");
+    });
+}
+
 // spec FTEBI-21.44: a jump out of the water leaves the time of its end in `teleport_time`, and one
 // that is over leaves nothing in Quake
 // spec FTEBI-21.53: with `pm_autobunny` the program sees the button come up
@@ -560,4 +580,112 @@ fn a_move_begins_with_what_its_player_has() {
         assert_eq!(call.progs_float(P, "pmove_flags"), 5.0);
     });
     in_quakeworld("", &[], |call| assert_eq!(call.safe_place(P), None));
+}
+
+/// Two things that count their touches. The first does `DOES` to who touches it.
+const TOUCHES: &str = "
+.float touches;
+void() its = { self.touches = self.touches + 1; self.frags = other.velocity_x; DOES };
+void() mine = { self.touches = self.touches + 1; };
+";
+
+/// How fast the player goes when it met `things` at 400, began at 500 and comes to go at 50.
+fn touches(
+    call: &mut ServerCall<'_, '_, '_>,
+    things: &[usize],
+    touched: &mut BTreeSet<usize>,
+) -> f32 {
+    for (ent, function) in [(P, &b"mine"[..]), (P + 1, b"its")] {
+        let touch = call.function_named(function);
+        call.set_entity_raw(ent, "touch", touch);
+        call.set_progs_field(ent, "touches", Slot::ZERO);
+    }
+    let met = things.iter().map(|ent| Met {
+        ent: *ent,
+        touches: true,
+        velocity: Vec3::new(400.0, 0.0, 0.0),
+    });
+    let moved = Moved {
+        velocity: Vec3::new(50.0, 0.0, 0.0),
+        met: met.collect(),
+        ..at_rest(call)
+    };
+    call.set_vector(P, "velocity", Vec3::new(500.0, 0.0, 0.0));
+    call.touch_what_it_met(P, &moved, touched).unwrap();
+    call.vector(P, "velocity").x()
+}
+
+/// A program of [`TOUCHES`] with one thing more in its level.
+fn touching(does: &str) -> String {
+    format!(
+        "{}\nentity() spawn2 = #14;\n",
+        TOUCHES.replace("DOES", does)
+    )
+}
+
+// spec FTEBI-21.44: what a player met is touched once a command, at the speed that they met, and
+// the player is touched by it; its speed is then that of its move, unless a touch changed it
+#[test]
+fn what_a_move_met_is_touched() {
+    let after = |does: &str, things: &[usize], before: &[usize]| {
+        let more = touching(does);
+        let mut run = entered(Spec {
+            more: &more,
+            put: "self.owner = spawn2();",
+            ..Spec::default()
+        });
+        with_call(&mut run, |call| {
+            let speed = touches(call, things, &mut before.iter().copied().collect());
+            let of = |ent, name| call.progs_float(ent, name);
+            let met_at = of(P + 1, "frags");
+            (speed, met_at, [of(P + 1, "touches"), of(P, "touches")])
+        })
+    };
+    const THING: usize = P + 1;
+    assert_eq!(after("", &[THING], &[]), (50.0, 400.0, [1.0, 1.0]));
+    assert_eq!(after("", &[THING, THING], &[]), (50.0, 400.0, [1.0, 1.0]));
+    assert_eq!(after("", &[THING], &[THING]), (50.0, 0.0, [0.0, 0.0]));
+    let throws = "other.velocity = '7 0 0';";
+    assert_eq!(after(throws, &[THING], &[]), (7.0, 400.0, [1.0, 1.0]));
+    // One that is gone does not touch the player.
+    let goes = "remove(self);";
+    assert_eq!(after(goes, &[THING], &[]).2[1], 0.0);
+}
+
+// spec FTEBI-21.44: a program of QuakeWorld's has the speed at the end of the move
+#[test]
+fn a_quakeworld_touch_has_the_speed_after() {
+    let more = touching("");
+    in_quakeworld(&more, &[], |call| {
+        let speed = touches(call, &[P + 1], &mut BTreeSet::new());
+        assert_eq!((speed, call.progs_float(P + 1, "frags")), (50.0, 50.0));
+    });
+}
+
+// spec FTEBI-21.50: with `sv_pushplayers` a player pushes another that it runs into
+#[test]
+fn a_player_pushes_another() {
+    let pushed = |strength: &str, other: usize| {
+        let settings = [("sv_pushplayers", strength)];
+        let mut run = entered(Spec {
+            settings: &settings,
+            more: "entity() spawn2 = #14;",
+            put: "self.owner = spawn2();",
+            ..Spec::default()
+        });
+        with_call(&mut run, |call| {
+            call.set_vector(P, "origin", Vec3::new(20.0, 0.0, 0.0));
+            call.set_vector(P, "velocity", Vec3::new(1.0, 0.0, 0.0));
+            // What goes at the player need not be one, but what is pushed must be.
+            let from = P + 1;
+            call.set_vector(from, "origin", Vec3::new(20.0, -30.0, 0.0));
+            call.set_vector(from, "velocity", Vec3::new(300.0, 400.0, 0.0));
+            let (pusher, other) = if other == P { (from, P) } else { (P, from) };
+            call.shove(pusher, other);
+            call.vector(other, "velocity").get()
+        })
+    };
+    assert_eq!(pushed("100", P), [1.0, 80.0, 0.0]);
+    assert_eq!(pushed("0", P), [1.0, 0.0, 0.0]);
+    assert_eq!(pushed("100", P + 1), [300.0, 400.0, 0.0]);
 }
