@@ -1173,6 +1173,25 @@ fn a_steep_slope_is_no_ground() {
     assert_eq!(onground, None);
 }
 
+// spec FTEBI-21.55: a wall right in front of a player is no ladder where the map has none
+#[test]
+fn a_wall_is_no_ladder() {
+    let mut spec = MapSpec::default();
+    spec.planes[1] = plane([-1.0, 0.0, 0.0], -1.0, 3);
+    let on_ladder = with_move(
+        &spec,
+        |pm| {
+            pm.origin = Vec3::ZERO;
+            pm.forward = Vec3::new(1.0, 0.0, 0.0);
+        },
+        |pm| {
+            pm.categorize_position().unwrap();
+            pm.on_ladder
+        },
+    );
+    assert!(!on_ladder);
+}
+
 // spec QW-10.4: a wall that is met twice is one that the player goes along
 #[test]
 fn a_wall_met_twice_is_gone_along() {

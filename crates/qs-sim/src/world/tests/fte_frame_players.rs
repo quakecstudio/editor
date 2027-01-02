@@ -218,7 +218,7 @@ fn a_player_in_the_air_goes_down_no_step() {
     assert!(sinks < 10.0 && !stands, "{sinks}");
     // What is down there is too steep to stand on.
     let mut steep = ledge_over(PIT);
-    steep.planes[5] = plane([0.8, 0.0, 0.6], 116.0 * 0.8 + 10.0 * 0.6, 3);
+    steep.planes[5] = plane([0.8, 0.0, 0.6], 116.0 * 0.8 + 23.0 * 0.6, 3);
     assert_eq!(falls(&steep, "300 0 0", true), (0.0, false));
 }
 
