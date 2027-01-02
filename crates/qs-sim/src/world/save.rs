@@ -193,9 +193,9 @@ impl World {
             .server
             .clients
             .get(ClientId::FIRST)
-            .map_or([Slot::ZERO; NUM_SPAWN_PARMS], |slot| slot.spawn_parms);
+            .map_or_default(|slot| slot.spawn_parms.floats());
         for parm in parms {
-            line(&mut bytes, format_f(f64::from(parm.as_f32())).as_bytes());
+            line(&mut bytes, format_f(f64::from(parm)).as_bytes());
         }
         // `current_skill`: the world plays at skill 1.
         line(&mut bytes, b"1");
@@ -273,7 +273,7 @@ impl World {
             call.link(n).map_err(|e| SaveError::Link(e.to_string()))?;
         }
         if let Some(slot) = self.server.clients.get_mut(ClientId::FIRST) {
-            slot.spawn_parms = save.parms.map(Slot::from_f32);
+            slot.spawn_parms = save.parms.into();
         }
         self.server.loaded = true;
         Ok(())

@@ -656,7 +656,8 @@ that a file read and written back can be compared byte for byte.
 - **PROGS-22.1** When no non-empty table overlaps another or the header, a file the reader accepts
   and the writer writes back unchanged is the same byte for byte. The writer places the non-empty
   tables in the order the file had them. It keeps the bytes the file had before, between and after
-  them (PROGS-1.4). It gives each empty table the offset the file stored.
+  them (PROGS-1.4). It gives each empty table the offset the file stored. In uHexen2's layout it
+  keeps the pad of each statement and definition (H2-1.2). No reader uses the pad's value.
 - **PROGS-22.2** Without a source layout (a file built in memory, or one with overlapping tables)
   the writer uses qcc's order (PROGS-1.3): header, strings, statements, functions, global
   definitions, field definitions, globals. For version 7 the line numbers and the bodyless function

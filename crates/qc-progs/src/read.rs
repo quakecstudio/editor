@@ -415,8 +415,18 @@ impl<'a> Progs<'a> {
                 Some(previous) => previous.gap_after = gap,
                 None => lead = Some(gap),
             }
+            let pads = match self.format.padded_record_size(table) {
+                Some(size) => self
+                    .bytes
+                    .get(range.clone())?
+                    .chunks_exact(size)
+                    .filter_map(|record| record.first_chunk().copied())
+                    .collect(),
+                None => Vec::new(),
+            };
             tables.push(LayoutTable {
                 table,
+                pads,
                 gap_after: Vec::new(),
             });
             position = range.end;

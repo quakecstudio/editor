@@ -13,10 +13,9 @@ use std::collections::BTreeMap;
 
 use qc_builtins::info::InfoString;
 use qc_progs::Progs;
-use qc_types::Slot;
 
 use super::{World, WorldError};
-use crate::clients::{ClientId, ClientSlot, Lifecycle, NUM_SPAWN_PARMS};
+use crate::clients::{ClientId, ClientSlot, Lifecycle};
 use crate::console::Flow;
 use crate::user_commands::Words;
 use crate::world::{HostCommand, KeptLevel, SpawnParms};
@@ -111,26 +110,28 @@ impl World {
                 continue;
             };
             state.connection.reconnect();
-            let value = call.value_of(id.edict());
-            call.set_global("self", Slot::from_i32(value));
-            let change = call.global("SetChangeParms").as_i32();
-            call.run(change).map_err(WorldError::Frame)?;
-            let parms: [Slot; NUM_SPAWN_PARMS] =
-                core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))));
-            if let Some(slot) = call.server.clients.get_mut(id) {
-                slot.spawn_parms = parms;
-            }
+            let parms = call.changed_parms(id).map_err(WorldError::Frame)?;
             clients.push(Some(parms));
         }
-        let kept = KeptClients {
-            slots: self.server.clients.kept(),
-            local_userinfo: self.local_userinfo.clone(),
-        };
         Ok(SpawnParms {
             serverflags,
             clients,
-            kept: KeptLevel::QuakeWorld(Some(Box::new(kept))),
+            kept: self.reconnecting_clients(),
         })
+    }
+
+    /// Every slot for the next level, on which each client signs on again.
+    pub(in crate::world) fn reconnecting_clients(&mut self) -> KeptLevel {
+        for slot in self.server.clients.iter_mut() {
+            match slot.lifecycle_mut() {
+                Lifecycle::QuakeWorld(client) => client.connection.reconnect(),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => {}
+            }
+        }
+        KeptLevel::QuakeWorld(Some(Box::new(KeptClients {
+            slots: self.server.clients.kept(),
+            local_userinfo: self.local_userinfo.clone(),
+        })))
     }
 
     /// The clients the last level kept, in their slots (QW-22.4), each active one marked so

@@ -532,6 +532,7 @@ mod tests {
                 "programs",
                 "server",
                 "settings",
+                "slots",
                 "sounds",
                 "spawning",
                 "stores",
@@ -565,6 +566,14 @@ mod tests {
     #[test]
     fn the_sounds_are_ftes() {
         prints_what_ftes_printed("sounds");
+    }
+
+    // spec FTEBI-33.1, FTEBI-33.2, FTEBI-33.3, FTEBI-33.4, FTEBI-33.5, FTEBI-33.6, FTEBI-33.7
+    // spec FTEBI-34.1, FTEBI-34.2, FTEBI-34.3, FTEBI-34.4, FTEBI-34.5, FTEBI-34.6, FTEBI-34.7
+    // spec FTEBI-34.8, FTEBI-34.9, FTEBI-35.1, FTEBI-35.3, FTEBI-35.5: the program's own bots
+    #[test]
+    fn the_clients_slots_are_ftes() {
+        prints_what_ftes_printed("slots");
     }
 
     // spec FTEBI-2.6: a print of more than 4094 bytes loses the rest and its line end

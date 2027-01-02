@@ -175,6 +175,54 @@ fn uhexen2_layout_holds_16_bit_ops_and_types() {
     );
 }
 
+// spec PROGS-22.1: a pad that is not zero is kept, in each statement and each definition, and a
+// record past the source's last has a pad of zero
+// spec H2-1.2: a file in another layout has no pad to put the source's in
+#[test]
+fn uhexen2_pads_are_written_back() {
+    let records = ProgsFile {
+        statements: vec![Statement::default(); 2],
+        global_defs: vec![Def::default(); 2],
+        field_defs: vec![Def::default(); 2],
+        ..uhexen2_file()
+    };
+    let mut bytes = write(&records).unwrap();
+    let tables = [
+        (field::OFS_STATEMENTS, PROGS_FTE32_STATEMENT_SIZE),
+        (field::OFS_GLOBALDEFS, PROGS_FTE32_DEF_SIZE),
+        (field::OFS_FIELDDEFS, PROGS_FTE32_DEF_SIZE),
+    ];
+    for (table, size) in tables {
+        let start = usize::try_from(word(&bytes, table)).unwrap();
+        bytes[start..start + 2].copy_from_slice(&[0x9f, 0xeb]);
+        bytes[start + size..start + size + 2].copy_from_slice(&[1, 2]);
+    }
+    let file = Progs::read(&bytes).unwrap().to_file();
+    assert_eq!(file.statements, records.statements);
+    assert_eq!(write(&file).unwrap(), bytes);
+
+    let mut longer = file.clone();
+    longer.statements.push(Statement::default());
+    let written = write(&longer).unwrap();
+    let start = usize::try_from(word(&written, field::OFS_STATEMENTS)).unwrap();
+    let pads: Vec<&[u8]> = written[start..]
+        .chunks(PROGS_FTE32_STATEMENT_SIZE)
+        .take(3)
+        .map(|record| &record[..2])
+        .collect();
+    assert_eq!(pads, [[0x9f, 0xeb], [1, 2], [0, 0]]);
+
+    let other = ProgsFile {
+        format: Format::Fte32,
+        ..file
+    };
+    let written = write(&other).unwrap();
+    assert_eq!(
+        Progs::read(&written).unwrap().to_file().statements,
+        records.statements
+    );
+}
+
 // spec PROGS-19.4: version 7 offsets and counts are bounded by the file like version 6.
 #[test]
 fn version_7_bounds() {

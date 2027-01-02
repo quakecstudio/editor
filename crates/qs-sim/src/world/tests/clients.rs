@@ -4,11 +4,11 @@
 //! reach other clients, a level change, dropping and the bot builtins (NET-7).
 
 use qc_progs::{Engine, Progs};
-use qc_types::Slot;
 use qc_vm::convert::float_to_int;
 use qs_units::Vec3;
 
 use super::{Running, ledge, player_progs, quake_on, running_from};
+use crate::clients::{ClientParms, NUM_SPAWN_PARMS};
 use crate::{ClientId, LoadOptions, MaxPlayers, QcValue, SaveError, SlotKind, UserCmd};
 
 /// The frame `Host_FilterTime` runs at most often, 1/72 of a second.
@@ -651,13 +651,13 @@ fn a_bot_in_a_loaded_game_keeps_the_saved_parms() {
     );
     let mut run = server(2, "", &more, Engine::VkQuake);
     run.world.server.loaded = true;
-    let saved = Slot::from_f32(9.0);
-    run.world.server.clients.get_mut(id(1)).unwrap().spawn_parms[0] = saved;
+    let saved = ClientParms::from([9.0; NUM_SPAWN_PARMS]);
+    run.world.server.clients.get_mut(id(1)).unwrap().spawn_parms = saved.clone();
     run.frames(1, FRAME).unwrap();
     assert_eq!(global_entity(&run, "bot"), 2);
     assert_eq!(global_float(&run, "fresh"), 0.0);
     let slot = run.world.server.clients.get(id(1)).unwrap();
-    assert_eq!(slot.spawn_parms[0], saved);
+    assert_eq!(slot.spawn_parms, saved);
 }
 
 /// What the console printed for `text`, run at once, a line each.

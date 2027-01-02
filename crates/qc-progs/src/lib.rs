@@ -108,5 +108,7 @@ pub struct Layout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LayoutTable {
     table: TableId,
+    /// The pad each record starts with, in a layout that has one (H2-1.2).
+    pads: Vec<[u8; records::RECORD_PAD_SIZE]>,
     gap_after: Vec<u8>,
 }

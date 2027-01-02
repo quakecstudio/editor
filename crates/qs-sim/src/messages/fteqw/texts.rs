@@ -9,6 +9,7 @@
 //! What a program tells its players, asks them, and has their consoles run (FTEBI-25).
 
 use qc_builtins::fte::{FteError, Function};
+use qc_builtins::info::InfoTable;
 use qc_progs::Game;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
@@ -165,15 +166,20 @@ impl ServerCall<'_, '_, '_> {
         let (level, first) = self.level_at(PARM0);
         let mut text = self.worded(wording, first)?;
         text.truncate(LONGEST_PRINT);
+        self.print_to_all(level, &text)
+    }
+
+    /// `SV_BroadcastPrintf`.
+    pub(crate) fn print_to_all(&mut self, level: i32, text: &[u8]) -> Result<(), RunError> {
         match self.game() {
-            Game::QuakeWorld => self.server.console_out.extend_from_slice(&text),
+            Game::QuakeWorld => self.server.console_out.extend_from_slice(text),
             // The player's own console prints its copy (BRIDGE-3.7).
             Game::Quake | Game::Hexen2 => {}
         }
         for id in self.server.clients.max().ids() {
             let slot = self.server.clients.get(id);
             if slot.is_some_and(ClientSlot::is_in_use) && self.server.fte.connecting != Some(id) {
-                self.print_to(id, level, &text)?;
+                self.print_to(id, level, text)?;
             }
         }
         Ok(())
@@ -227,7 +233,7 @@ impl ServerCall<'_, '_, '_> {
         }
         let hears = |other: &ClientId| {
             let slot = self.server.clients.get(*other);
-            let own = self.userinfo(other.info_slot()).value_for_key(b"sp");
+            let own = self.info_text(InfoTable::User(other.info_slot()), b"sp");
             slot.and_then(ClientSlot::followed) == Some(id)
                 && self.is_playing(*other)
                 && (own.is_empty() || atoi(&own) & what.bit() != 0)

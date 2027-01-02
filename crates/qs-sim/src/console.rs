@@ -446,6 +446,9 @@ pub fn next_line(text: &[u8]) -> (&[u8], &[u8]) {
     (text, &[])
 }
 
+/// The words of a `changelevel` with a start spot.
+const MAP_AND_SPOT: usize = 3;
+
 impl World {
     /// Hexen II's status bar command `name` (H2-23.8), or its `+crouch` and `-crouch`
     /// (H2-17.7), for a world of Hexen II's.
@@ -899,6 +902,14 @@ impl World {
             "changelevel" | "changelevel2" | "restart" | "save" if hexen2_levels => {
                 return self.hexen2_level_command(&name, &words);
             }
+            // FTEBI-33.8: FTE's takes a start spot in every game.
+            "changelevel"
+                if self.profile().starts_as_fte()
+                    && matches!(words.argv.len(), 2 | MAP_AND_SPOT) =>
+            {
+                let spot = (words.argv.len() == MAP_AND_SPOT).then(|| arg(2));
+                return Flow::Host(self.fte_changelevel(&arg(1), spot));
+            }
             "changelevel" if words.argv.len() == 2 => {
                 return Flow::Host(HostCommand::Changelevel {
                     map: arg(1),
@@ -1306,6 +1317,30 @@ impl World {
         }
     }
 
+    /// What FTE's `SV_Map_f` does for `changelevel` with the word `map` and the start spot `spot`
+    /// after it (FTEBI-33.9, FTEBI-33.10).
+    fn fte_changelevel(&self, map: &str, spot: Option<String>) -> HostCommand {
+        let (map, spot) = match (spot, map.split_once('$')) {
+            (None, Some((map, spot))) => (map, Some(spot.to_owned())),
+            (spot, _) => (map, spot),
+        };
+        if map == "." {
+            return HostCommand::Restart(match spot {
+                None => RestartFrom::Map,
+                Some(spot) if spot == "." => RestartFrom::Players,
+                Some(spot) => RestartFrom::Spot(spot),
+            });
+        }
+        let (map, is_left) = match map.strip_prefix('*') {
+            Some(map) => (map.to_owned(), true),
+            None => (map.to_owned(), false),
+        };
+        match self.game() {
+            Game::Hexen2 if spot.is_some() && !is_left => HostCommand::Changelevel2 { map, spot },
+            Game::Hexen2 | Game::Quake | Game::QuakeWorld => HostCommand::Changelevel { map, spot },
+        }
+    }
+
     /// Hexen II's `Host_Savegame_f` name checks (H2-16.8), and its `Host_Changelevel_f`,
     /// `Host_Changelevel2_f` and `Host_Restart_f` (H2-16.6):
     /// `changelevel` and `changelevel2` take the map and, after it, a start spot, and print
@@ -1345,6 +1380,9 @@ impl World {
             ("changelevel2", None) => {
                 self.print("changelevel2 <levelname> : continue game on a new level in the unit\n");
                 Flow::Next
+            }
+            (_, Some(map)) if self.profile().starts_as_fte() => {
+                Flow::Host(self.fte_changelevel(&map, word(2)))
             }
             (_, Some(map)) => Flow::Host(HostCommand::Changelevel { map, spot: word(2) }),
             (_, None) => {

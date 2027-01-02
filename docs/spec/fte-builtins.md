@@ -52,8 +52,7 @@ standard build compiles it. A row whose function is `PF_Fixme` is a builtin that
   FTE writes outside its table for a number that is not 0 to 1023. Ours passes over the pair.
 
 A builtin of FTE's that this project does not have yet ends the program with an error that names it. Phase 9 brings
-them, a kind at a time. Until then `ex_localsound`, `ex_finaleFinished`, `ex_CheckPlayerEXFlags` and
-`ex_walkpathtogoal` do what QuakeSpasm's do (RRE-4).
+them, a kind at a time.
 
 ## FTEBI-2 The engine around them
 
@@ -712,6 +711,11 @@ the first program that has the name, and -3 the last. A game has one program her
 
 ### Where ours differs
 
+- **FTEBI-21.57** A client's entity starts empty, except for a program for NetQuake, which finds what it left there. The
+  engine sets its name, colours, `gravity` 1, `maxspeed` and a `movetype` of 8.
+- **FTEBI-21.58** `ClientConnect` and then `PutClientInServer` run when a client enters. A program without
+  `PutClientInServer` gets a player of its own size with 100 health. A spectator starts at the first
+  `info_player_start` and runs `SpectatorConnect`. A game that is loaded runs `RestoreGame` in place of these.
 - **FTEBI-21.67** Ours differs from FTE in these ways when things move:
 
   - A push by 0 does not try what is stuck 1/8 further on. FTE divides by 0 there, and the entity's place is then no
@@ -1104,6 +1108,147 @@ A level has a list of its models, one of its sounds, and one of its effects. A m
   **Source:** `client/cl_parse.c`, its case for `svcfte_lightstylecol`; `gl/gl_rlight.c`, `R_UpdateLightStyle`,
   `R_AnimateLight`, `GLRecursiveLightPoint3C`.
 
+## FTEBI-33 The clients' slots
+
+**Source:** `server/pr_cmds.c`, `PF_newcheckclient`, `PF_checkclient_Internal`, `PF_dropclient`, `PF_spawnclient`,
+`PF_clienttype`, `PF_aim`, `PF_setspawnparms`, `PF_changelevel`; `server/sv_init.c`, `SV_SpawnParmsToQC`;
+`server/sv_main.c`, `SV_ExtractFromUserinfo`.
+
+- **FTEBI-33.1** `checkclient` gives a client that `self` may see, or the world. Every tenth of a second it chooses the
+  next slot's client that lives and has no `FL_NOTARGET`. It keeps the last one when there is no other. The answer is
+  the world when one of these holds:
+  - The client is dead or free.
+  - The eyes of `self` are more than 2048 units from where the client's eyes were when it was chosen.
+  - The map says that nobody there sees the eyes of `self`. `sv_nopvs` leaves this test out.
+- **FTEBI-33.2** `aim` gives the way that a shot goes: at an enemy when `v_forward` is close enough to it, and otherwise
+  `v_forward`. An enemy is an entity whose `takedamage` is 2, and with `teamplay` one of another team. FTE keeps how
+  close as a whole number for each client, so the number loses its fraction:
+  - It is 2 when the client's `noaim` is above 0, and no shot is turned.
+  - It is the client's `aim` when it has one. Above 1 that is an angle in degrees, and its cosine is used.
+  - It is `sv_aim` otherwise.
+  - From 1 up, `aim` gives `v_forward` at once. Below 1, `sv_aim` itself says which enemies are close enough.
+- **FTEBI-33.3** When the shot already hits an enemy, `aim` gives `v_forward`. Otherwise it takes the enemy nearest to
+  `v_forward` whose middle can be hit. The way goes along `v_forward`, and up or down to that enemy. `sv_maxaim` changes
+  nothing. An entity that is not a client has `sv_aim` with its fraction, and the last slot's client has too.
+- **FTEBI-33.4** `dropclient` drops a client at the end of the frame. A client that plays in the server's own process
+  leaves by the command `disconnect`. An entity that is no client changes nothing.
+- **FTEBI-33.5** `spawnclient` makes a bot in the first free slot and gives its entity, or the world when there is none.
+  The bot is in the game at once. No function of the program is told of it. It is sent nothing and sends nothing.
+- **FTEBI-33.6** `clienttype` gives 0 for a slot without a client, 1 for a person, 2 for a bot of the program's and 3
+  for an entity that is no slot.
+- **FTEBI-33.7** `setspawnparms` puts what a client brought from the last level in the `parm` globals. For an entity
+  that is no client it is refused with "Entity is not a client".
+- **FTEBI-33.8** `changelevel` gives the console the command `changelevel` with the map in quotes, and with a start spot
+  when the program gives one. A second call before the level has changed does nothing. A program of Hexen II's always
+  gives a start spot. When its `serverflags` has 16 or 32, a `*` before the map's name says that no level is kept.
+- **FTEBI-33.9** The command `changelevel` takes the map's name apart, in order:
+  - Without a second word, what follows a `$` in the name is the start spot.
+  - The name `.` starts the map that is played now again, as the command `restart` does (FTEBI-50.5). The start spot
+    stays as it is when the command gives none, or gives `.`.
+  - A `*` at the start is not a part of the name.
+- **FTEBI-33.10** Hexen II's games keep the level that the players leave when there is a start spot and no `*`. FTE also
+  keeps such levels in games of Quake's and QuakeWorld's. Ours starts those levels again. FTE's own saved games, in
+  which it keeps them, are a part of phase 10 (P10-08).
+- **FTEBI-33.11** The program's own bots go on to the next level. They enter once it has started, before the players:
+  `ClientConnect` runs for each and then `PutClientInServer`, with the parms that the bot has carried. `ClientReEnter`
+  does not run for a bot.
+- **FTEBI-33.12** In a game of QuakeWorld's the engine moves the program's bots by the rules that players move by. A bot
+  moves once at least 1/77 of a second has passed since its last move, for the time since then and for at most 0.25
+  seconds. It looks along its `v_angle`, goes as its field `movement` says, and presses the buttons of `button0` and
+  `button2`.
+
+## FTEBI-34 Info strings
+
+**Source:** `server/pr_cmds.c`, `PF_infokey_Internal`, `PF_infokey_blob`, `PF_setserverkey`, `PF_setlocalinfo`,
+`PF_ForceInfoKey_Internal`, `PF_setcolors`, `PF_matchclient`, `PF_CheckPlayerEXFlags_qex`; `server/sv_main.c`,
+`SV_ExtractFromUserinfo`; `common/common.c`, `InfoBuf_SetStarBlobKey`, `InfoBuf_BlobForKey`, `InfoBuf_IsLarge`.
+
+The server has an info string, a local one that no client reads, and one for each client.
+
+- **FTEBI-34.1** `infokey` of the world gives the server's value of a key, or the local one when that is empty.
+  `modelname` is the map's file. Of a client it gives the client's own value, except for these keys:
+  - `ip` and `realip` are where the client is. A bot's is `bot`.
+  - `ping` and `svping` are its ping in milliseconds.
+  - `*userid` is its number. The server counts the clients and its bots as they connect. A client keeps its number on
+    the next level.
+  - `challenge` is the number that it connected with.
+  - `download` is how much of a file it has, from 0 to 100, or -1.
+  - `protocol` names what it speaks. A bot has none.
+  - `csqcactive` is 0. Our client does not run the client program yet.
+  - `guid`, `trustlevel`, the keys that start with `*cert_`, and the marks of a ban are empty on our server, which has
+    no accounts and no bans.
+- **FTEBI-34.2** A value may be any bytes, also ones that id's info string cannot hold, and has no greatest length. An
+  empty value takes the key away.
+- **FTEBI-34.3** `infokey_blob` writes a value's bytes to a pointer and gives how many it wrote. Without a pointer it
+  gives how many there are. A place that the program may not write to is refused.
+- **FTEBI-34.4** `setserverkey` and `setlocalinfo` set a key of the server's own strings, also one that starts with `*`.
+  The value is a text, or a pointer with a size. The clients are told of the server's.
+- **FTEBI-34.5** `forceinfokey` sets any key of a client, or of the server for the world. It gives 1 for a client, 2 for
+  the server, and 0 for an entity that is neither and for a slot without a client.
+- **FTEBI-34.6** The server itself reads some keys when a client's string changes:
+  - `name` becomes a name that no other client has. A number in brackets goes before a name that is taken, and a name
+    that shows nothing is `unnamed`. So is one that has `console` in it, whatever the letters' case.
+  - `topcolor` and `bottomcolor` become the client's colours. A colour above 13 is 13.
+  - `team` is `t` and the bottom colour in a game of Quake's. In the others it is the value of the local key `team` and
+    the bottom colour, when there is one.
+  - `msg` says which lines a client of QuakeWorld's reads.
+  - `cl_playerclass` is the class of a Hexen II player that has none. One that has a class keeps it, or takes the one in
+    its field `playerclass`.
+- **FTEBI-34.7** `setcolors` sets both colours from one number, the top one times 16 and the bottom one. The entity's
+  `team` is the bottom colour and 1. For an entity that is no client the console says "tried to setcolor a non-client".
+- **FTEBI-34.8** `matchclient` gives the number of the entity of a client, and not the entity. A name matches when it is
+  a part of the client's, in letters of any case. Digits are a client's `*userid`, and `*` is every client. The second
+  parameter says which of the matches is wanted, from 0. Without it the answer is 0 unless one client alone matches.
+- **FTEBI-34.9** `CheckPlayerEXFlags` reads the client's `w_switch`, or its `b_switch` when it has none. The answer is 1
+  when that is 0, 2 when it is 1, and 0 for more. It is 0 for an entity that is no client.
+- **FTEBI-34.10** Each client is told when a key of any client changes. A client of a NetQuake program is told by id's
+  own message for a name and for the colours, and by the text `//ui`, the slot, the key and the value. A key that starts
+  with `_` is told to no one, and neither is one that QuakeWorld's messages cannot carry.
+- **FTEBI-34.11** A name keeps its colours. Blanks at either end are taken out of it, the bytes 1 and 2 at its start,
+  and each `:`. A name is `unnamed` when one of these holds:
+  - It is 64 bytes or longer, or has a `\`, `$`, `"` or `;`, the end of a line or the byte 255.
+  - It has a link, a hidden character or one of Quake's pictures.
+  - `sv_highchars` is 0 and it has a character of Quake's second set.
+- **FTEBI-34.12** The other players read `changed their name to` when a player that is in the game takes another name.
+  They do not when the program sets it with `forceinfokey`. A client that has taken six names in five seconds keeps
+  the last one of them.
+- **FTEBI-34.13** The commands `name` and `color` of a client of a NetQuake or Hexen II program set the keys `name`,
+  `topcolor`, `bottomcolor` and `team`. A client that comes from the last level has the info string that it had there.
+  The command `setinfo` sets any key. None of the three takes a key or a value with a `\`.
+- **FTEBI-34.14** Some of the server's settings are keys of its info string too, and the clients are told when one is
+  set. They are the rules of the game, such as `deathmatch`, `skill` and `teamplay`, and also `hostname`, `sv_progs`,
+  `minpitch`, `maxpitch` and the settings of a player's moves that start with `pm_`.
+
+## FTEBI-35 The server's work
+
+**Source:** `server/pr_cmds.c`, `PF_logfrag`, `PF_setpause`, `PF_resourcestatus`, `PF_SendPacket`, `PF_clusterevent`,
+`PF_clustertransfer`, `PF_finaleFinished_qex`, `PF_walkpathtogoal_qex`, `PR_GameCodePausedTic`,
+`PR_ShouldTogglePause`; `server/sv_main.c`, `SV_PauseChanged`.
+
+- **FTEBI-35.1** `logfrag` writes a line to the frag log for a kill of one client by another. `fraglog_details` is a set
+  of bits that says what the line has:
+  - 1 is both names, 2 both teams, 4 the time, 8 the killer's `weapon`, and 16 both accounts, which are empty.
+  - The line starts with one `\` for the number 1, with `\frag\` for the number 7, and with two and the number after
+    them for any other.
+  - With 0 no line is written.
+- **FTEBI-35.2** `setpause` stops the game or lets it go on, and gives whether it was stopped. The clients are told of a
+  change.
+- **FTEBI-35.3** `resourcestatus` gives 4 for a model in the list, 1 for a sound in the list, and 0 for a name that is
+  in neither. For any other kind of file it gives -1. Our server loads a model as it is listed, and FTE's may do so
+  later.
+- **FTEBI-35.4** `SendPacket` sends nothing. A program of ours opens no connection.
+- **FTEBI-35.5** Our server is not one of several that share players. So `clusterevent` does nothing and
+  `clustertransfer` gives 0.
+- **FTEBI-35.6** While the game is stopped the engine calls `SV_PausedTic` in each frame, with the seconds that it has
+  been stopped. The engine asks `SV_ShouldPause` before it stops the game or lets it go on. The first parameter is 1 for
+  a stop. `self` is the client that wants it, or the world for the server. An answer of 0 refuses.
+- **FTEBI-35.7** The server keeps the lines of the frag log in two buffers of 1450 bytes. It empties the other one and
+  goes on there when a line does not fit, or when ten minutes have passed. The console then says "beginning fraglog
+  sequence" and the number.
+- **FTEBI-35.8** `ex_finaleFinished` gives 1 while any client holds the attack button, and 0 otherwise.
+- **FTEBI-35.9** `ex_walkpathtogoal` gives 0 and moves nothing, as on a map without a path. A program then walks by
+  `movetogoal`.
+
 ## FTEBI-36 What the engine has
 
 **Source:** `common/pr_bgcmd.c`, `QSG_Extensions`, `check_pext_rpd`, `check_notrerelease`; `server/pr_cmds.c`,
@@ -1236,6 +1381,28 @@ FTE keeps those in a tree that stops a mover of any size.
   global `startspot` gets its value after the level's first frames.
 - **FTEBI-49.10** With `pr_imitatemvdsv` above 0, a program for QuakeWorld finds `mvdsv` in the world's `targetname`,
   the server's name in its `netname`, and 103 in its `items`.
+
+## FTEBI-50 What a client carries to the next level
+
+**Source:** `server/sv_init.c`, `SV_SpawnParmsToQC`, `SV_SpawnParmsToClient`, `SV_SaveSpawnparmsClient`,
+`SV_GetNewSpawnParms`; `server/sv_user.c`, `SV_Begin_Core`.
+
+- **FTEBI-50.1** A client carries the globals `parm1` to `parm64`, and the text of the global `parm_string`. A global
+  that the program does not have is 0 for the client. A program for any game may leave them out.
+- **FTEBI-50.2** `SetNewParms` gives a new client its parms. A program without that function gives it the parms as the
+  globals have them.
+- **FTEBI-50.3** When a level ends, the globals first take the values that the client came with. Then `SetChangeParms`
+  runs with `self` as the player, and the client takes the values that it leaves. A program without that function
+  changes nothing. A client that is not in the game yet goes on with what it came with, and the function does not run.
+- **FTEBI-50.4** A program with the function `ClientReEnter` keeps the player itself. The player's fields are kept when
+  the level ends. On the next level these things happen, in order, in place of `ClientConnect` and `PutClientInServer`:
+  - The player's fields take the kept values.
+  - The field `stats_restored` becomes 1.
+  - The `parm` globals take the client's values.
+  - `ClientReEnter` runs. Its parameter is the time of the new level less the time at which the last one ended.
+- **FTEBI-50.5** `restart` keeps every client as it is, with its number, its info string and the parms that it came to
+  the level with. `SetChangeParms` does not run. After `changelevel . .` a program with `ClientReEnter` has each player
+  back with the fields that it had at that moment.
 
 ## FTEBI-51 Settings and translated texts in globals
 

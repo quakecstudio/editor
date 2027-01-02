@@ -2,12 +2,21 @@
 
 #![expect(
     clippy::unreachable,
+    clippy::unwrap_used,
     reason = "test code: a missing value is a failed test"
 )]
 
+use qc_progs::{Engine, Game, GameProfile};
+
 use super::{
-    HighChars, InfoRefusal, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
+    ClientSlot, HighChars, InfoChange, InfoRefusal, InfoString, InfoTable, InfoValue,
+    MAX_INFO_STRING, QuakeWorldInfo, is_large,
 };
+
+/// A server that FTEQW runs.
+fn fteqws() -> QuakeWorldInfo {
+    QuakeWorldInfo::of(GameProfile::new(Game::Quake, Engine::Fteqw).unwrap())
+}
 
 fn info(text: &[u8]) -> InfoString {
     InfoString::of(text, MAX_INFO_STRING)
@@ -239,4 +248,153 @@ fn a_buffer_can_be_cut() {
     assert_eq!(info.buffer(buffer), b"player");
     info.truncate_buffer(buffer, 3);
     assert_eq!(info.buffer(buffer), b"pla");
+}
+
+// spec FTEBI-34.2: a value may be any bytes of any length, and none takes the key away
+// spec FTEBI-34.10: each change of a value is kept until the clients are told
+#[test]
+fn a_key_has_any_bytes() {
+    let table = InfoTable::User(ClientSlot::new(3));
+    let mut info = fteqws();
+    let key = |info: &QuakeWorldInfo| info.blob_for_key(table, b"hat");
+    assert_eq!(key(&info), None);
+    for value in [
+        b"red".to_vec(),
+        b"a\\b\n\0".to_vec(),
+        vec![b'x'; 5000],
+        b"blue".to_vec(),
+    ] {
+        assert_eq!(
+            info.set_blob_for_key(table, b"hat", &value),
+            InfoChange::Changed
+        );
+        assert_eq!(key(&info), Some(value.clone()));
+        assert_eq!(info.take_changes(), [(table, b"hat".to_vec())].into());
+        assert_eq!(
+            info.set_blob_for_key(table, b"hat", &value),
+            InfoChange::Same
+        );
+        assert!(info.take_changes().is_empty());
+    }
+    assert_eq!(
+        info.set_blob_for_key(table, b"hat", b""),
+        InfoChange::Changed
+    );
+    assert_eq!(key(&info), None);
+    assert_eq!(info.blob_for_key(InfoTable::Server, b"hat"), None);
+}
+
+// spec FTEBI-34.2: a value that id's string cannot hold goes as the others do
+#[test]
+fn another_value_takes_the_place_of_any_bytes() {
+    let table = InfoTable::Server;
+    let blob = || {
+        let mut info = fteqws();
+        let _changed = info.set_blob_for_key(table, b"hat", b"a\0b");
+        drop(info.take_changes());
+        info
+    };
+    let mut info = blob();
+    info.set_value_for_key(table, b"hat", b"red", HighChars::Kept)
+        .unwrap();
+    assert_eq!(info.blob_for_key(table, b"hat"), Some(b"red".to_vec()));
+    assert_eq!(info.take_changes().len(), 1);
+    let mut info = blob();
+    info.remove_key(table, b"hat");
+    assert_eq!(info.blob_for_key(table, b"hat"), None);
+    assert_eq!(info.take_changes().len(), 1);
+    info.remove_key(table, b"hat");
+    assert!(info.take_changes().is_empty());
+    let slot = ClientSlot::new(1);
+    let _changed = info.set_blob_for_key(InfoTable::User(slot), b"hat", b"a\0b");
+    info.clear_user(slot);
+    assert_eq!(info.blob_for_key(InfoTable::User(slot), b"hat"), None);
+}
+
+// spec FTEBI-34.2: a text ends at its first 0, and after 1023 bytes
+#[test]
+fn a_value_is_read_as_a_text() {
+    let table = InfoTable::Server;
+    let mut info = fteqws();
+    let mut text = |value: &[u8]| {
+        let _change = info.set_blob_for_key(table, b"hat", value);
+        info.text_for_key(table, b"hat")
+    };
+    assert_eq!(text(b"red"), b"red");
+    assert_eq!(text(b"a\0b"), b"a");
+    assert_eq!(
+        text(b"a\rb"),
+        b"a\rb",
+        "the last byte that an info string drops"
+    );
+    assert_eq!(text(&[b'x'; 2000]), [b'x'; 1023]);
+    assert_eq!(text(&[b'x'; 1023]), [b'x'; 1023]);
+    assert_eq!(text(b""), b"");
+}
+
+// spec FTEBI-34.2: every way to set a key takes any value, and none refuses one
+#[test]
+fn a_command_sets_any_value_under_fteqw() {
+    let table = InfoTable::User(ClientSlot::new(0));
+    let mut info = fteqws();
+    for value in [
+        &[b'x'; 700][..],
+        b"a\\b",
+        b"\"q\"",
+        b"\x85high",
+        b"a\nb",
+        b"",
+    ] {
+        let set = info.set_value_for_star_key(table, b"hat", value, HighChars::Kept);
+        assert_eq!(set, Ok(()));
+        assert_eq!(info.text_for_key(table, b"hat"), value);
+        assert_eq!(info.value_for_key(table, b"hat").text(), value);
+    }
+    // More keys than the string of id's server has room for.
+    for n in 0..100 {
+        let key = format!("key{n}");
+        let set = info.set_value_for_star_key(table, key.as_bytes(), &[b'y'; 40], HighChars::Kept);
+        assert_eq!(set, Ok(()));
+    }
+    assert_eq!(info.text_for_key(table, b"key0"), [b'y'; 40]);
+    assert_eq!(info.text_for_key(table, b"key99"), [b'y'; 40]);
+    info.remove_key(table, b"key0");
+    assert_eq!(info.text_for_key(table, b"key0"), b"");
+    let changes = info.take_changes();
+    assert!(changes.contains(&(table, b"key0".to_vec())));
+    // Id's server refuses what its string cannot hold.
+    let mut ids = QuakeWorldInfo::default();
+    let set = ids.set_value_for_star_key(table, b"hat", &[b'x'; 700], HighChars::Kept);
+    assert!(set.is_err());
+}
+
+// spec FTEBI-34.10: what QuakeWorld's own messages cannot carry
+#[test]
+fn some_values_are_large() {
+    for part in [
+        &[b'x'; 64][..],
+        b"a\0",
+        b"a\xff",
+        b"a\\b",
+        b"a\"",
+        b"a\nb",
+        b"a\rb",
+        b"a$b",
+        b"a;b",
+    ] {
+        assert!(is_large(part), "{part:?}");
+    }
+    for part in [&[b'x'; 63][..], b"", b"a b\x85"] {
+        assert!(!is_large(part), "{part:?}");
+    }
+    let table = InfoTable::Server;
+    let mut info = fteqws();
+    // The string that the clients are sent leaves them out.
+    let _change = info.set_blob_for_key(table, b"small", &[b'x'; 63]);
+    let _change = info.set_blob_for_key(table, b"large", &[b'x'; 64]);
+    let _change = info.set_blob_for_key(table, &[b'k'; 64], b"1");
+    assert_eq!(
+        info.table(table).as_bytes(),
+        [b"\\small\\".as_slice(), &[b'x'; 63]].concat()
+    );
 }

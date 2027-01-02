@@ -739,6 +739,40 @@ const FTE_SAVED: [&str; 18] = [
     "temp1",
 ];
 
+/// The settings of FTE's server that it declares `CVAR_SERVERINFO`: each is a key of the server's info
+/// string, which the clients are told (FTEBI-34.14).
+pub(crate) const FTE_SERVERINFO: [&str; 29] = [
+    "coop",
+    "deathmatch",
+    "fraglimit",
+    "hostname",
+    "maxclients",
+    "maxpitch",
+    "maxspectators",
+    "minpitch",
+    "pm_airstep",
+    "pm_autobunny",
+    "pm_bunnyfriction",
+    "pm_bunnyspeedcap",
+    "pm_edgefriction",
+    "pm_flyfriction",
+    "pm_ktjump",
+    "pm_pground",
+    "pm_slidefix",
+    "pm_slidyslopes",
+    "pm_stepdown",
+    "pm_stepheight",
+    "pm_walljump",
+    "pm_watersinkspeed",
+    "samelevel",
+    "skill",
+    "spawn",
+    "sv_progs",
+    "teamplay",
+    "timelimit",
+    "watervis",
+];
+
 /// The names of the settings that the host of `profile` keeps from one start to the next besides
 /// those of its client.
 pub(crate) const fn saved_settings(profile: GameProfile) -> &'static [&'static str] {

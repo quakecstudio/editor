@@ -71,6 +71,7 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
 void() item_crate = { self.count = 3; self.solid = 2; setsize(self, '-8 -8 -8', '8 8 8'); setorigin(self, self.origin); };
 .void() nothing;
 void() broken = { self.nothing(); };
+void(float since) ClientReEnter = {};
 void() leave = { changelevel(\"e1m2\"); };
 void() again = { localcmd(\"restart\\n\"); };
 void() info_restart = { self.think = again; self.nextthink = 0.05; };
@@ -1179,6 +1180,34 @@ fn a_restart_loads_this_level_again() {
     let next = change.expect("a restart");
     assert_eq!(next.map, "test");
     assert!(next.carried.is_none(), "a new game carries nothing");
+}
+
+// spec FTEBI-33.9: `changelevel` with `.` starts this level again, at another start spot when it
+// names one
+// spec FTEBI-50.5: after `changelevel . .` the players come back as they are now
+#[test]
+fn a_level_changes_to_itself() {
+    let fteqw = GameProfile::new(qc_progs::Game::Quake, Engine::Fteqw).unwrap();
+    let asked = |command: &str| {
+        let (mut game, _session) = game_on(fteqw, "");
+        game.frame(0.1);
+        game.world_mut().console(command);
+        game.frame(0.1);
+        let next = level(game.host_action()).expect("a level");
+        assert_eq!(next.map, "test");
+        assert!(next.carried.is_some(), "the clients stay");
+        next
+    };
+    let restart = asked("restart\n");
+    assert_eq!(restart.spot, None);
+    let same = asked("changelevel .\n");
+    assert_eq!((same.spot, &same.carried), (None, &restart.carried));
+    let north = asked("changelevel . north\n");
+    assert_eq!(north.spot.as_deref(), Some("north"));
+    assert_eq!(north.carried, restart.carried);
+    let kept = asked("changelevel . .\n");
+    assert_eq!(kept.spot, None);
+    assert_ne!(kept.carried, restart.carried);
 }
 
 /// The level `action` asks for, if it asks for one.

@@ -154,7 +154,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Parameter `n` as a whole number.
-    pub(super) fn parm_int(&self, n: u16) -> i32 {
+    pub(crate) fn parm_int(&self, n: u16) -> i32 {
         float_to_int(self.vm.parm_float(n))
     }
 

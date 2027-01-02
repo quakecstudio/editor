@@ -142,7 +142,7 @@ impl ServerCall<'_, '_, '_> {
         }
         self.keep_style(number, text, color);
         if self.server.builtins.engine().server_active {
-            self.tell_all_of(Subject::LightStyle(number));
+            self.tell_all_of(&Subject::LightStyle(number));
         }
         Ok(())
     }

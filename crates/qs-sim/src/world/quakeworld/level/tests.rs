@@ -10,14 +10,14 @@ use std::rc::Rc;
 use qc_progs::{Game, Progs, ReadOptions};
 use qc_types::Slot;
 
-use super::super::tests::{
-    REPLY_FRAMES, connect, first, frames, link, quake_world_progs_with, second, settled_with,
-    sign_on,
-};
 use crate::clients::{ClientSlot, Phase};
 use crate::fixtures::{MapSpec, bsp};
 use crate::protocol::quakeworld::SVC_STUFFTEXT;
 use crate::world::KeptLevel;
+use crate::world::quakeworld::tests::{
+    REPLY_FRAMES, connect, first, frames, link, quake_world_progs_with, second, settled_with,
+    sign_on,
+};
 use crate::world::{BotChange, HostCommand, LoadOptions, Skill, World};
 
 /// The progs' `SetNewParms` and `SetChangeParms`, which tell the two apart by `parm1`, and a
@@ -165,8 +165,8 @@ fn spawned_clients_need_to_reconnect() {
     let state = |id| slot(&world, id).quake_world().unwrap().connection.phase();
     assert_eq!(state(first()), Some(Phase::Connected));
     assert_eq!(state(second()), Some(Phase::Connected));
-    assert_eq!(slot(&world, first()).spawn_parms[0].as_f32(), 7.0);
-    assert_eq!(slot(&world, second()).spawn_parms[0].as_f32(), 3.0);
+    assert_eq!(slot(&world, first()).spawn_parms.floats()[0], 7.0);
+    assert_eq!(slot(&world, second()).spawn_parms.floats()[0], 3.0);
     assert!(matches!(&parms.kept, KeptLevel::QuakeWorld(Some(kept)) if kept.slots.len() == 2));
 }
 
@@ -187,7 +187,7 @@ fn the_next_level_keeps_the_clients() {
     let kept = slot(&next, first());
     assert_eq!(kept.old_frags, 0);
     assert_eq!(kept.name, b"one");
-    assert_eq!(kept.spawn_parms[0].as_f32(), 7.0);
+    assert_eq!(kept.spawn_parms.floats()[0], 7.0);
     let state = kept.quake_world().unwrap();
     assert_eq!(state.connection.phase(), Some(Phase::Connected));
     assert_eq!(state.userid, userid);

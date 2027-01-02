@@ -14,6 +14,7 @@
 mod custom_effects;
 mod effects;
 mod format;
+mod infos;
 mod lights;
 mod models;
 mod names;
@@ -41,7 +42,7 @@ use self::texts::{LastMove, Prompt};
 use self::waiting::Subject;
 use super::quakeworld::Delivery;
 use super::{Message, Overflow};
-use crate::clients::{ClientId, ClientSlot, SlotKind};
+use crate::clients::{ClientId, ClientSlot, NameChanges, SlotKind};
 use crate::protocol::Protocol;
 use crate::server::ServerCall;
 
@@ -60,6 +61,8 @@ pub(crate) struct FteLevel {
     /// `sv.customtents` (FTEBI-28.1).
     custom_effects: Vec<CustomEffect>,
     models: ModelsGiven,
+    /// How long the game has stood still, in seconds (FTEBI-35.6).
+    pub(crate) paused_for: f64,
     /// `sv.skipbprintclient`: the client whose `ClientConnect` runs (FTEBI-25.2).
     connecting: Option<ClientId>,
 }
@@ -73,8 +76,32 @@ pub(crate) struct FteClient {
     /// What it is asked (FTEBI-25.11).
     prompt: Option<Prompt>,
     last_move: LastMove,
+    /// `userid` (FTEBI-34.1). QuakeWorld's clients have their own.
+    pub(crate) userid: i32,
+    /// The names that it has taken of late (FTEBI-34.6).
+    pub(crate) names: NameChanges,
+    /// `viewent`: the entity whose eyes it looks through, when that is not its own (FTENET-6.2).
+    camera: Option<usize>,
     /// What it is still to be told of (FTEBI-30.11).
     waiting: BTreeSet<Subject>,
+    /// `msecs`: how long a bot of the program's has not moved yet, in milliseconds (FTEBI-33.12).
+    pub(crate) unmoved: f64,
+}
+
+impl FteClient {
+    /// What goes on to the next level, where the client looks through its own eyes again.
+    pub(crate) fn on_next_level(self) -> Self {
+        Self {
+            camera: None,
+            ..self
+        }
+    }
+
+    /// The entity whose eyes it was last told to look through.
+    #[cfg(test)]
+    pub(crate) const fn camera(&self) -> Option<usize> {
+        self.camera
+    }
 }
 
 impl ServerCall<'_, '_, '_> {
@@ -103,7 +130,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `PR_GetStringOfs`: the text of parameter `n`.
-    fn parm_text(&mut self, n: u16) -> Vec<u8> {
+    pub(crate) fn parm_text(&mut self, n: u16) -> Vec<u8> {
         let value = self.vm.parm_raw(n);
         let (machine, progs) = self.vm.program();
         let engine = self.server.builtins.engine_mut();
@@ -123,14 +150,14 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `RETURN_TSTRING`, or the null string for no text.
-    fn return_text(&mut self, text: Option<Vec<u8>>) -> Result<(), RunError> {
+    pub(crate) fn return_text(&mut self, text: Option<Vec<u8>>) -> Result<(), RunError> {
         let strings = &mut self.server.builtins.engine_mut().strings;
         let value = text.map_or(0, |text| strings.set_temp(text));
         self.set_return_int(value)
     }
 
     /// `PR_BIError` (FTEBI-2.4): the program ends, or for a developer the call gives 0.
-    fn refuse(&mut self, error: FteError) -> Result<(), RunError> {
+    pub(crate) fn refuse(&mut self, error: FteError) -> Result<(), RunError> {
         let refused = self.server.builtins.engine_mut().refuse(error);
         refused.map_err(|error| {
             self.vm.run_error(ErrorKind::Builtin {
@@ -141,7 +168,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// The client whose entity is number `n`.
-    fn client_of(&self, n: usize) -> Option<ClientId> {
+    pub(crate) fn client_of(&self, n: usize) -> Option<ClientId> {
         ClientId::of_edict(n).filter(|id| self.server.clients.get(*id).is_some())
     }
 
@@ -154,7 +181,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// The message that `write` writes, in the server's protocol.
-    fn message_of(&self, write: impl FnOnce(&mut Message)) -> Vec<u8> {
+    pub(crate) fn message_of(&self, write: impl FnOnce(&mut Message)) -> Vec<u8> {
         let mut message =
             Message::new(LONGEST_MESSAGE, Overflow::Fatal).with_protocol(self.message_protocol());
         write(&mut message);
@@ -171,7 +198,12 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Sends client `id` the message `message`.
-    fn send(&mut self, id: ClientId, delivery: Delivery, message: &[u8]) -> Result<(), RunError> {
+    pub(crate) fn send(
+        &mut self,
+        id: ClientId,
+        delivery: Delivery,
+        message: &[u8],
+    ) -> Result<(), RunError> {
         match (self.game(), delivery) {
             (Game::QuakeWorld, Delivery::Reliable) => {
                 self.reliable_block(id, message.len(), message)
@@ -194,5 +226,26 @@ impl ServerCall<'_, '_, '_> {
     fn is_backed_up(&self, id: ClientId) -> bool {
         let slot = self.server.clients.get(id);
         slot.is_some_and(ClientSlot::is_backed_up)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FteClient;
+
+    // spec FTENET-6.2: on the next level a client looks through its own eyes, and the rest of what
+    // the server keeps of it stays
+    #[test]
+    fn a_client_goes_on_to_the_next_level() {
+        let stays = FteClient {
+            userid: 3,
+            unmoved: 5.0,
+            ..FteClient::default()
+        };
+        let watches = FteClient {
+            camera: Some(9),
+            ..stays.clone()
+        };
+        assert_eq!(watches.on_next_level(), stays);
     }
 }

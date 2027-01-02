@@ -379,9 +379,15 @@ impl World {
                 self.run_client(progs, id, frametime, held)?;
             }
         }
+        if self.profile().starts_as_fte() {
+            self.check_log();
+        }
         let clients = self.server.clients.active();
-        let paused = self.server.paused || held == ConsoleHold::Held;
-        if !paused {
+        if self.server.paused {
+            self.call(progs)
+                .stand_still(frametime)
+                .map_err(WorldError::Frame)?;
+        } else if held == ConsoleHold::Free {
             self.call(progs)
                 .physics(frametime, &clients)
                 .map_err(WorldError::Frame)?;
@@ -394,6 +400,11 @@ impl World {
         self.server.messages.counts.edicts = Some(i32::try_from(active).unwrap_or(i32::MAX));
         self.server.messages.counts.max_edicts =
             i32::try_from(edicts.capacity().get()).unwrap_or(i32::MAX);
+        // FTEBI-33.4: `if (c->drop)` of FTE's `SV_SendClientMessages`.
+        let drops = core::mem::take(&mut self.server.builtins.engine_mut().drops);
+        for id in drops.into_iter().filter_map(ClientId::new) {
+            self.disconnect(progs, id)?;
+        }
         let mut call = self.call(progs);
         call.send_client_messages().map_err(WorldError::Frame)?;
         // The reliable datagram went out with the messages (NET-1.4).

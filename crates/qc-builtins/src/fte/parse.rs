@@ -32,7 +32,7 @@ pub(crate) enum Words {
 
 /// `dpcompat_console`: what a `\` does between quotes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Escapes {
+pub enum Escapes {
     /// Nothing, and `""` is one `"`.
     None,
     /// As in DarkPlaces, `\"` is a `"` and `\\` a `\`.
@@ -244,7 +244,7 @@ fn hexadecimal(text: &mut Cursor<'_>) -> u8 {
 
 /// `COM_QuotedString`: `text` as one word, in `size` bytes with its ending 0.
 #[must_use]
-pub(crate) fn quoted(text: &[u8], size: usize, escapes: Escapes) -> Vec<u8> {
+pub fn quoted(text: &[u8], size: usize, escapes: Escapes) -> Vec<u8> {
     let has = |wanted: u8| text.contains(&wanted);
     let is_escaped = has(b'\r') || has(b'\n') || (escapes == Escapes::None && has(b'"'));
     let (kept, opening): (usize, &[u8]) = if is_escaped {

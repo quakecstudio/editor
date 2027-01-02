@@ -22,6 +22,10 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
+pub(crate) use self::info::Tell;
+pub(crate) use self::parms::{ClientParms, NUM_SPAWN_PARMS, Stayed};
+pub(crate) use self::slots::Watched;
+pub(crate) use self::userinfo::NameChanges;
 use crate::builtins::PARM0;
 use crate::messages::hexen2::{ClientDatagram, EntityFrames, SentView};
 use crate::messages::{FteClient, Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Overflow};
@@ -40,8 +44,6 @@ pub const ADDBOT_NO_ROOM: &str = "addbot: every client slot is taken";
 /// The most local players the preview host plays, the first and three more, each in a window
 /// of its own (ADR-0031, NET-7.13).
 pub const MAX_LOCAL_PLAYERS: u8 = 4;
-/// `NUM_SPAWN_PARMS` (`WinQuake/server.h`): `parm1` to `parm16`.
-pub(crate) const NUM_SPAWN_PARMS: usize = 16;
 /// The name `SV_ConnectClient` gives a slot, which a client's `name` then replaces.
 pub(crate) const UNCONNECTED: &[u8] = b"unconnected";
 /// `NUM_PING_TIMES` (`WinQuake/server.h`): the pings `ping` averages.
@@ -194,7 +196,7 @@ pub(crate) struct ClientSlot {
     pub(crate) connecting: bool,
     /// `host_client->spawn_parms`, which `spawn` and `setspawnparms` copy to `parm1` to
     /// `parm16` (PHYS-10.1, BUILTIN-8.7).
-    pub(crate) spawn_parms: [Slot; NUM_SPAWN_PARMS],
+    pub(crate) spawn_parms: ClientParms,
     /// `ping_times` and `num_pings`: each move's `sv.time` less the time of the last datagram
     /// its client had read, the last 16 kept (NET-7.6).
     pub(crate) ping_times: [f32; NUM_PING_TIMES],
@@ -365,7 +367,7 @@ impl Default for ClientSlot {
             cmd: UserCmd::default(),
             commands: Vec::new(),
             connecting: false,
-            spawn_parms: [Slot::ZERO; NUM_SPAWN_PARMS],
+            spawn_parms: ClientParms::default(),
             ping_times: [0.0; NUM_PING_TIMES],
             num_pings: 0,
             last_time: 0.0,
@@ -443,12 +445,78 @@ impl ClientSlot {
         }
     }
 
+    /// Whether it plays or watches. Only QuakeWorld has spectators.
+    pub(crate) fn role(&self) -> Role {
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) => client.role,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => Role::Player,
+        }
+    }
+
     /// The client that it follows as a spectator.
     pub(crate) fn followed(&self) -> Option<ClientId> {
         match &self.lifecycle {
             Lifecycle::QuakeWorld(client) => client.spec_track,
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
         }
+    }
+
+    /// `userid`: the server's count of the clients when this one connected.
+    pub(crate) fn userid(&self) -> i32 {
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) => client.userid,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => self.fte.userid,
+        }
+    }
+
+    /// What stays of it over a change of level under FTE.
+    pub(crate) fn stayed(&self) -> Stayed {
+        Stayed {
+            userid: self.userid(),
+            kind: self.kind,
+        }
+    }
+
+    /// What it takes to the next level under FTE when the program changes nothing.
+    pub(crate) fn staying_parms(&self) -> ClientParms {
+        let mut parms = self.spawn_parms.clone();
+        parms.stayed = Some(self.stayed());
+        parms
+    }
+
+    /// The client is in the game from now on.
+    fn enter_game(&mut self) {
+        match &mut self.lifecycle {
+            Lifecycle::Quake(flags) => flags.spawned = true,
+            Lifecycle::Hexen2(client) => client.flags.spawned = true,
+            Lifecycle::QuakeWorld(client) => client.connection.begin(),
+        }
+    }
+
+    /// How many hundredths it has of the file that it downloads.
+    pub(crate) fn percent_downloaded(&self) -> Option<usize> {
+        const PERCENT: usize = 100;
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) => {
+                let download = client.download.as_ref()?;
+                let done = download.count.saturating_mul(PERCENT);
+                Some(done.checked_div(download.file.len()).unwrap_or(0))
+            }
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }
+    }
+
+    /// The buttons that it holds.
+    pub(crate) fn held_buttons(&self) -> u8 {
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) => client.oldbuttons,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => self.cmd.buttons,
+        }
+    }
+
+    /// Whether it is a person's client that has connected, which FTE tells of every change.
+    pub(crate) fn is_told(&self) -> bool {
+        self.kind == SlotKind::Local && self.is_in_use()
     }
 
     /// Whether it has reliable messages that wait for room, `num_backbuf>0`. Only QuakeWorld keeps
@@ -570,12 +638,12 @@ impl ClientSlot {
 }
 
 /// Where a connecting client's spawn parms come from (PHYS-10.4, PHYS-10.5).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ConnectParms {
     /// `SetNewParms`': a new game, or a client new to it.
     New,
     /// What the client carries from the level it left.
-    Carried([Slot; NUM_SPAWN_PARMS]),
+    Carried(ClientParms),
     /// What the slot holds, a saved game's (`sv.loadgame`).
     Saved,
 }
@@ -610,11 +678,12 @@ impl Clients {
 
     /// The slots the last level kept, in place of these (QW-22.4): `SV_SpawnServer` gives each
     /// its edict again, the one of its number, and `old_frags = 0`; the rest goes on. A slot
-    /// past this server's last is not kept.
+    /// past this server's last is not kept. FTE's sets `viewent = 0` too.
     pub(crate) fn keep(&mut self, kept: Vec<ClientSlot>) {
         for (slot, kept) in self.slots.iter_mut().zip(kept) {
             *slot = ClientSlot {
                 old_frags: 0,
+                fte: kept.fte.on_next_level(),
                 ..kept
             };
         }
@@ -711,7 +780,7 @@ impl ServerCall<'_, '_, '_> {
         // `memset (client, 0, sizeof(*client))` and `strcpy (client->name, "unconnected")`:
         // the commands the new connection brought stay.
         let commands = core::mem::take(&mut slot.commands);
-        let saved = slot.spawn_parms;
+        let saved = core::mem::take(&mut slot.spawn_parms);
         let flags = QuakeFlags {
             active: true,
             spawned: false,
@@ -732,21 +801,16 @@ impl ServerCall<'_, '_, '_> {
             name: UNCONNECTED.to_vec(),
             ..ClientSlot::default()
         };
+        if self.is_ftes() {
+            self.connect_fte_client(id, &parms)?;
+        }
         // NET-2.2: the serverinfo, sent at the end of the frame the stage ran in.
         self.send_serverinfo(id);
         self.flush_signon(id);
         let parms = match parms {
             ConnectParms::Saved => saved,
             ConnectParms::Carried(carried) => carried,
-            // H2-13.3: Hexen II's `SV_ConnectClient` leaves the parms the `memset` cleared.
-            ConnectParms::New => match self.game() {
-                Game::Hexen2 => [Slot::from_i32(0); NUM_SPAWN_PARMS],
-                Game::Quake | Game::QuakeWorld => {
-                    let new_parms = self.global("SetNewParms").as_i32();
-                    self.run(new_parms)?;
-                    core::array::from_fn(|n| self.global(&format!("parm{}", n.saturating_add(1))))
-                }
-            },
+            ConnectParms::New => self.new_parms()?,
         };
         if let Some(slot) = self.server.clients.get_mut(id) {
             slot.spawn_parms = parms;
@@ -805,20 +869,19 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// `setspawnparms(e)` once `qc-builtins` has checked `e` is a client slot (BUILTIN-8.7): the
-    /// slot's 16 spawn parms copied to `parm1` to `parm16`.
+    /// `setspawnparms(e)` once `qc-builtins` has checked `e` is a client slot (BUILTIN-8.7,
+    /// FTEBI-33.7): the slot's spawn parms copied to `parm1` and on.
     pub(crate) fn set_spawn_parms(&mut self) {
         let n = self.edict_of(self.vm.parm_raw(PARM0));
         let Some(parms) = ClientId::of_edict(n)
             .and_then(|id| self.server.clients.get(id))
-            .map(|slot| slot.spawn_parms)
+            .map(|slot| slot.spawn_parms.clone())
         else {
             return;
         };
-        for (n, parm) in (1..=NUM_SPAWN_PARMS).zip(parms) {
-            self.set_global(&format!("parm{n}"), parm);
-        }
+        self.give_parms(&parms);
     }
+
     /// `SV_DropClient (false)` (NET-7.9): `svc_disconnect` sent to the client with what its
     /// message holds; `ClientDisconnect` run with `self` its edict when it has spawned, `self`
     /// put back after; the slot no longer active, its name empty and its `old_frags`
@@ -838,27 +901,43 @@ impl ServerCall<'_, '_, '_> {
             let value = self.value_of(id.edict());
             self.set_global("self", Slot::from_i32(value));
             let disconnect = self.global("ClientDisconnect").as_i32();
-            self.run(disconnect)?;
+            if self.is_ftes() {
+                self.run_if_there(disconnect)?;
+            } else {
+                self.run(disconnect)?;
+            }
             self.set_global("self", saved);
         }
+        let mut name = Vec::new();
         if let Some(slot) = self.server.clients.get_mut(id) {
             if let Some(flags) = slot.quake_mut() {
                 flags.active = false;
             }
-            slot.name.clear();
+            name = core::mem::take(&mut slot.name);
             slot.old_frags = DROPPED_FRAGS;
             // `NET_Close`: what the connection sent and the server has not read goes with it.
             slot.commands.clear();
         }
-        // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
-        match self.game() {
-            Game::Hexen2 => {
-                self.vm
-                    .machine()
-                    .edicts_mut()
-                    .clear_edict(EdictNumber::new(id.edict()));
+        let is_cleared = if self.is_ftes() {
+            self.con_printf(&Role::Player.removed(&name))?;
+            self.set_float(id.edict(), "frags", 0.0);
+            let info = self.server.builtins.engine_mut().cvars.info_mut();
+            info.clear_user(id.info_slot());
+            // `if (progstype == PROG_NQ) ED_Clear(svprogfuncs, cl->edict);`
+            match self.game() {
+                Game::Quake => true,
+                Game::Hexen2 | Game::QuakeWorld => false,
             }
-            Game::Quake | Game::QuakeWorld => {}
+        } else {
+            // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
+            match self.game() {
+                Game::Hexen2 => true,
+                Game::Quake | Game::QuakeWorld => false,
+            }
+        };
+        if is_cleared {
+            let edicts = self.vm.machine().edicts_mut();
+            edicts.clear_edict(EdictNumber::new(id.edict()));
         }
         if let Some(active) = self
             .server
@@ -890,26 +969,32 @@ impl ServerCall<'_, '_, '_> {
     /// of client `id`'s edict 0, then `colormap` its number, `team` its bottom colour + 1 and
     /// `netname` its name, `name` the string value made of it.
     pub(crate) fn clear_client_edict(&mut self, id: ClientId, name: i32, colors: i32) {
-        let ent = id.edict();
+        self.empty_client_entity(id);
+        self.name_client_edict(id, name, colors);
+    }
+
+    /// Sets every field of client `id`'s edict to 0, and starts it as any other.
+    fn empty_client_entity(&mut self, id: ClientId) {
         let fields = self.vm.machine_view().edicts().layout().entityfields();
         for slot in 0..fields {
             // A slot past the edict's fields is not written.
             let _written = self.vm.machine().edicts_mut().set_field(
-                EdictNumber::new(ent),
+                EdictNumber::new(id.edict()),
                 slot,
                 Slot::from_i32(0),
             );
         }
-        // FTEBI-15.2: `SV_SetUpClientEdict` starts a player's entity as it does any other.
+        self.start_client_entity(id);
+    }
+
+    /// FTEBI-15.2: `SV_SetUpClientEdict` starts a player's entity as it does any other.
+    fn start_client_entity(&mut self, id: ClientId) {
         let engine = self.server.builtins.engine();
         if engine.profile.runs_fte_vm() {
             let (machine, progs) = self.vm.program();
-            engine
-                .fte
-                .versions
-                .start(EdictNumber::new(ent), machine, progs);
+            let versions = &engine.fte.versions;
+            versions.start(EdictNumber::new(id.edict()), machine, progs);
         }
-        self.name_client_edict(id, name, colors);
     }
 
     /// What `Host_Spawn_f` sets on client `id`'s edict after clearing it (PHYS-10.1), and
@@ -950,5 +1035,10 @@ impl ServerCall<'_, '_, '_> {
 }
 
 pub(crate) mod connection;
+mod entering;
+mod info;
+mod parms;
+mod slots;
 #[cfg(test)]
 mod tests;
+mod userinfo;

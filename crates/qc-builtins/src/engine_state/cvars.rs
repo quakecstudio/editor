@@ -177,6 +177,7 @@ impl Cvars {
     pub fn on_its_own(profile: GameProfile) -> Self {
         Self {
             naming: Naming::of(profile),
+            info: QuakeWorldInfo::of(profile),
             ..Self::default()
         }
     }
@@ -329,12 +330,14 @@ impl Cvars {
     }
 
     /// Whether a new info pair keeps high characters: `sv_highchars.value`, 0 until the setting
-    /// is registered, as id's `cvar_t` starts with no value (QW-9.3).
+    /// is registered, as id's `cvar_t` starts with no value (QW-9.3). FTEQW's keeps every byte
+    /// (FTEBI-34.2).
     #[must_use]
     pub fn high_chars(&self) -> HighChars {
-        match self.value("sv_highchars") {
-            Some(value) if value != 0.0 => HighChars::Kept,
-            Some(_) | None => HighChars::Filtered,
+        match (self.naming, self.value("sv_highchars")) {
+            (Naming::Fteqw, _) => HighChars::Kept,
+            (Naming::Exact, Some(value)) if value != 0.0 => HighChars::Kept,
+            (Naming::Exact, Some(_) | None) => HighChars::Filtered,
         }
     }
 

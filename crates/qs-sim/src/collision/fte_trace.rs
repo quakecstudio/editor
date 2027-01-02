@@ -131,6 +131,11 @@ pub(super) fn between(from: Vec3, fraction: f32, to: Vec3) -> Vec3 {
 }
 
 impl HullSet {
+    /// The box of a player, `None` on a map without a hull for one.
+    pub(super) fn player_hull(&self) -> Option<Bounds> {
+        self.hull_size(1)
+    }
+
     /// The box that hull `index` is for; `None` for the first, which is a point's, and for one that
     /// the map does not have.
     fn hull_size(&self, index: usize) -> Option<Bounds> {

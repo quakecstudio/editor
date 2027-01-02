@@ -434,8 +434,7 @@ impl World {
             Game::QuakeWorld => client
                 .map(|id| {
                     let info = self.server.builtins.engine().cvars.info();
-                    let userinfo = info.table(InfoTable::User(id.info_slot()));
-                    userinfo.value_for_key(b"team")
+                    info.text_for_key(InfoTable::User(id.info_slot()), b"team")
                 })
                 .filter(|name| !name.is_empty())
                 .map_or(Team::None, Team::Name),

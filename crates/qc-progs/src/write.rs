@@ -10,7 +10,8 @@ use core::fmt;
 use qc_types::Slot;
 
 use crate::records::{
-    Def, Format, Function, Header, PROGS_HEADER_CRC, PROGS_STRING_ALIGN, Record, Statement,
+    Def, Format, Function, Header, PROGS_HEADER_CRC, PROGS_STRING_ALIGN, RECORD_PAD_SIZE, Record,
+    Statement,
 };
 use crate::{Layout, Progs, TableId};
 
@@ -200,7 +201,7 @@ pub fn write(file: &ProgsFile) -> Result<Vec<u8>, WriteError> {
     let mut encoded = encode_tables(file)?;
     let mut out = vec![0_u8; file.format.header_size()];
     match &file.layout {
-        Some(layout) => layout.place_in_layout(&mut out, &mut encoded),
+        Some(layout) => layout.place_in_layout(file.format, &mut out, &mut encoded),
         None => file.place_in_qcc_order(&mut out, &mut encoded)?,
     }
     let raw_offset = |table: TableId| {
@@ -268,10 +269,13 @@ pub fn write(file: &ProgsFile) -> Result<Vec<u8>, WriteError> {
 impl Layout {
     /// PROGS-22.1: the tables in the source file's order with its bytes between them; an empty
     /// table keeps its stored offset, and a table the source did not have goes at the end.
-    fn place_in_layout(&self, out: &mut Vec<u8>, encoded: &mut [Encoded]) {
+    fn place_in_layout(&self, format: Format, out: &mut Vec<u8>, encoded: &mut [Encoded]) {
         out.extend_from_slice(&self.lead);
         for placed in &self.tables {
             if let Some(entry) = encoded.iter_mut().find(|entry| entry.table == placed.table) {
+                if let Some(size) = format.padded_record_size(placed.table) {
+                    entry.put_pads(size, &placed.pads);
+                }
                 entry.place(out);
             }
             out.extend_from_slice(&placed.gap_after);
@@ -339,6 +343,15 @@ impl ProgsFile {
 }
 
 impl Encoded {
+    /// PROGS-22.1: gives each record the pad the source file had before it.
+    fn put_pads(&mut self, record_size: usize, pads: &[[u8; RECORD_PAD_SIZE]]) {
+        for (record, pad) in self.bytes.chunks_exact_mut(record_size).zip(pads) {
+            if let Some(start) = record.first_chunk_mut() {
+                *start = *pad;
+            }
+        }
+    }
+
     fn place(&mut self, out: &mut Vec<u8>) {
         self.offset = Some(u32::try_from(out.len()).unwrap_or(u32::MAX));
         out.extend_from_slice(&self.bytes);

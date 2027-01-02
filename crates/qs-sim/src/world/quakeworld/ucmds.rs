@@ -224,6 +224,10 @@ impl World {
         if self.is_spectator(id) {
             return self.print_to(progs, id, PRINT_HIGH, b"Spectators can not pause.\n");
         }
+        let may_toggle = self.call(progs).may_toggle_pause(Some(id));
+        if !may_toggle.map_err(WorldError::Frame)? {
+            return Ok(());
+        }
         let mut text = self.client_name(id).unwrap_or_default();
         text.extend_from_slice(if self.server.paused {
             b" paused the game\n"

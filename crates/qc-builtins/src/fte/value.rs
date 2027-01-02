@@ -862,6 +862,16 @@ impl EngineState {
         Ok(())
     }
 
+    /// `PR_SaveEnt`: the fields of `entity` as text (FTEBI-16.5).
+    pub fn entity_text(
+        &mut self,
+        machine: &mut Machine,
+        progs: &Progs<'_>,
+        entity: EdictNumber,
+    ) -> Vec<u8> {
+        self.values(machine, progs).entity_text(entity)
+    }
+
     /// `ED_ParseEdict`: sets `entity` from the text after its `{`, and gives the length up to the
     /// `}` and with it, `None` when there is no `}` (FTEBI-16.6). An entity without a pair is a free
     /// one.

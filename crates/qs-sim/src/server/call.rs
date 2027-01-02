@@ -600,6 +600,12 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
         }))
     }
 
+    /// The number that the last function returned.
+    pub(crate) fn returned(&self) -> f32 {
+        let value = self.vm.machine_view().global(PROGS_OFS_RETURN.into());
+        value.map_or(0.0, Slot::as_f32)
+    }
+
     /// Returns the vector `value`.
     pub(crate) fn set_return_vector(&mut self, value: Vec3) -> Result<(), RunError> {
         for (i, v) in (0..).zip(value.get()) {

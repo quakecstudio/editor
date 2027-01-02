@@ -10,6 +10,7 @@
 //! (FTEBI-30.11).
 
 use qc_builtins::engine_state::{LIMIT_MAX_LIGHTSTYLES, Precache};
+use qc_builtins::info::InfoTable;
 use qc_progs::Game;
 use qc_vm::RunError;
 
@@ -22,7 +23,7 @@ use crate::server::ServerCall;
 
 /// Something that a client is told of. Its message is made as it is sent, so one that changes
 /// while it waits is told of once, as it is then.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Subject {
     /// A model, by its number in the list.
     Model(usize),
@@ -32,14 +33,16 @@ pub(super) enum Subject {
     /// An effect that the program has made, by its number.
     CustomEffect(usize),
     LightStyle(usize),
+    /// A key of the server's info string or of a client's.
+    Info(InfoTable, Vec<u8>),
 }
 
 impl ServerCall<'_, '_, '_> {
     /// Has every client that is here, or is coming in, told of `subject`.
-    pub(super) fn tell_all_of(&mut self, subject: Subject) {
+    pub(super) fn tell_all_of(&mut self, subject: &Subject) {
         for slot in self.server.clients.iter_mut() {
-            if slot.is_in_use() && slot.kind == SlotKind::Local {
-                slot.fte.waiting.insert(subject);
+            if slot.is_told() {
+                slot.fte.waiting.insert(subject.clone());
             }
         }
     }
@@ -65,13 +68,14 @@ impl ServerCall<'_, '_, '_> {
 
     /// Sends each client that plays what it waits for, until its message is half full.
     pub(in crate::messages) fn tell_waiting(&mut self) -> Result<(), RunError> {
+        self.note_changed_keys();
         for id in self.server.clients.max().ids() {
             while self.is_playing(id) && self.has_room(id) {
                 let slot = self.server.clients.get_mut(id);
                 let Some(subject) = slot.and_then(|slot| slot.fte.waiting.pop_first()) else {
                     break;
                 };
-                if let Some(message) = self.message_about(subject) {
+                if let Some(message) = self.message_about(&subject) {
                     self.send(id, Delivery::Reliable, &message)?;
                 }
             }
@@ -81,9 +85,9 @@ impl ServerCall<'_, '_, '_> {
 
     /// Tells client `id` of `subject` now when it waits for that, so that what is sent next may
     /// name it.
-    pub(super) fn tell_now(&mut self, id: ClientId, subject: Subject) -> Result<(), RunError> {
+    pub(super) fn tell_now(&mut self, id: ClientId, subject: &Subject) -> Result<(), RunError> {
         let slot = self.server.clients.get_mut(id);
-        if !slot.is_some_and(|slot| slot.fte.waiting.remove(&subject)) {
+        if !slot.is_some_and(|slot| slot.fte.waiting.remove(subject)) {
             return Ok(());
         }
         match self.message_about(subject) {
@@ -108,13 +112,13 @@ impl ServerCall<'_, '_, '_> {
         held < most && !slot.is_some_and(ClientSlot::is_backed_up)
     }
 
-    fn message_about(&self, subject: Subject) -> Option<Vec<u8>> {
+    fn message_about(&self, subject: &Subject) -> Option<Vec<u8>> {
         let engine = self.server.builtins.engine();
         let listed = |kind, number: usize| {
             let name = engine.precache_names(kind).get(number)?;
             Some(name.as_bytes())
         };
-        let (number, name) = match subject {
+        let (number, name) = match *subject {
             Subject::Model(number) => (number, listed(Precache::Model, number)?),
             Subject::Sound(number) => (number | PRECACHE_SOUND, listed(Precache::Sound, number)?),
             Subject::Effect(number) => {
@@ -123,6 +127,7 @@ impl ServerCall<'_, '_, '_> {
             }
             Subject::CustomEffect(number) => return self.looks_message(number),
             Subject::LightStyle(style) => return Some(self.style_message(style)),
+            Subject::Info(table, ref key) => return self.key_message(table, key),
         };
         // `svcfte_precache` (FTEBI-30.3).
         Some(self.message_of(|message| {
