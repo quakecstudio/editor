@@ -13,7 +13,7 @@ use super::{
 use crate::fixtures::{CONTENTS_SOLID, MapSpec, node, plane};
 use crate::player::angle_vectors;
 use crate::pmove::Crossing;
-use crate::{LoadOptions, MaxPlayers, UserCmd};
+use crate::{KeyFocus, LoadOptions, MaxPlayers, UserCmd};
 
 /// The contents of a ladder, which FTE reads in a map of Half-Life's.
 const CONTENTS_LADDER: i32 = -16;
@@ -548,6 +548,26 @@ fn a_paused_players_command_does_nothing() {
     assert_eq!([false, true].map(moves), [true, false]);
 }
 
+// spec FTEBI-21.40: nor does a command think for its player while the keys go to the console
+#[test]
+fn a_command_waits_for_the_console() {
+    let thinks = |focus| {
+        let spec = Spec {
+            pre: "self.frags = self.frags + 1;",
+            settings: &BY_COMMANDS,
+            ..Spec::default()
+        };
+        let mut run = spec.on(&ledge());
+        run.world.set_focus(focus);
+        run.world.set_float_field(P, "frags", 0.0);
+        moved(&mut run, ahead(200.0), 2, TIC).float(P, "frags")
+    };
+    assert_eq!(
+        [KeyFocus::Game, KeyFocus::Elsewhere].map(thinks),
+        [2.0, 0.0]
+    );
+}
+
 /// A portal that sends what goes into it to '200 0 50', turned as `turn` says.
 fn portal(turn: &str) -> String {
     format!(
@@ -614,4 +634,73 @@ fn a_portal_turns_a_player() {
     let speed = |before| crosses(TIPPED, before, true).unwrap().velocity;
     assert_eq!(speed(100.0), Vec3::new(200.0, 0.0, 0.0));
     assert_eq!(speed(300.0), Vec3::new(300.0, 0.0, 0.0));
+}
+
+// spec FTEBI-21.38: each part of a player's `punchangle` goes back to 0, 10 degrees in a second
+#[test]
+fn a_kick_fades() {
+    let punch = |by: &str| {
+        let spec = Spec {
+            put: &format!("self.punchangle = {by};"),
+            ..Spec::default()
+        };
+        moved(&mut spec.on(&ledge()), UserCmd::default(), 1, TIC).vector(P, "punchangle")
+    };
+    assert_eq!(punch("'-3 2 0'"), [-2.5, 1.5, 0.0]);
+    assert_eq!(punch("'-0.2 0.2 0'"), [0.0; 3]);
+}
+
+// spec FTEBI-21.35: a player climbs a ladder by where it looks, more slowly than it walks, and
+// leaves it with the ladder's contents
+#[test]
+fn a_player_climbs_a_ladder() {
+    const AT_THE_WALL: &str = "setorigin(self, '70 0 100');";
+    let climbs = |put: &str, up| {
+        let spec = Spec {
+            put,
+            settings: &[("sv_gravity", "0")],
+            ..Spec::default()
+        };
+        let cmd = UserCmd {
+            up,
+            ..UserCmd::default()
+        };
+        moved(&mut spec.on(&ladder()), cmd, 3, TIC).vector(P, "velocity")[2]
+    };
+    assert!(climbs(AT_THE_WALL, 200.0) > 20.0);
+    // It does not sink, as a swimmer does.
+    assert_eq!(climbs(AT_THE_WALL, 0.0), 0.0);
+    assert_eq!(climbs("setorigin(self, '20 0 100');", 200.0), 0.0);
+}
+
+// spec FTEBI-21.35: the other bits of `pmove_flags` are the program's
+#[test]
+fn a_ladder_is_one_bit() {
+    let flags = |put: &str, before: u8| {
+        let put = format!("{put} self.pmove_flags = {before};");
+        let spec = Spec {
+            put: &put,
+            more: ".float pmove_flags;\n\
+                   void() PlayerPostThink = { self.frags = self.pmove_flags; };",
+            ..Spec::default()
+        };
+        after_a_frame(spec, &ladder(), UserCmd::default(), "frags")
+    };
+    assert_eq!(flags("setorigin(self, '70 0 100');", 6), 6.0);
+    assert_eq!(flags("setorigin(self, '20 0 100');", 6), 4.0);
+}
+
+// spec FTEBI-21.38: a player that goes through walls flies at the full speed of its command, in
+// water too
+#[test]
+fn a_player_without_a_body_does_not_swim() {
+    let spec = Spec {
+        put: "self.movetype = 8;",
+        pre: "self.waterlevel = 3;",
+        ..Spec::default()
+    };
+    let mut run = spec.on(&ledge());
+    run.world.set_float_field(P, "waterlevel", 3.0);
+    let speed = moved(&mut run, ahead(200.0), 1, TIC).vector(P, "velocity")[0];
+    assert!((speed - 200.0).abs() < 0.01, "{speed}");
 }
