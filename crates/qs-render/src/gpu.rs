@@ -14,6 +14,7 @@ use egui_wgpu::wgpu::util::{BufferInitDescriptor, DeviceExt, TextureDataOrder};
 use egui_wgpu::wgpu::{
     self, BindGroup, BindGroupLayout, Buffer, Device, Queue, RenderPipeline, Sampler, TextureFormat,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
@@ -21,7 +22,9 @@ use qs_units::Vec3;
 
 use crate::alias::AliasVertex;
 use crate::hexen2::{ClassKey, GlowVertex, SkinBlend};
+use crate::images::Reading;
 use crate::look::Look;
+use crate::material::Sort;
 use crate::mesh::{
     Animation, Batch, Image, LightmapPatch, Liquid, LitWater, MapMesh, ModelIndex, Surface,
     TextureIndex, frame, mip_levels,
@@ -32,6 +35,10 @@ use crate::sprite::SpriteVertex;
 use crate::surfaces::{Fullbrights, Surfaces};
 use crate::{CHANNEL_MAX, RGB, RGBA_BYTES};
 use qs_client::{ParticleTexture, TextureUpload};
+
+mod materials;
+
+use materials::MaterialPipelines;
 
 /// The world bind group's skybox binding, the shader's `@binding(3)` (REND-8.2).
 const SKYBOX_BINDING: u32 = 3;
@@ -52,17 +59,15 @@ struct AliasAlphaPipelines {
     entity: RenderPipeline,
     texture: RenderPipeline,
     inverted: RenderPipeline,
-    masked: RenderPipeline,
 }
 
 impl AliasAlphaPipelines {
     /// The pipeline `blend` draws with.
     const fn of(&self, blend: SkinBlend) -> &RenderPipeline {
         match blend {
-            SkinBlend::Entity => &self.entity,
+            SkinBlend::Entity | SkinBlend::Pass(_) => &self.entity,
             SkinBlend::Texture => &self.texture,
             SkinBlend::Inverted => &self.inverted,
-            SkinBlend::Masked => &self.masked,
         }
     }
 }
@@ -130,7 +135,7 @@ pub struct MapRenderer {
     animations: Vec<Option<Animation>>,
     /// The pipelines of alias models (REND-4), opaque and in the alpha pass (REND-14.2).
     alias_pipeline: RenderPipeline,
-    alias_masked_pipeline: RenderPipeline,
+    materials: MaterialPipelines,
     /// The alpha pass's alias pipelines, one for each [`SkinBlend`] (REND-14.2, H2-22.7).
     alias_alpha_pipelines: AliasAlphaPipelines,
     /// Each alias skin image, bound as a surface texture, then [`PLAYER_SKINS`] player skins,
@@ -403,6 +408,8 @@ pub struct AliasDraw {
     pub pass: EntityPass,
     /// How the alpha pass blends it (H2-22.7).
     pub blend: SkinBlend,
+    /// When it is drawn among those of its pass (FTEMAT-8.3).
+    pub sort: Sort,
 }
 
 /// QuakeSpasm's two passes of `R_DrawEntitiesOnList` (REND-14.1): the opaque entities after
@@ -615,6 +622,8 @@ pub struct Assets<'a> {
     /// of them alone, in the order of [`Assets::skins`], drawn when they glow; a skin past its
     /// end or with `None` has none (REND-13.24, REND-13.15).
     pub skin_splits: &'a [Option<[Image; 2]>],
+    /// How each skin is read, in the order of [`Assets::skins`]; a skin past its end as usual.
+    pub skin_readings: &'a [Reading],
     /// Every sprite's frame images (REND-11.2).
     pub frames: &'a [Image],
     /// The 2D pictures: `gfx.wad`'s, the `gfx/*.lmp` files and the console characters
@@ -872,12 +881,17 @@ impl MapRenderer {
             Pass::Opaque,
         );
         let alias = ("alias_vertex", &alias_vertex);
-        let alias_masked_pipeline = pipeline(alias, "alias_masked_fragment", Pass::Opaque);
         let alias_alpha_pipelines = AliasAlphaPipelines {
             entity: pipeline(alias, "alias_fragment", Pass::Translucent),
             texture: pipeline(alias, "alias_texture_fragment", Pass::Blended),
             inverted: pipeline(alias, "alias_inverted_fragment", Pass::Inverted),
-            masked: pipeline(alias, "alias_masked_fragment", Pass::Translucent),
+        };
+        let materials = MaterialPipelines {
+            shader: shader.clone(),
+            layout: layout.clone(),
+            format,
+            depth,
+            made: HashMap::new(),
         };
         let lit_alpha_pipeline =
             pipeline(("lit_vertex", &world_vertex), "fragment", Pass::Translucent);
@@ -1035,6 +1049,7 @@ impl MapRenderer {
         // REND-4.3: a skin is mipmapped, and filtered as the look filters one (REND-13.18);
         // REND-13.24: its split drawn when its fullbrights glow.
         let mut skin_glows = Vec::with_capacity(assets.skins.len());
+        let mut skin_samplers = HashMap::new();
         let mut skins: Vec<BindGroup> = assets
             .skins
             .iter()
@@ -1053,7 +1068,11 @@ impl MapRenderer {
                     || black.clone(),
                     |glow| upload_levels(device, queue, &mip_levels(glow)),
                 );
-                let group = bind(&texture, &skin_sampler, &glow);
+                let reading = assets.skin_readings.get(n).copied().unwrap_or_default();
+                let sampler = skin_samplers
+                    .entry(reading)
+                    .or_insert_with(|| reading.sampler(device, (look, surfaces)));
+                let group = bind(&texture, sampler, &glow);
                 skin_glows.push(glow);
                 group
             })
@@ -1150,7 +1169,7 @@ impl MapRenderer {
             batches: mesh.batches.clone(),
             animations: mesh.animations.clone(),
             alias_pipeline,
-            alias_masked_pipeline,
+            materials,
             alias_alpha_pipelines,
             lit_alpha_pipeline,
             skins,
@@ -1209,6 +1228,7 @@ impl MapRenderer {
         self.alias
             .write(device, queue, &alias_bytes(&models.vertices));
         self.alias_draws.clone_from(&models.draws);
+        self.materials.prepare(device, &models.draws);
     }
 
     /// Sets player skin `skin.slot`, a client slot's skin in its colours (REND-4.13), to its
@@ -1267,6 +1287,7 @@ impl MapRenderer {
         self.weapon
             .write(device, queue, &alias_bytes(&weapon.vertices));
         self.weapon_draws.clone_from(&weapon.draws);
+        self.materials.prepare(device, &weapon.draws);
     }
 
     /// Sets the 2D layer drawn next (HUD-1 to HUD-3, VIEW-4.6).
@@ -1462,14 +1483,13 @@ impl MapRenderer {
         // Alias vertices are already where they are drawn: the world's matrix.
         pass.set_bind_group(2, &self.model_group, &[0]);
         for draw in draws.iter().filter(|d| d.pass == entity_pass) {
-            pass.set_pipeline(match entity_pass {
-                EntityPass::Opaque => match draw.blend {
-                    SkinBlend::Masked => &self.alias_masked_pipeline,
-                    SkinBlend::Entity | SkinBlend::Texture | SkinBlend::Inverted => {
-                        &self.alias_pipeline
-                    }
+            pass.set_pipeline(match (draw.blend, entity_pass) {
+                (SkinBlend::Pass(state), _) => match self.materials.of(state) {
+                    Some(pipeline) => pipeline,
+                    None => continue,
                 },
-                EntityPass::Alpha => self.alias_alpha_pipelines.of(draw.blend),
+                (_, EntityPass::Opaque) => &self.alias_pipeline,
+                (blend, EntityPass::Alpha) => self.alias_alpha_pipelines.of(blend),
             });
             if let Some(skin) = self.skins.get(draw.skin) {
                 pass.set_bind_group(1, skin, &[]);
@@ -3346,6 +3366,7 @@ mod tests {
         let assets = Assets {
             skins: &skin,
             skin_splits: &[],
+            skin_readings: &[],
             conchars: None,
             ..Assets::default()
         };
@@ -3369,6 +3390,7 @@ mod tests {
                 count: 3,
                 pass: EntityPass::Opaque,
                 blend: SkinBlend::Entity,
+                sort: Sort::Opaque,
             }],
         };
         let (state, renderer, _) = renderer_of(&seen_from_above(), &[255], &assets);
@@ -3753,7 +3775,7 @@ mod tests {
                 "alias_fragment",
                 "alias_texture_fragment",
                 "alias_inverted_fragment",
-                "alias_masked_fragment",
+                "material_fragment",
                 "sprite_vertex",
                 "sprite_fragment",
                 "sprite_blended_fragment",

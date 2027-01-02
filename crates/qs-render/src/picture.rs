@@ -12,7 +12,7 @@
 use qs_wad::QPic;
 
 use crate::mesh::{Image, Palette};
-use crate::{CHANNEL_MAX, RGB};
+use crate::{CHANNEL_MAX, RGB, RGBA_BYTES};
 
 /// A picture file's format, as QuakeSpasm-Spiked's `Image_LoadImage` tries them (REND-8.2,
 /// REND-12.4).
@@ -107,7 +107,7 @@ pub(crate) fn quakespasm_image(
 }
 
 /// A picture `image` decodes from `bytes` as `format`, rows from the top.
-fn decode(bytes: &[u8], format: image::ImageFormat) -> Option<Image> {
+pub(crate) fn decode(bytes: &[u8], format: image::ImageFormat) -> Option<Image> {
     let picture = image::load_from_memory_with_format(bytes, format).ok()?;
     let rgba = picture.to_rgba8();
     Some(Image {
@@ -155,6 +155,15 @@ const PCX_BITS: u8 = 8;
 /// one that ends before its pixels, where QuakeSpasm stops with an error or reads past its
 /// end (REND-8.2).
 pub(crate) fn read_pcx(bytes: &[u8]) -> Option<Image> {
+    pcx_image(bytes, |_, [r, g, b]| [r, g, b, CHANNEL_MAX])
+}
+
+/// The PCX of [`read_pcx`], each texel as `texel` makes it of its number and its colour in the
+/// palette.
+pub(crate) fn pcx_image(
+    bytes: &[u8],
+    texel: impl Fn(u8, [u8; RGB]) -> [u8; RGBA_BYTES],
+) -> Option<Image> {
     let header = bytes.get(..PCX_HEADER)?;
     let byte = |at: usize| header.get(at).copied();
     let short = |at: usize| {
@@ -205,8 +214,7 @@ pub(crate) fn read_pcx(bytes: &[u8]) -> Option<Image> {
         for &index in row.iter().take(usize::from(width)) {
             let at = usize::from(index).checked_mul(RGB)?;
             let colour = palette.get(at..at.checked_add(RGB)?)?;
-            rgba.extend(colour);
-            rgba.push(CHANNEL_MAX);
+            rgba.extend(texel(index, colour.try_into().ok()?));
         }
     }
     Some(Image {

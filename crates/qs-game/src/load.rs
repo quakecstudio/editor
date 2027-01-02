@@ -28,6 +28,7 @@ use crate::rsshot::RemoteShot;
 
 mod client;
 mod files;
+mod materials;
 mod mesh;
 mod pictures;
 mod saves;
@@ -44,6 +45,7 @@ pub(crate) use server::load_failure;
 
 use client::printed_text;
 use files::required;
+use materials::materials;
 use pictures::load_pictures;
 use server::StartedServer;
 
@@ -228,6 +230,8 @@ impl Args {
         // BSP-19.1: the client reads the world's keys from the text the server spawned.
         let mut play = Play::new(palette.clone(), pics, game.world().map_text());
         play.look = look;
+        let formats = self.profile.model_formats();
+        play.materials = materials(&search_path, formats, game.world());
         files.load_models(&mut play, &mut client, &bsp)?;
         play.load_sky(&*files.read);
 

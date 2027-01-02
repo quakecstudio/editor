@@ -163,6 +163,8 @@ pub struct AliasEntity {
     pub skin_blend: SkinBlend,
     /// How it is turned (REND-4.5, H2-22.8).
     pub turn: Turn,
+    /// The colours of the player whose model it is (FTEMAT-8.5).
+    pub rows: PlayerRows,
 }
 
 /// The light an alias model is drawn in, as the look lights it.
@@ -275,6 +277,7 @@ impl AliasEntity {
             tint: [1.0; AXES],
             skin_blend: SkinBlend::Entity,
             turn: Turn::Quake,
+            rows: PlayerRows::USUAL,
         }
     }
 }
@@ -452,7 +455,7 @@ impl AliasModel {
         match self.blend {
             SkinBlend::Entity => (entity.skin_blend, EntityPass::of(entity.alpha)),
             own @ (SkinBlend::Texture | SkinBlend::Inverted) => (own, EntityPass::Alpha),
-            SkinBlend::Masked => (SkinBlend::Masked, EntityPass::of(entity.alpha)),
+            own @ SkinBlend::Pass(_) => (own, EntityPass::of(entity.alpha)),
         }
     }
 
@@ -851,6 +854,44 @@ const COLOR_ROW_SHIFT: i32 = 4;
 const COLOR_ROW_LENGTH: u8 = 16;
 /// The rows from 128 on run backwards ("the artists made some backwards ranges").
 const BACKWARDS_ROWS: u8 = 128;
+
+/// The rows of the palette that the colours of a player's shirt and trousers are in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayerRows {
+    shirt: u8,
+    trousers: u8,
+}
+
+impl PlayerRows {
+    /// `TOP_DEFAULT` and `BOTTOM_DEFAULT`: those of what is no player's.
+    pub const USUAL: Self = Self {
+        shirt: 1,
+        trousers: 6,
+    };
+
+    /// Those that `colors` names, the shirt's in the high four bits.
+    pub(crate) fn of(colors: i32) -> Self {
+        let shirt = (colors & TOP_COLOR_MASK) >> COLOR_ROW_SHIFT;
+        Self {
+            shirt: u8::try_from(shirt).unwrap_or(0),
+            trousers: u8::try_from(colors & BOTTOM_COLOR_MASK).unwrap_or(0),
+        }
+    }
+
+    /// `R_FetchPlayerColour`: the brightest colour of each row, the shirt's first.
+    pub(crate) fn colors(self, palette: &Palette) -> [[f32; AXES]; 2] {
+        [self.shirt, self.trousers].map(|row| {
+            let first = row.saturating_mul(COLOR_ROW_LENGTH);
+            let brightest = if first < BACKWARDS_ROWS {
+                first.saturating_add(COLOR_ROW_LENGTH - 1)
+            } else {
+                first
+            };
+            let [red, green, blue, _] = palette.rgba(brightest);
+            [red, green, blue].map(|channel| f32::from(channel) / f32::from(CHANNEL_MAX))
+        })
+    }
+}
 
 /// `R_TranslatePlayerSkin`'s table for the colours `colors`: every index itself, but the
 /// shirt's and trousers' rows, each moved to its chosen row, a row from 128 on reversed ("the

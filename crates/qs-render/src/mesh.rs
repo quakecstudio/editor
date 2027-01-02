@@ -2153,7 +2153,7 @@ const NOTEXTURE_BLACK: [u8; 4] = [0, 0, 0, 255];
 
 /// REND-1.14: `r_notexture_mip`'s image, the black and pink checker, pink at the top left and
 /// bottom right.
-fn notexture_image() -> Image {
+pub(crate) fn notexture_image() -> Image {
     let rgba = (0..NOTEXTURE_SIDE)
         .flat_map(|row| {
             (0..NOTEXTURE_SIDE).flat_map(move |column| {

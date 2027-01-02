@@ -21,7 +21,7 @@ use qs_map_edit::textures::TextureSources;
 use qs_map_edit::{EntityIndex, MapDocument, MapRevision, MapSource};
 use qs_render::{
     AliasDraw, AliasEntity, AliasModel, Camera, EditorCallback, EntityPass, Extras, FlatFace,
-    Image, Look, MapMesh, MeshBuilder, ModelFrame, Placement, Shade, SkinBlend, SkinUpload,
+    Image, Look, MapMesh, MeshBuilder, ModelFrame, Placement, Shade, SkinBlend, SkinUpload, Sort,
     TextureIndex, View,
 };
 use qs_units::Vec3;
@@ -415,6 +415,7 @@ impl Scene {
                 count,
                 pass: EntityPass::Opaque,
                 blend: SkinBlend::Entity,
+                sort: Sort::Opaque,
             });
         }
         posed
