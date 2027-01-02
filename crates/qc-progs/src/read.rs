@@ -88,6 +88,8 @@ pub struct Progs<'a> {
     field_names: HashMap<&'a [u8], usize>,
     /// The same for the global definitions.
     global_names: HashMap<&'a [u8], usize>,
+    /// The same for the functions.
+    function_names: HashMap<&'a [u8], usize>,
 }
 
 impl<'a> Progs<'a> {
@@ -139,6 +141,7 @@ impl<'a> Progs<'a> {
             extents,
             field_names: HashMap::new(),
             global_names: HashMap::new(),
+            function_names: HashMap::new(),
         };
         progs.check_field_defs()?;
         progs.check_string_refs()?;
@@ -151,6 +154,11 @@ impl<'a> Progs<'a> {
         for (index, def) in progs.global_defs().iter().enumerate() {
             if let Some(name) = progs.string(def.s_name) {
                 progs.global_names.entry(name).or_insert(index);
+            }
+        }
+        for (index, function) in progs.functions().iter().enumerate() {
+            if let Some(name) = progs.string(function.s_name) {
+                progs.function_names.entry(name).or_insert(index);
             }
         }
         Ok(progs)
@@ -379,10 +387,13 @@ impl<'a> Progs<'a> {
     /// Names compare byte for byte, as `strcmp` does; `name` ends at its first NUL, if any.
     #[must_use]
     pub fn ed_find_function(&self, name: &[u8]) -> Option<Function> {
-        let name = c_string(name);
-        self.functions()
-            .iter()
-            .find(|function| self.string(function.s_name) == Some(name))
+        self.functions().get(self.find_function_index(name)?)
+    }
+
+    /// The number of that function.
+    #[must_use]
+    pub fn find_function_index(&self, name: &[u8]) -> Option<usize> {
+        self.function_names.get(c_string(name)).copied()
     }
 
     /// Where the tables lie and the bytes between them, so writing the file back reproduces

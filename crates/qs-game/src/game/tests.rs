@@ -2062,19 +2062,19 @@ fn a_failed_load_names_where_it_stopped() {
         .position(|text| text.starts_with("void() broken"))
         .unwrap()
         + 1;
-    let said = load_failure(&progs, &lines, &error);
+    let said = load_failure(&lines, &error);
     assert!(said.starts_with("a spawn function failed: "), "{said}");
     assert!(
         said.ends_with(&format!(", in broken at t.qc:{line}")),
         "{said}"
     );
     assert_eq!(
-        load_failure(&progs, &[], &error),
+        load_failure(&[], &error),
         format!("{error}, in broken"),
         "no .lno, no line"
     );
     assert_eq!(
-        load_failure(&progs, &vec![0; lines.len()], &error),
+        load_failure(&vec![0; lines.len()], &error),
         format!("{error}, in broken"),
         "a line map with no line for it, no line"
     );
@@ -2098,7 +2098,7 @@ fn a_failed_spawn_stops_the_server_not_the_host() {
     )
     .unwrap();
     let error = world.spawn_map(&progs).unwrap_err();
-    let message = load_failure(&progs, &lines, &error);
+    let message = load_failure(&lines, &error);
     let mut game = Game::new(world, bytes.clone(), Reporting::Bridge);
     game.stop_server(&progs, &error, &message);
     assert_eq!(

@@ -264,22 +264,21 @@ fn called_name(context: &Context<'_, '_>) -> String {
     let name = machine
         .statement(progs, machine.current_statement())
         .and_then(|statement| machine.global(statement.a).ok())
-        .and_then(|function| usize::try_from(function.as_i32()).ok())
-        .and_then(|index| progs.functions().get(index))
-        .and_then(|function| progs.string(function.s_name));
-    String::from_utf8_lossy(name.unwrap_or_default()).into_owned()
+        .and_then(|function| machine.function_name(progs, function.as_i32()));
+    String::from_utf8_lossy(&name.unwrap_or_default()).into_owned()
 }
 
 /// `pr_xfunction`: the function that called the builtin.
 fn running_function(context: &Context<'_, '_>) -> Option<Function> {
-    let index = usize::try_from(context.machine_view().current_function()).ok()?;
-    context.progs().functions().get(index)
+    let machine = context.machine_view();
+    machine.function(context.progs(), machine.current_function())
 }
 
 /// `PR_GetString(pr_xfunction->s_name)`.
 fn running_name(context: &Context<'_, '_>) -> String {
-    let name = running_function(context).and_then(|f| context.progs().string(f.s_name));
-    String::from_utf8_lossy(name.unwrap_or_default()).into_owned()
+    let machine = context.machine_view();
+    let name = machine.function_name(context.progs(), machine.current_function());
+    String::from_utf8_lossy(&name.unwrap_or_default()).into_owned()
 }
 
 /// Turns a [`BuiltinError`] into the [`RunError`] the VM carries (BUILTIN-3, DIFF-8.2).

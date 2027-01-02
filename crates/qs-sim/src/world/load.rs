@@ -242,6 +242,10 @@ impl World {
             cvars.set(name, value);
         }
         world.number_builtins(progs);
+        if options.profile.runs_fte_vm() {
+            let started = world.call(progs).start_programs();
+            started.map_err(|error| WorldError::Spawn(LoadError::Run(error)))?;
+        }
         let rules = world.game_rules(progs, objectives);
         world.make_room(options.room, options.game_names);
         // H2-13.6: whether the Demoness may be chosen.

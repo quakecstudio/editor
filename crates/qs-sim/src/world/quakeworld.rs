@@ -1052,8 +1052,8 @@ impl ServerCall<'_, '_, '_> {
     pub(crate) fn set_progs_field(&mut self, n: usize, name: &str, value: Slot) {
         let Some(slot) = self
             .vm
-            .progs()
-            .ed_find_field(name.as_bytes())
+            .machine_view()
+            .find_field(self.vm.progs(), name.as_bytes())
             .and_then(|def| usize::try_from(def.ofs).ok())
         else {
             return;

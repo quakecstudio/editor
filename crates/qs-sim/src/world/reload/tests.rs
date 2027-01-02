@@ -305,12 +305,11 @@ fn a_reload_takes_the_new_table_and_records_no_changes() {
     let old_bytes = core::mem::replace(&mut run.progs, new);
     let old = Progs::read(&old_bytes).unwrap();
     let progs = Progs::read(&run.progs).unwrap();
-    assert!(!run.world.server.profile.is_empty() || run.world.server.profile.is_empty());
     run.world
         .reload(&old, &progs, BuiltinTable::Rerelease)
         .unwrap();
     assert_eq!(run.world.server.table, BuiltinTable::Rerelease);
-    assert!(run.world.server.profile.is_empty());
+    assert!(run.world.server.profile.take().is_empty());
     assert!(
         run.world.take_changes(&progs).is_empty(),
         "no change recorded"

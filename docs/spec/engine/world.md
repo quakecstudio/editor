@@ -398,6 +398,9 @@ preview host loads one over the running map, keeping its state as a savegame kee
   - A null pointer and a pointer to an engine string or temporary string keep their bits.
 - **WORLD-10.7** What the engine calls by name, such as FTE's `EndFrame` (FTEBI-21.68), is looked for
   again in the new progs.
+- **WORLD-10.8** A game whose program has added others (FTEVM-24) cannot be reloaded, because its
+  values name things in all of them. The reload is refused, the game goes on, and the message names
+  the files of the added programs.
 
 ## Constants
 

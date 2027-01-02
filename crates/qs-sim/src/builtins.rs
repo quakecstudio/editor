@@ -701,6 +701,7 @@ impl FteHost for Server {
             .or_else(|| call.slot_builtin(function))
             .or_else(|| call.info_builtin(function))
             .or_else(|| call.serving_builtin(function))
+            .or_else(|| call.program_builtin(function))
             .or_else(|| call.fte_message(function))
     }
 

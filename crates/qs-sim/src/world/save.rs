@@ -65,6 +65,8 @@ pub enum SaveError {
     NotPlaying,
     /// "Can't save multiplayer games.": the world has more than one client slot.
     Multiplayer,
+    /// The program has added others, whose globals the file has no place for (FTEVM-24.11).
+    Added,
     /// "Can't savegame with a dead player".
     DeadPlayer,
     /// "Savegame is version `<n>`, not 5".
@@ -104,6 +106,7 @@ impl core::fmt::Display for SaveError {
         match self {
             Self::NotPlaying => f.write_str("Not playing a local game."),
             Self::Multiplayer => f.write_str("Can't save multiplayer games."),
+            Self::Added => f.write_str("Can't save a game with added programs."),
             Self::DeadPlayer => f.write_str("Can't savegame with a dead player"),
             Self::Version(version) => {
                 write!(f, "Savegame is version {version}, not {SAVEGAME_VERSION}")
@@ -367,6 +370,9 @@ impl World {
         progs: &Progs<'_>,
         out: &mut Vec<u8>,
     ) -> Result<(), SaveError> {
+        if !self.added_programs().is_empty() {
+            return Err(SaveError::Added);
+        }
         out.extend_from_slice(b"{\n");
         for def in progs.global_defs().iter() {
             if !def.is_save_global() {

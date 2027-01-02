@@ -12,6 +12,8 @@ use qc_progs::{Def, Progs};
 use qc_types::{EntityRef, Etype, Slot, ValueType};
 use qc_vm::{Machine, StringValue};
 
+use crate::debug::Profile;
+
 use super::{World, WorldError};
 use crate::rerelease::BuiltinTable;
 
@@ -107,13 +109,18 @@ impl World {
     ///
     /// # Errors
     ///
-    /// [`WorldError::Progs`] when the new progs cannot back an edict store.
+    /// [`WorldError::Progs`] when the new progs cannot back an edict store, and
+    /// [`WorldError::Added`] when the program runs with others (WORLD-10.8).
     pub fn reload(
         &mut self,
         old: &Progs<'_>,
         new: &Progs<'_>,
         table: BuiltinTable,
     ) -> Result<Migration, WorldError> {
+        let added = self.added_programs();
+        if !added.is_empty() {
+            return Err(WorldError::Added(added));
+        }
         let capacity = self.machine.edicts().capacity();
         let profile = self.profile();
         let load = |progs: &Progs<'_>| {
@@ -160,7 +167,7 @@ impl World {
         self.server.table = table;
         self.number_builtins(new);
         self.server.frames.forget_program();
-        self.server.profile.clear();
+        self.server.profile = Profile::default();
         self.set_debugger(None);
         Ok(migration)
     }
@@ -592,7 +599,7 @@ impl Reload<'_, '_> {
             }
             // A block of memory keeps its address (`Machine::keep_heap`).
             FtePlace::Heap(_) => return Some(value),
-            FtePlace::Local(_) | FtePlace::Between => {
+            FtePlace::Local(_) | FtePlace::Added(_) | FtePlace::Between => {
                 (ChangeKind::Global, UNNAMED.to_owned(), None)
             }
         };

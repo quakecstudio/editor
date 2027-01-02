@@ -605,6 +605,9 @@ impl<'a> Resolver<'a> {
         if decl.has(&Qualifier::Used) {
             self.index.kept.insert(def);
         }
+        if shared {
+            self.index.shared.insert(def);
+        }
     }
 
     /// Records that `decl` defines `def`: its body, and whether a later definition may replace
@@ -615,7 +618,7 @@ impl<'a> Resolver<'a> {
         let external = self.is_extern(decl) && self.resolved(&decl.ty).is_function();
         let constant = !decl.has(&Qualifier::Var) && !decl.pointer_var;
         if self.profile.qualifiers() && external && constant {
-            self.defs.externs.insert(def);
+            self.index.externs.insert(def);
         }
         if let Some(f) = self.fact_mut(def) {
             f.builtin |= decl.is_builtin();

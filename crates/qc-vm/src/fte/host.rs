@@ -13,24 +13,38 @@ use qc_edict::EdictNumber;
 use qc_progs::{Def, Progs};
 use qc_types::Slot;
 
+use super::FteState;
 use super::heap::{BLOCK_HEADER, HeapError};
+use super::operand::GlobalSlot;
+use super::programs::ProgramNumber;
 use super::text::StringValue;
 use crate::machine::Machine;
+
+impl FteState {
+    /// The same for program `number`, whose file is `progs`.
+    pub(super) fn name_builtins(
+        &mut self,
+        number: ProgramNumber,
+        progs: &Progs<'_>,
+        mut find: impl FnMut(&[u8]) -> Option<u32>,
+    ) {
+        // Function 0 is no function.
+        for (index, function) in (0..).zip(progs.functions().iter()).skip(1) {
+            if function.first_statement == 0
+                && let Some(builtin) = progs.string(function.s_name).and_then(&mut find)
+            {
+                self.named.insert(number.function(index), builtin);
+            }
+        }
+    }
+}
 
 impl Machine {
     /// Gives each function that `progs` declares as builtin 0 the number `find` has for its name,
     /// as `PR_ReallyLoadProgs` asks `MapNamedBuiltin` (FTEVM-15.8).
-    pub fn name_builtins(&mut self, progs: &Progs<'_>, mut find: impl FnMut(&[u8]) -> Option<u32>) {
-        let Some(fte) = &mut self.fte else {
-            return;
-        };
-        // Function 0 is no function.
-        for (number, function) in (0..).zip(progs.functions().iter()).skip(1) {
-            if function.first_statement == 0
-                && let Some(builtin) = progs.string(function.s_name).and_then(&mut find)
-            {
-                fte.named.insert(number, builtin);
-            }
+    pub fn name_builtins(&mut self, progs: &Progs<'_>, find: impl FnMut(&[u8]) -> Option<u32>) {
+        if let Some(fte) = &mut self.fte {
+            fte.name_builtins(ProgramNumber::FIRST, progs, find);
         }
     }
 
@@ -42,12 +56,12 @@ impl Machine {
         u32::try_from(function.builtin_number()?).ok()
     }
 
-    /// The address of the global `def`; `None` for a program that does not run on FTE's opcodes.
+    /// The address of the global `def`, which [`Machine::find_global`] gives; `None` for a program that does not run on FTE's opcodes.
     #[must_use]
     pub fn global_address(&self, def: Def) -> Option<u32> {
         let globals = self.edicts.layout().fte_memory()?.globals();
-        let slot_bytes = u32::try_from(size_of::<Slot>()).ok()?;
-        globals.checked_add(def.ofs.checked_mul(slot_bytes)?)
+        let slot = GlobalSlot::new(i32::try_from(def.ofs).ok()?);
+        u32::try_from(self.slot_address(globals, slot)).ok()
     }
 
     /// `PR_memalloc`: the address of `size` new bytes of 0 (FTEVM-25.1); `None` when memory is
@@ -144,7 +158,8 @@ impl Machine {
                 .for_each(&mut slot);
         }
         if let Some(fte) = &self.fte {
-            for bytes in [&*fte.strings, &*fte.heap.bytes] {
+            let programs = [&*fte.strings, &*fte.heap.bytes].into_iter();
+            for bytes in programs.chain(fte.programs.string_tables()) {
                 let (words, _) = bytes.as_chunks();
                 words
                     .iter()

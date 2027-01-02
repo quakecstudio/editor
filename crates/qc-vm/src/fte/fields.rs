@@ -62,13 +62,11 @@ impl FteRun<'_, '_> {
         }
         let field: i32 = self.read(st.b)?;
         let named = |s_name: Option<i32>| s_name.map_or_else(|| "??".to_owned(), |s| self.name(s));
-        let entity = u32::try_from(st.a.number())
-            .ok()
-            .and_then(|ofs| self.progs.ed_global_at_ofs(ofs))
-            .map(|def| def.s_name);
+        let entity = self.machine.global_at(self.progs, st.a);
+        let entity = entity.map(|def| def.s_name);
         let field = u32::try_from(field)
             .ok()
-            .and_then(|ofs| self.progs.ed_field_at_ofs(ofs))
+            .and_then(|ofs| self.machine.field_at(self.progs, ofs))
             .map(|def| def.s_name);
         let warning = format!(
             "assignment to read-only entity {number} in {} ({}.{})\n",

@@ -9,6 +9,7 @@
 
 use qc_edict::EdictNumber;
 use qc_progs::Progs;
+use qc_vm::ProgramNumber;
 
 use super::World;
 use crate::spawn::{ParseRules, Parser, Token};
@@ -53,7 +54,8 @@ impl World {
             }
             engine.fte_numbers = Some(numbers);
         }
-        engine.program_loaded(&mut self.machine, progs);
+        let name = &self.program_file;
+        engine.program_loaded(&mut self.machine, progs, ProgramNumber::FIRST, name);
         self.print_engine_text();
     }
 

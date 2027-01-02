@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use qc_edict::{FTE_ADDRESS_END, FTE_HEAP};
+use qc_edict::{FTE_ADDED, FTE_HEAP};
 
 /// `sizeof(qcmemusedblock_t)`, the bytes before each block that FTE keeps its size in.
 pub(super) const BLOCK_HEADER: u32 = 8;
@@ -20,8 +20,8 @@ const BLOCK_ALIGN: u32 = 64;
 /// pointer reaches the last bytes of a block, for a pointer may not reach the end of memory.
 const SPARE: u32 = 4;
 
-/// The most bytes of heap, up to the last address (FTEVM-2.8).
-const HEAP_MOST: u32 = FTE_ADDRESS_END - FTE_HEAP;
+/// The most bytes of heap, up to the first address of the programs that are added (FTEVM-24.2).
+const HEAP_MOST: u32 = FTE_ADDED - FTE_HEAP;
 
 /// Why a block could not be freed or resized (FTEVM-25.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,7 +144,7 @@ mod tests {
 
     // spec FTEVM-25.1: blocks of a multiple of 64 bytes with 8 before them, zeroed, each the first
     // free one that is long enough
-    // spec FTEVM-2.6: no block ends past the last address
+    // spec FTEVM-24.2: no block reaches the programs that are added
     #[test]
     fn a_block_is_the_first_that_is_long_enough() {
         let mut heap = Heap::default();
@@ -159,7 +159,7 @@ mod tests {
         assert_eq!(heap.bytes.get(64..128), Some(&[0; 64][..]));
         assert_eq!(heap.bytes.get(128), Some(&7));
         assert_eq!(heap.alloc(56), Some(FIRST + 128));
-        assert_eq!(HEAP_MOST, 0x4000_0000);
+        assert_eq!(HEAP_MOST, 0x3000_0000);
         assert_eq!(heap.alloc(HEAP_MOST), None);
         assert_eq!(heap.alloc(u32::MAX), None);
     }

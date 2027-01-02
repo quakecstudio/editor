@@ -1,0 +1,34 @@
+none -1
+Failed to load missing.dat
+missing -1
+Loaded progs addon.dat
+number 1, again 1
+the added has 7, self is the self
+gives 14
+gives 16
+holds 8 and 100
+the added has 50, self is the self
+gives 100
+2 4 6
+one and two
+the added 9
+the first is told called back 50, with 100
+in common 45
+in common 45
+marked 77
+marked 77, self the self
+current 100 50 the added
+first 21
+any 11 last 100
+own 100 the self
+is function 1 0
+holds 53
+own 100 the self
+own 100 the self
+gives 108
+gives 110
+own 100 the self
+settings 5 none 1 2 3
+5 9 1 2 3
+settings 8 a new one 4 5 0
+added settings 16 8

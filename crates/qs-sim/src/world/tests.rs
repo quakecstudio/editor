@@ -149,6 +149,14 @@ fn compile_files(source: &str, dialect: qc_sema::Dialect, pragmas: &str) -> (Vec
             ),
         ),
     ];
+    compile_texts(&files, dialect)
+}
+
+/// The progs and its statements' lines for `files`, in order, read in `dialect`.
+pub(crate) fn compile_texts(
+    files: &[(&str, String)],
+    dialect: qc_sema::Dialect,
+) -> (Vec<u8>, Vec<i32>) {
     let mut db = Db::new();
     db.set_dialect(dialect);
     let mut input = ModuleInput::default();
@@ -162,7 +170,7 @@ fn compile_files(source: &str, dialect: qc_sema::Dialect, pragmas: &str) -> (Vec
     }
     let names: Vec<String> = files.iter().map(|(n, _)| (*n).to_owned()).collect();
     let compiled = compile_module(&mut db, &input, |id| names[id.index()].clone())
-        .unwrap_or_else(|e| panic!("{source:?} did not compile: {e:?}"));
+        .unwrap_or_else(|e| panic!("{files:?} did not compile: {e:?}"));
     (
         qc_progs::write(&compiled.progs).unwrap(),
         compiled.lno.lines,
@@ -3123,6 +3131,7 @@ mod fte_map;
 mod fte_messages;
 mod fte_next_level;
 mod fte_physics;
+mod fte_programs;
 mod fte_scripts;
 mod fte_sounds;
 mod fte_spawning;

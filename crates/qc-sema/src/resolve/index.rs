@@ -84,6 +84,11 @@ pub struct ModuleIndex {
     /// The definitions FTEQCC never strips, `def->nostrip` (FTEF-21.39): each the program
     /// declares `__used`.
     pub(crate) kept: HashSet<DefId>,
+    /// The globals declared `shared`, `def->shared`, which the programs of one machine have in
+    /// common (FTEF-19.95).
+    pub(crate) shared: HashSet<DefId>,
+    /// The functions an `extern` at file level made, `def->isextern` (FTEF-22.5).
+    pub(crate) externs: HashSet<DefId>,
     /// Each FTEQCC class's type-name definition by its name (FTEF-17.1).
     pub(crate) class_names: HashMap<String, DefId>,
     /// Each FTEQCC class's parent, by the classes' type-name definitions.
@@ -547,6 +552,19 @@ impl ModuleIndex {
     #[must_use]
     pub fn is_kept(&self, def: DefId) -> bool {
         self.kept.contains(&def)
+    }
+
+    /// Whether `def` is declared `shared`, `def->shared` (FTEF-19.95).
+    #[must_use]
+    pub fn is_shared(&self, def: DefId) -> bool {
+        self.shared.contains(&def)
+    }
+
+    /// Whether an `extern` at file level made the function `def`, whose body is another
+    /// program's, `def->isextern` (FTEF-22.5).
+    #[must_use]
+    pub fn is_extern(&self, def: DefId) -> bool {
+        self.externs.contains(&def)
     }
 }
 

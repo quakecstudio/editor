@@ -5,26 +5,24 @@
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pr_bgcmd.c, PF_externrefcall, PF_externset, PF_externvalue, PF_externcall, PF_setwatchpoint, PF_isfunction, PF_callfunction
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/initlib.c, PR_FindFunc, PR_FindGlobal
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, ED_FindTypeGlobalFromProgs16
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_edict.c, ED_FindFunction
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/pr_exec.c, PR_SetWatchPoint, PR_ExecuteCode
 
-//! The builtins that run the program's own functions, and that read and write its globals by name
-//! (FTEBI-19). A program that runs on its own is the first one of its machine.
+//! The builtins that run the programs' own functions, and that read and write their globals by name
+//! (FTEBI-19).
 
 use qc_progs::Def;
 use qc_types::{PROGS_VECTOR_SLOTS, Slot};
-use qc_vm::{WatchChange, WatchType, WatchedBy};
+use qc_vm::{InProgram, ProgramNumber, WatchChange, WatchType, WatchedBy};
 
 use super::{Call, HostCall, Outcome};
 use crate::dispatch::parms::{PARM0, PARM1, PARM2, PARM5};
 use crate::error::BuiltinError;
-use crate::fte::value::{FteType, Value, Values};
+use crate::fte::value::{ANY_PROGRAM, FteType, Value, Values};
 use crate::fte::{FteError, Function};
 
 /// `PR_CURRENT`: the program that runs, which is the first one in a builtin (FTEVM-24.6).
 const CURRENT_PROGRAM: i32 = -1;
-/// `PR_ANY`: the first of the programs that has the name.
-pub(super) const ANY_PROGRAM: i32 = -2;
 /// The parameters of `externcall` and `externrefcall` that are not the function's.
 const EXTERN_PARMS: u16 = 2;
 
@@ -41,26 +39,20 @@ impl Call<'_, '_, '_> {
     }
 
     /// `PR_FindFunc`: what the program calls to run the function `name` of program `program`
-    /// (FTEBI-19.1). The global of that name may hold another function by now.
+    /// (FTEBI-19.1).
     pub(super) fn function_of(&mut self, program: i32, name: &[u8]) -> Option<i32> {
-        let found = self.values().function_named(program, name)?;
-        let progs = self.context.progs();
-        let mut defs = progs.global_defs().iter();
-        let held = defs.find(|def| {
-            FteType::of(*def) == FteType::Function && progs.string(def.s_name) == Some(name)
-        });
-        let held = held.and_then(|def| i32::try_from(def.ofs).ok());
-        let held = held.and_then(|slot| self.context.machine_view().global(slot).ok());
-        // A global that holds none counts as no function.
-        Some(held.map_or(found, Slot::as_i32)).filter(|function| *function != 0)
+        self.values().function_called(program, name)
     }
 
     /// `PR_FindGlobal`: the global `name` of program `program` (FTEBI-19.2).
     fn global_of(&self, program: i32, name: &[u8]) -> Option<Def> {
-        match program {
-            ANY_PROGRAM | CURRENT_PROGRAM | 0 => self.context.progs().ed_find_global(name),
-            _ => None,
-        }
+        let within = match program {
+            ANY_PROGRAM => InProgram::First,
+            CURRENT_PROGRAM => InProgram::Number(ProgramNumber::FIRST),
+            _ => InProgram::Number(ProgramNumber::new(program)?),
+        };
+        let progs = self.context.progs();
+        self.context.machine_view().find_global(progs, name, within)
     }
 
     fn isfunction(&mut self) -> Outcome {

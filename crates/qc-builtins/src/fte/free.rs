@@ -60,7 +60,7 @@ impl EngineState {
             Some(first..first.saturating_add(PROGS_VECTOR_SLOTS))
         });
         let extras = ["pvsflags", "SendEntity"].into_iter().filter_map(|name| {
-            let def = progs.ed_find_field(name.as_bytes())?;
+            let def = machine.find_field(progs, name.as_bytes())?;
             usize::try_from(def.ofs).ok()
         });
         let cleared: Vec<usize> = fields

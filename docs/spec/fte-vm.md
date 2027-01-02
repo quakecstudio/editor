@@ -60,7 +60,7 @@ globals, the local stack, the world's fields, and the fields of each other entit
 - **FTEVM-2.7** An entity value is the entity's number: 0 for the world, 1 for the first entity. id's
   is an offset in bytes (PROGS-17.4).
 - **FTEVM-2.8** The memory the program allocates (FTEVM-25) starts at address 0x40000000, and the entities end
-  before it. It ends before 0x80000000. FTE puts an allocated block among the entities' blocks instead, wherever
+  before it. It ends before 0x70000000. The programs that are added (FTEVM-24.2) are from there to 0x80000000. FTE puts an allocated block among the entities' blocks instead, wherever
   memory ends at the time. Which address a block has is all that differs.
 
 ### Constants
@@ -359,8 +359,8 @@ FTE changes the statements once, when it loads the program.
     `from` differs between FTE's own builds;
   - `PR_ExecuteProgram: tried branching into invalid progs (%#x)`, for a value whose top 8 bits are not 0;
   - `Bad builtin call number %i (from exe)`, for a builtin the engine does not have.
-- **FTEVM-15.2** A call runs the function whose number is in a. The top 8 bits name one of the engine's
-  programs, and there is only the server's, 0. Number 0 stops the program with
+- **FTEVM-15.2** A call runs the function whose number is in a. The top 8 bits are the number of
+  the program that has it (FTEVM-24.3). Number 0 stops the program with
   `NULL function from qc (inside %s).` Any other function there is none of stops it with
   `OP_CALL references invalid function in %s`.
 - **FTEVM-15.3** `OP_CALL2H` to `OP_CALL8H` first copy the three slots of c to the second parameter, and
@@ -501,6 +501,72 @@ In these cases the C reads or writes memory that is not the program's, or stops 
   - `Watch point hit in f, "name" changed, now set to text.` for a string;
   - `Watch point "name" changed by engine from 1 to 2.`
   - `Watch point "name" set by engine to text.` for a string.
+
+## FTEVM-24 Several programs in one machine
+
+**Source:** `qclib/pr_multi.c`, `PR_SwitchProgsParms`, `PR_LoadProgs`, `QC_AddSharedVar`,
+`QC_FlushProgsOffsets`, `QC_RegisterFieldVar`, `QC_AddSharedFieldVar`; `qclib/pr_edict.c`,
+`PR_ReallyLoadProgs`, `ED_FindFunction`; `qclib/initlib.c`, `PR_FindFunc`, `PR_FindGlobal`,
+`QC_FindPrefixedGlobals`; `qclib/execloop.h`; `server/pr_cmds.c`, `PR_LoadGlabalStruct`.
+
+A program may add others while it runs. They have the same entities. FTEBI-52 says which builtins
+and files add them.
+
+- **FTEVM-24.1** The programs are numbered in the order they are added, from 0 for the first. The
+  global `thisprogs` of a program is its number. The machine runs at most 64 programs.
+- **FTEVM-24.2** Each program has its own strings, globals, statements and functions. An added
+  program's strings and then its globals are in memory after what is there already, each part
+  rounded up as the first program's strings are (FTEVM-2.1). So a pointer of one program reads and
+  writes the other's. FTE puts them after the entities that there are. Ours have addresses of their
+  own (FTEVM-2.8), which is all that differs.
+- **FTEVM-24.3** When a program is added, its globals are changed to name what they are now:
+  - A string that is not null gets the address of the text.
+  - A function that is not 0 gets the program's number in its top 8 bits.
+  - A pointer to a global gets the global's address.
+
+  A string outside the program's strings stays as it is, and `PR_LoadProgs: invalid string value (%x
+  >= %x) in '%s'` is printed.
+- **FTEVM-24.4** A field of an added program is the field of the same name that the entities have. A
+  name that no program has is a new field of every entity. That is possible only while the level's
+  programs start (FTEBI-52.6), before its entities are read. New fields come after the last one,
+  vectors before the rest, in the program's order.
+- **FTEVM-24.5** A program may declare a function `extern`, and the function then is another
+  program's. The file names such functions (PROGS-21.2). When the program is added, the global of
+  each gets the function of that name in the first program that has it. When none has it, the global
+  is 0, and `Warning: Runtime-linked function %s could not be found (loading %s)` is printed. In a
+  file of the 32-bit layout it ends the game instead.
+- **FTEVM-24.6** Programs may have globals in common. These are the ones declared `shared`, and the
+  server's `self`, `other` and `time`. A shared global is known by its slot in the program that
+  declares it, not by its name. When a function of another program is called, and when it returns,
+  the slot of the program that goes on takes the value that it has in the one that stops. The
+  parameters and the return value are in common always. A builtin reads and writes the first
+  program's globals, whichever program calls it.
+- **FTEVM-24.7** A program is not added in these cases, and the game goes on:
+  - There are 64 programs, or memory is full.
+  - No global of it holds a string (`You are trying to load a string-stripped progs as an addon.`).
+  - It names an `extern` function and has no global for it (`requires the external function`).
+
+  In these cases the game ends:
+  - It has a new field, and the entities have been made (`Allocated too many additional fields after
+    ents were inited.`).
+  - A global in a file of FTE's format names a field that nothing has (FTEVM-24.10).
+- **FTEVM-24.8** The engine's own globals are the first program's: `self`, `time`, `v_forward`, the
+  ones that a trace writes, and the rest. An added program reads those that it does not share with
+  `externvalue`.
+- **FTEVM-24.9** Some fields of an added program get a place by more than their name:
+  - Two fields with one number in the program share their place, and so does a field with the number
+    of a part of a vector.
+  - A field whose type is not the one that the entities' field of that name has is a new field.
+    `Field type mismatch on "%s". %i != %i` is printed, with the type that was there first. There
+    are two exceptions. A float with the name of a vector is the vector's first part, and a float
+    `message` prints nothing.
+- **FTEVM-24.10** A global of type field in an added program takes the new number of the field that
+  it is named after. One that is named after no field takes the new number of the field whose old
+  number it holds. Any other keeps its value in a program of id's format. In one of FTE's format it
+  must be 0.
+- **FTEVM-24.11** A game whose program has added others is not saved in id's format (PHYS-10.5), which
+  has the globals of one program only (`PR_SaveEnts`, "Make sure there is only 1 progs loaded."). FTE
+  then writes a format of its own. Ours refuses to save.
 
 ## FTEVM-25 Allocated memory
 

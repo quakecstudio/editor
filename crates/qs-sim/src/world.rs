@@ -113,6 +113,8 @@ pub enum WorldError {
     MissingModel(&'static str),
     /// Hexen II's level states could not be written to or read from the hub (H2-16.7).
     Hub(SaveError),
+    /// The program has added these others, so it cannot be reloaded (WORLD-10.8).
+    Added(Vec<String>),
 }
 
 impl core::fmt::Display for WorldError {
@@ -128,6 +130,12 @@ impl core::fmt::Display for WorldError {
                 write!(f, "QuakeWorld's server cannot start without {name}")
             }
             Self::Hub(error) => write!(f, "{error}"),
+            Self::Added(names) => write!(
+                f,
+                "the program runs with others that it added ({}), so it cannot be reloaded: start \
+                 the level again",
+                names.join(", ")
+            ),
         }
     }
 }
