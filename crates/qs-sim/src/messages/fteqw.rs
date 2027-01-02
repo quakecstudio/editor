@@ -231,3 +231,24 @@ impl ServerCall<'_, '_, '_> {
         slot.is_some_and(ClientSlot::is_backed_up)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::FteClient;
+
+    // spec FTENET-6.2: on the next level a client looks through its own eyes, and the rest of what
+    // the server keeps of it stays
+    #[test]
+    fn a_client_goes_on_to_the_next_level() {
+        let stays = FteClient {
+            userid: 3,
+            unmoved: 5.0,
+            ..FteClient::default()
+        };
+        let watches = FteClient {
+            camera: Some(9),
+            ..stays.clone()
+        };
+        assert_eq!(watches.on_next_level(), stays);
+    }
+}

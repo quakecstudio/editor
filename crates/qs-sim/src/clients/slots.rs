@@ -3,7 +3,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_checkclient_Internal, PF_dropclient, PF_spawnclient, PF_clienttype, PF_aim, PF_setspawnparms, PF_changelevel
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_checkclient_Internal, PF_dropclient, PF_spawnclient, PF_clienttype, PF_aim, PF_changelevel
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_init.c, SV_SpawnServer
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_phys.c, SV_Physics
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_main.c, SV_ExtractFromUserinfo, SV_DropClient
@@ -11,7 +11,7 @@
 //! The builtins of FTE's about the client slots, and which level the clients go to next
 //! (FTEBI-33).
 
-use qc_builtins::fte::{Escapes, FteError, Function, quoted};
+use qc_builtins::fte::{Escapes, Function, quoted};
 use qc_builtins::info::InfoTable;
 use qc_progs::Game;
 use qc_types::Slot;
@@ -116,7 +116,6 @@ impl ServerCall<'_, '_, '_> {
             Function::Dropclient => self.fte_dropclient(),
             Function::Spawnclient => self.fte_spawnclient(),
             Function::Clienttype => self.fte_clienttype(),
-            Function::Setspawnparms => self.fte_setspawnparms(),
             Function::Changelevel => self.fte_changelevel(),
             _ => return None,
         })
@@ -301,17 +300,6 @@ impl ServerCall<'_, '_, '_> {
             },
         };
         self.set_return(kind)
-    }
-
-    /// `PF_setspawnparms` (FTEBI-33.7).
-    fn fte_setspawnparms(&mut self) -> Result<(), RunError> {
-        let n = self.vm.parm_edict(PARM0)?;
-        let slot = self.client_of(n).and_then(|id| self.server.clients.get(id));
-        let Some(parms) = slot.map(|slot| slot.spawn_parms.clone()) else {
-            return self.refuse(FteError::Refused("Entity is not a client"));
-        };
-        self.give_parms(&parms);
-        Ok(())
     }
 
     /// `PF_changelevel` (FTEBI-33.8).

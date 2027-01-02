@@ -3,7 +3,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_logfrag, PF_SendPacket, PF_resourcestatus, PF_clusterevent, PF_clustertransfer, PF_setpause, PF_finaleFinished_qex, PF_walkpathtogoal_qex, PR_GameCodePausedTic, PR_ShouldTogglePause
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_logfrag, PF_SendPacket, PF_resourcestatus, PF_clusterevent, PF_clustertransfer, PF_setpause, PF_finaleFinished_qex, PR_GameCodePausedTic, PR_ShouldTogglePause
 
 //! The builtins of FTE's about the server's own work: its frag log, its pause and what it has
 //! loaded; and what the program is told while the game stands still (FTEBI-35).
@@ -70,7 +70,6 @@ impl ServerCall<'_, '_, '_> {
             Function::SendPacket | Function::Clusterevent => Ok(()),
             Function::Clustertransfer => self.clustertransfer(),
             Function::FinaleFinishedQex => self.finale_finished(),
-            Function::WalkpathtogoalQex => self.set_return(0.0),
             _ => return None,
         })
     }

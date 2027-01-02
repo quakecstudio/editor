@@ -322,6 +322,11 @@ fn a_value_is_read_as_a_text() {
     };
     assert_eq!(text(b"red"), b"red");
     assert_eq!(text(b"a\0b"), b"a");
+    assert_eq!(
+        text(b"a\rb"),
+        b"a\rb",
+        "the last byte that an info string drops"
+    );
     assert_eq!(text(&[b'x'; 2000]), [b'x'; 1023]);
     assert_eq!(text(&[b'x'; 1023]), [b'x'; 1023]);
     assert_eq!(text(b""), b"");

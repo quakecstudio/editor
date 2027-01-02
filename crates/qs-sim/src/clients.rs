@@ -869,8 +869,8 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// `setspawnparms(e)` once `qc-builtins` has checked `e` is a client slot (BUILTIN-8.7): the
-    /// slot's 16 spawn parms copied to `parm1` to `parm16`.
+    /// `setspawnparms(e)` once `qc-builtins` has checked `e` is a client slot (BUILTIN-8.7,
+    /// FTEBI-33.7): the slot's spawn parms copied to `parm1` and on.
     pub(crate) fn set_spawn_parms(&mut self) {
         let n = self.edict_of(self.vm.parm_raw(PARM0));
         let Some(parms) = ClientId::of_edict(n)

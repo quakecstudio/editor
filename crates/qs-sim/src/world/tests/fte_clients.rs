@@ -114,6 +114,34 @@ fn a_program_may_keep_its_players() {
     );
 }
 
+// spec FTEBI-50.4: a player with long texts comes back whole
+#[test]
+fn a_player_with_long_texts_is_kept() {
+    const TEXTS: usize = 80;
+    let (mut fields, mut fills) = (String::new(), String::new());
+    for n in 0..TEXTS {
+        fields.push_str(".string t_text");
+        fields.push_str(&n.to_string());
+        fields.push_str(";\n");
+        fills.push_str("self.t_text");
+        fills.push_str(&n.to_string());
+        fills.push_str(" = long; ");
+    }
+    let more = format!(
+        "{fields}.float t_after;\nstring(string a, ...) strcat = #115;\n\
+         void() SetChangeParms = {{}};\n\
+         void(float since) ClientReEnter = {{ self.ammo_cells = self.t_after; }};\n"
+    );
+    let put = format!(
+        "string long = \"12345678\"; float i; for (i = 0; i < 7; i++) long = strcat(long, long); \
+         {fills}self.t_after = 3;"
+    );
+    let mut first = player_from(&ledge(), program(&put, &more), options());
+    let next = next_level(&mut first);
+    assert_eq!(has(&first, ["ammo_cells"]), [0.0]);
+    assert_eq!(has(&next, ["ammo_cells"]), [3.0]);
+}
+
 // spec FTEBI-21.57: a client of a NetQuake program finds what its entity had, and the engine sets
 // the rest
 // spec FTEBI-21.58: ClientConnect runs, then PutClientInServer

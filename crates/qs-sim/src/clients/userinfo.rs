@@ -30,8 +30,6 @@ use crate::user_commands::{COLOR_MASK, COLOR_ROW, MAX_COLOR, atoi};
 /// The most bytes that a name keeps, and the ones that `client->name` holds.
 const LONGEST_NAME: usize = 40;
 const CLIENT_NAME: usize = 31;
-/// How much of a long name stays when a number goes before it.
-const NUMBERED_NAME: usize = CLIENT_NAME - 3;
 /// How many digits a number in front of a name that was taken may have.
 const NAME_DIGITS: usize = 3;
 /// A client may take this many names in so many seconds.
@@ -301,9 +299,6 @@ impl ServerCall<'_, '_, '_> {
         for number in 1_u32.. {
             if !is_taken(&name) {
                 break;
-            }
-            if name.len() > CLIENT_NAME {
-                name.truncate(NUMBERED_NAME);
             }
             let rest = unnumbered(&name);
             let rest = rest.get(..LONGEST_NAME).unwrap_or(rest);
