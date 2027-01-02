@@ -975,7 +975,7 @@ fn keys_with_no_text_are_told_of() {
     assert!(!found.contains("was found"), "{found}");
 }
 
-// spec FTEMAT-2.2: the game's scripts are those of its four folders, and ask for its settings
+// spec FTEMAT-2.1: the game's scripts are those of its four folders, and ask for its settings
 // spec FTEMAT-2.5: an engine that does not read FTE's models has none
 #[test]
 fn a_games_scripts_are_read_from_its_folders() {

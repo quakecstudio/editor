@@ -7,7 +7,7 @@ use qs_render::MaterialFiles;
 use qs_sim::World;
 use qs_vfs::{StdFs, Vfs};
 
-/// The scripts of materials that the game on `search_path` has (FTEMAT-2.2), which may ask for the
+/// The scripts of materials that the game on `search_path` has (FTEMAT-2.1), which may ask for the
 /// settings of `world`. Only an engine that reads FTE's models has any.
 pub(super) fn materials(
     search_path: &Vfs<StdFs>,
