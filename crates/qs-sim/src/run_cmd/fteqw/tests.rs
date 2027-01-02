@@ -714,3 +714,13 @@ fn a_programs_move_goes_on_with_a_jump() {
         assert!((ends - 11.95).abs() < 0.001, "{ends}");
     });
 }
+
+// spec FTEBI-21.44: a program without `PlayerPostThink` has none to run
+#[test]
+fn a_program_may_have_no_think_after_a_move() {
+    let mut run = entered(Spec::default());
+    with_call(&mut run, |call| {
+        call.set_global("PlayerPostThink", Slot::ZERO);
+        call.post_run_cmd(ID, Role::Player).unwrap();
+    });
+}
