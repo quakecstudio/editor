@@ -634,6 +634,9 @@ fn a_portal_turns_a_player() {
     let speed = |before| crosses(TIPPED, before, true).unwrap().velocity;
     assert_eq!(speed(100.0), Vec3::new(200.0, 0.0, 0.0));
     assert_eq!(speed(300.0), Vec3::new(300.0, 0.0, 0.0));
+    // So far is the same way down still.
+    let leans = crosses("v_up = '0 0 0.7' * v_up_z;", 100.0, true).unwrap();
+    assert_eq!(leans.velocity, Vec3::new(100.0, 0.0, 0.0));
 }
 
 // spec FTEBI-21.38: each part of a player's `punchangle` goes back to 0, 10 degrees in a second
