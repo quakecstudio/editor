@@ -278,14 +278,11 @@ impl ServerCall<'_, '_, '_> {
         Ok(Line::Done)
     }
 
-    /// `Cbuf_InsertText`: puts `text`, a line or more, in front of what the console does next.
+    /// `Cbuf_InsertText`: puts `text`, one or more whole lines, in front of what the console does next.
     fn insert_commands(&mut self, text: &[u8]) {
         let buffer = &mut self.server.builtins.engine_mut().command_buffer;
         let rest = core::mem::take(buffer);
         buffer.extend_from_slice(text);
-        if text.last().is_some_and(|last| *last != b'\n') {
-            buffer.push(b'\n');
-        }
         buffer.extend_from_slice(&rest);
     }
 
