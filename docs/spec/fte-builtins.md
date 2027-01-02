@@ -807,6 +807,7 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
   With `sv_brokenmovetypes` a client moves as in QuakeWorld, whatever its `movetype` is: as a spectator, dead or alive.
 - **FTEBI-21.50** A player that runs into planes goes along them, and along the crease of two. With `pm_walljump` it
   jumps off a wall that it meets at more than 200 while it holds jump, and with 2 it bounces off everything.
+  With `sv_pushplayers` it pushes another player that it runs into, by that much of how straight it goes at them.
 - **FTEBI-21.51** A player on the ground goes over a step when that takes it further. In the air it needs `pm_airstep`,
   and is slowed by how far it rose. With `pm_stepdown` it stays on the ground down a step.
 - **FTEBI-21.52** Friction slows a player on the ground, in water, on a ladder and in flight, each by its own setting.
@@ -818,7 +819,8 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
 - **FTEBI-21.55** The ground is what faces up by 0.7 within a unit below the player. A `movetype` of 31 stands on what
   is nearest below it, in front of it, or round the edge, whichever way that faces.
 - **FTEBI-21.56** The model of a player that stands on a wall stands on the wall too, and leans towards where the player
-  looks.
+  looks. Any other player that walks looks no further up and down than `minpitch` and `maxpitch`, which are -70 and 80
+  when they are not set.
 
 ### Entering, and the level
 

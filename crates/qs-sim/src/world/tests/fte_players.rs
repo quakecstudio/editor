@@ -5,13 +5,15 @@
 
 use qc_progs::{Engine, Progs, ReadOptions};
 use qs_bsp::ClipNode;
+use qs_units::Vec3;
 
 use super::{
     P, PLAYER_SIZE, Running, compile_for_fteqw, ledge, ledge_over, moved, quake_on, running_from,
 };
 use crate::fixtures::{CONTENTS_SOLID, MapSpec, node, plane};
 use crate::player::angle_vectors;
-use crate::{LoadOptions, MaxPlayers, UserCmd};
+use crate::pmove::Crossing;
+use crate::{KeyFocus, LoadOptions, MaxPlayers, UserCmd};
 
 /// The contents of a ladder, which FTE reads in a map of Half-Life's.
 const CONTENTS_LADDER: i32 = -16;
@@ -21,29 +23,29 @@ const TIC: f64 = 0.05;
 
 /// How the player of a test enters and what its program does.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Spec<'a> {
+pub(crate) struct Spec<'a> {
     /// What `PutClientInServer` does after it has made an ordinary player.
-    pub(super) put: &'a str,
+    pub(crate) put: &'a str,
     /// What `PlayerPreThink` does.
-    pub(super) pre: &'a str,
+    pub(crate) pre: &'a str,
     /// The rest of the program.
-    pub(super) more: &'a str,
-    pub(super) settings: &'a [(&'a str, &'a str)],
+    pub(crate) more: &'a str,
+    pub(crate) settings: &'a [(&'a str, &'a str)],
 }
 
 impl Spec<'_> {
-    pub(super) fn on(self, map: &MapSpec) -> Running {
+    pub(crate) fn on(self, map: &MapSpec) -> Running {
         self.with(map, LoadOptions::default())
     }
 
-    pub(super) fn with(self, map: &MapSpec, options: LoadOptions) -> Running {
+    pub(crate) fn with(self, map: &MapSpec, options: LoadOptions) -> Running {
         let mut run = self.loaded(map, options);
         run.connect();
         run
     }
 
     /// The world of the program, with no player yet.
-    pub(super) fn loaded(self, map: &MapSpec, options: LoadOptions) -> Running {
+    pub(crate) fn loaded(self, map: &MapSpec, options: LoadOptions) -> Running {
         let Self {
             put,
             pre,
@@ -68,7 +70,7 @@ impl Spec<'_> {
 }
 
 /// Moves of a client's commands and not of the frames.
-const BY_COMMANDS: [(&str, &str); 1] = [("sv_nqplayerphysics", "0")];
+pub(crate) const BY_COMMANDS: [(&str, &str); 1] = [("sv_nqplayerphysics", "0")];
 
 fn ahead(speed: f32) -> UserCmd {
     UserCmd {
@@ -528,4 +530,177 @@ fn a_short_frame_is_a_frame() {
     run.frames(3, 0.001).unwrap();
     assert_eq!(run.world.float(P, "frags"), 3.0);
     assert_eq!(run.world.float(P, "ammo_shells"), 0.001);
+}
+
+// spec FTEBI-21.40: a command that comes while the game is paused moves nobody
+#[test]
+fn a_paused_players_command_does_nothing() {
+    let moves = |paused| {
+        let spec = Spec {
+            put: "setorigin(self, '0 0 24');",
+            settings: &BY_COMMANDS,
+            ..Spec::default()
+        };
+        let mut run = spec.on(&ledge());
+        run.world.server.paused = paused;
+        moved(&mut run, ahead(200.0), 2, TIC).vector(P, "velocity")[0] > 0.0
+    };
+    assert_eq!([false, true].map(moves), [true, false]);
+}
+
+// spec FTEBI-21.40: nor does a command think for its player while the keys go to the console
+#[test]
+fn a_command_waits_for_the_console() {
+    let thinks = |focus| {
+        let spec = Spec {
+            pre: "self.frags = self.frags + 1;",
+            settings: &BY_COMMANDS,
+            ..Spec::default()
+        };
+        let mut run = spec.on(&ledge());
+        run.world.set_focus(focus);
+        run.world.set_float_field(P, "frags", 0.0);
+        moved(&mut run, ahead(200.0), 2, TIC).float(P, "frags")
+    };
+    assert_eq!(
+        [KeyFocus::Game, KeyFocus::Elsewhere].map(thinks),
+        [2.0, 0.0]
+    );
+}
+
+/// A portal that sends what goes into it to '200 0 50', turned as `turn` says.
+fn portal(turn: &str) -> String {
+    format!(
+        ".vector(vector, vector) camera_transform;\n\
+         vector(vector from, vector facing) far = {{ self.frags = self.frags + 1; {turn} \
+         return '200.07 0 50'; }};\n"
+    )
+}
+
+// spec FTEBI-21.49: a player comes out of a portal at an eighth of a unit, turned as the portal
+// turns it, or not at all where it does not fit
+#[test]
+fn a_portal_turns_a_player() {
+    // What goes along x goes along y.
+    const SIDEWAYS: &str = "v_forward = '0 1 0' * v_forward_x - '1 0 0' * v_forward_y + \
+        '0 0 1' * v_forward_z; v_right = '0 1 0' * v_right_x - '1 0 0' * v_right_y + \
+        '0 0 1' * v_right_z;";
+    /// What goes down goes along x.
+    const TIPPED: &str = "v_up = '-1 0 0' * v_up_z;";
+    let crosses = |turn: &str, speed: f32, fits: bool| {
+        let more = portal(turn);
+        let spec = Spec {
+            put: "local entity e = spawn(); e.camera_transform = far; self.owner = e;",
+            more: &more,
+            ..Spec::default()
+        };
+        let mut run = spec.on(&ledge());
+        let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
+        let down = Vec3::new(0.0, 0.0, -1.0);
+        let goes = Vec3::new(speed, 0.0, 0.0);
+        run.world.with_call(&progs, |call| {
+            let portal = P + 1;
+            let was = call.global("self").as_i32();
+            let crossing = Crossing {
+                from: Vec3::new(0.0, 0.0, 50.0),
+                rest: goes * 0.5,
+                velocity: goes,
+                angles: [10.0, 0.0, 0.0],
+                down,
+            };
+            let mut tried = None;
+            let beyond = call.cross_portal(portal, crossing, |_, place| {
+                tried = Some(place);
+                Ok(fits)
+            });
+            assert_eq!(tried, Some(Vec3::new(200.125, 0.0, 50.0)));
+            assert_eq!(call.global("self").as_i32(), was);
+            beyond.unwrap()
+        })
+    };
+    assert!(crosses(SIDEWAYS, 100.0, false).is_none());
+    let beyond = crosses(SIDEWAYS, 100.0, true).unwrap();
+    assert_eq!(beyond.from, Vec3::new(200.125, 0.0, 50.0));
+    assert_eq!(beyond.velocity, Vec3::new(0.0, 100.0, 0.0));
+    assert_eq!(beyond.rest, Vec3::new(0.0, 50.0, 0.0));
+    assert_eq!(beyond.down, Vec3::new(0.0, 0.0, -1.0));
+    let [pitch, yaw, _] = beyond.angles;
+    assert!(
+        (pitch - 10.0).abs() < 0.1 && (yaw - 90.0).abs() < 0.1,
+        "{beyond:?}"
+    );
+
+    // One that comes out another way up goes at 200 at least.
+    let speed = |before| crosses(TIPPED, before, true).unwrap().velocity;
+    assert_eq!(speed(100.0), Vec3::new(200.0, 0.0, 0.0));
+    assert_eq!(speed(300.0), Vec3::new(300.0, 0.0, 0.0));
+}
+
+// spec FTEBI-21.38: each part of a player's `punchangle` goes back to 0, 10 degrees in a second
+#[test]
+fn a_kick_fades() {
+    let punch = |by: &str| {
+        let spec = Spec {
+            put: &format!("self.punchangle = {by};"),
+            ..Spec::default()
+        };
+        moved(&mut spec.on(&ledge()), UserCmd::default(), 1, TIC).vector(P, "punchangle")
+    };
+    assert_eq!(punch("'-3 2 0'"), [-2.5, 1.5, 0.0]);
+    assert_eq!(punch("'-0.2 0.2 0'"), [0.0; 3]);
+}
+
+// spec FTEBI-21.35: a player climbs a ladder by where it looks, more slowly than it walks, and
+// leaves it with the ladder's contents
+#[test]
+fn a_player_climbs_a_ladder() {
+    const AT_THE_WALL: &str = "setorigin(self, '70 0 100');";
+    let climbs = |put: &str, up| {
+        let spec = Spec {
+            put,
+            settings: &[("sv_gravity", "0")],
+            ..Spec::default()
+        };
+        let cmd = UserCmd {
+            up,
+            ..UserCmd::default()
+        };
+        moved(&mut spec.on(&ladder()), cmd, 3, TIC).vector(P, "velocity")[2]
+    };
+    assert!(climbs(AT_THE_WALL, 200.0) > 20.0);
+    // It does not sink, as a swimmer does.
+    assert_eq!(climbs(AT_THE_WALL, 0.0), 0.0);
+    assert_eq!(climbs("setorigin(self, '20 0 100');", 200.0), 0.0);
+}
+
+// spec FTEBI-21.35: the other bits of `pmove_flags` are the program's
+#[test]
+fn a_ladder_is_one_bit() {
+    let flags = |put: &str, before: u8| {
+        let put = format!("{put} self.pmove_flags = {before};");
+        let spec = Spec {
+            put: &put,
+            more: ".float pmove_flags;\n\
+                   void() PlayerPostThink = { self.frags = self.pmove_flags; };",
+            ..Spec::default()
+        };
+        after_a_frame(spec, &ladder(), UserCmd::default(), "frags")
+    };
+    assert_eq!(flags("setorigin(self, '70 0 100');", 6), 6.0);
+    assert_eq!(flags("setorigin(self, '20 0 100');", 6), 4.0);
+}
+
+// spec FTEBI-21.38: a player that goes through walls flies at the full speed of its command, in
+// water too
+#[test]
+fn a_player_without_a_body_does_not_swim() {
+    let spec = Spec {
+        put: "self.movetype = 8;",
+        pre: "self.waterlevel = 3;",
+        ..Spec::default()
+    };
+    let mut run = spec.on(&ledge());
+    run.world.set_float_field(P, "waterlevel", 3.0);
+    let speed = moved(&mut run, ahead(200.0), 1, TIC).vector(P, "velocity")[0];
+    assert!((speed - 200.0).abs() < 0.01, "{speed}");
 }
