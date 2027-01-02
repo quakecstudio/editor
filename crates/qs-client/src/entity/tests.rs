@@ -63,11 +63,10 @@ fn animations_that_do_not_change() {
     entity.frame = 3;
     assert_eq!(shown(&mut entity, 1.25, NO_LERP)[0], (3, 0.0, 1.0));
     entity.frame = 4;
-    entity.lerpflags.reset_anim = true;
+    entity.restart();
     let lerp = LerpSettings::default();
     assert_eq!(
         shown(&mut entity, 1.5, lerp),
         [(4, 0.0, 1.0), (4, 0.0, 0.0)]
     );
-    assert!(!entity.lerpflags.reset_anim);
 }

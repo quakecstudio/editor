@@ -89,6 +89,9 @@ frame group.
   is between `/*` and `*/`. A word in quotes may have blanks.
 - **FTEMDL-4.5** Every format gives a model as surfaces. A surface has triangles, vertices, places on its picture and
   skins.
+- **FTEMDL-4.6** FTE has no limit to the poses of a model, and a small file can ask for more than the memory there is.
+  Ours refuses an IQM whose poses have over 4,194,304 bones together. The animations of a model list as many poses at
+  most, and those after them have none.
 
 FTE reads glTF, Source and Call of Duty models with plugins, which are programs beside the engine. They are not here.
 
@@ -107,7 +110,7 @@ FTE reads glTF, Source and Call of Duty models with plugins, which are programs 
 - **FTEMDL-5.2** The file may be JSON instead. `framegroups` is then a list of animations with these members: `name`,
   `firstpose`, `numposes`, `poses`, `fps`, `loop`, `action`, `actionweight` and `events`. An event has `timestamp` or
   `pose`, then `code` and `value`. A missing `fps` is 20, and one that is not over 0 is 10. `modelflags` beside the list
-  are the model's flags.
+  are the model's flags, also when the list is empty.
 - **FTEMDL-5.3** A number that is too big for 32 bits keeps its low 32 bits.
 - **FTEMDL-5.4** In a model of Quake's, a pose is counted through all animations of the file. An
   animation ends before a pose that the model does not have.
@@ -144,13 +147,15 @@ what follows them, so ours refuses it.
   value.
 - **FTEMDL-11.2** The model's own animations are used when no `.framegroups` file has any. A model that bones pull and
   that has no animation gets the animation `base`, which shows its base pose. So does an animation whose first pose is
-  past the last.
+  past the last. A rate that is not over 0 is 10.
 - **FTEMDL-11.3** Weights that are not 1 together are made so, and one of 0 goes after the others. A vertex without
   weights is pulled by its first bone.
 - **FTEMDL-11.4** FTE adds three parts to the format: `FTE_MESH` has what each surface is and when it is seen,
   `FTE_EVENT` has events, and `FTE_SKINS` has skins.
 - **FTEMDL-11.5** The console gives the reason when a file is refused: another version, another length than the
   header's, no places of vertices, too many bones, or bones that do not match the poses.
+- **FTEMDL-11.6** A model without normals has the normal (1, 1, 1) at every vertex in FTE, which is lit wrong. Ours
+  finds the normals from the triangles that each vertex is a corner of.
 
 Where a file goes against its own header, FTE reads outside its lists. Ours does this instead:
 
@@ -219,7 +224,8 @@ engine does in a game that it draws.
   - The change takes until the moment that the server says. Without one it takes as long as the animation before was
     shown.
   - It takes at most `cl_lerp_maxinterval` seconds, which is 0.3.
-  - A new entity shows its animation at once. Ours does so as well when `r_lerpmodels` is 0.
+  - A new entity shows its animation at once, and so does a weapon that the player changes to. Ours does so as well when
+    `r_lerpmodels` is 0.
 - **FTEMDL-16.2** A model that the client cannot read shows nothing. The console says "Unable to load" and its name.
   Only the map ends the game.
 - **FTEMDL-16.3** The vertices are where the bones put them. The model is then turned, sized and moved as an `.mdl` is,

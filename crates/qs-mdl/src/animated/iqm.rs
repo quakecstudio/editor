@@ -11,10 +11,11 @@ use qs_units::{Bounds, Vec3};
 
 use super::messages::{Message, ModelError, Severity};
 use super::reading::{Bytes, Loader, bytes_at, record};
+use super::side_files::Group;
 use super::{
-    AliasModel, Animation, Bone, BoneMatrix, BoneSpace, BoneVertex, Build, MAX_BONES, ModelEvent,
-    PULLS, Pose, Repeats, Skin, SkinFrame, Surface, SurfaceId, Vertex, Vertices, int_as_float,
-    shortened,
+    AliasModel, Animation, Bone, BoneMatrix, BoneSpace, BoneVertex, Build, MAX_BONES, MOST_PLACES,
+    ModelEvent, PULLS, Pose, Repeats, Room, Skin, SkinFrame, Surface, SurfaceId, Vertex, Vertices,
+    int_as_float, shortened,
 };
 use crate::mdl::make::single;
 
@@ -425,7 +426,10 @@ impl<'a> File<'a> {
         if bones.is_empty() {
             return Ok(poses);
         }
-        for _ in 0..self.header.frames.min(self.bytes.len()) {
+        if self.header.frames.saturating_mul(bones.len()) > MOST_PLACES {
+            return Err(ModelError::error("{} has too many poses"));
+        }
+        for _ in 0..self.header.frames {
             let mut pose = Pose::new();
             for bone in &bones {
                 let mut numbers = Vec::with_capacity(channels);
@@ -714,6 +718,8 @@ impl Loader<'_> {
         // The base pose is after the others. It is told from the model.
         let count = model.poses.len();
         model.poses.push(base);
+        let mut room = Room::new();
+        let over_0 = |rate: f32| if rate <= 0.0 { RATE } else { rate };
         let in_base = |animation: Animation| Animation {
             space: BoneSpace::Absolute,
             poses: vec![count],
@@ -729,7 +735,11 @@ impl Loader<'_> {
             let (first, length) = group.run();
             let first = usize::try_from(first).unwrap_or(usize::MAX);
             let length = usize::try_from(length).unwrap_or_default();
-            let animation = group.into_animation(super::poses(first, length, count));
+            let group = Group {
+                rate: over_0(group.rate),
+                ..group
+            };
+            let animation = group.into_animation(room.take(super::poses(first, length, count)));
             model.animations.push(if first >= count {
                 in_base(animation)
             } else {
@@ -744,9 +754,9 @@ impl Loader<'_> {
                 let (rate, flags) = (bytes.float()?, bytes.int()?);
                 let animation = Animation {
                     name,
-                    poses: super::poses(first, length, count),
+                    poses: room.take(super::poses(first, length, count)),
                     repeats: Repeats::from(flags & LOOP != 0),
-                    rate: if rate <= 0.0 { RATE } else { rate },
+                    rate: over_0(rate),
                     ..Animation::default()
                 };
                 model.animations.push(if first >= count {

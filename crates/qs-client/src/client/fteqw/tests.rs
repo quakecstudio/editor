@@ -2,12 +2,16 @@
 
 #![expect(
     clippy::unwrap_used,
+    clippy::indexing_slicing,
     reason = "test code: a failed unwrap is a failed test"
 )]
 
+use qs_mdl::animated::AnimatedModel;
 use qs_sim::protocol::Protocol;
 use qs_units::Vec3;
 
+use crate::client::player::stat;
+use crate::entity::Entity;
 use crate::fitz_tests::{NoRandom, TestModels, msg, serverinfo};
 use crate::{Client, Event, MissionPacks, ModelInfo, Models, ParseError, StyleRates};
 
@@ -255,4 +259,58 @@ fn a_model_that_is_missing() {
     assert_eq!(join(fteqw(), "maps/test.bsp"), missing("maps/test.bsp"));
     let quake = Client::new(MissionPacks::Standard);
     assert_eq!(join(quake, "progs/t.mdl"), missing("progs/t.mdl"));
+}
+
+/// A client whose models 1 and 2 have animations, and the entity that it looks from.
+fn among_animations() -> Client {
+    const LIFE: &[u8] =
+        include_bytes!("../../../../../docs/spec/vectors/fte-server/models/life.mdl");
+    let read = AnimatedModel::read("life.mdl", LIFE, &|_| None).unwrap();
+    let info = ModelInfo::animated(&read.model);
+    let mut client = in_a_level();
+    client.level.models = vec![None, Some(info.clone()), Some(info)];
+    client.player.stats[stat::HEALTH] = 100;
+    client.level.viewentity = 1;
+    client.entities.resize(2, Entity::new());
+    client.entities[1].model = 1;
+    client
+}
+
+// spec FTEMDL-16.1: a weapon that the player changes to starts its animation
+#[test]
+fn another_weapon_starts_its_animation() {
+    let mut client = among_animations();
+    client.player.stats[stat::WEAPON] = 1;
+    let shown = |client: &mut Client, time: f32| {
+        client.clock.time = time;
+        let [new, old, ..] = client.scene().weapon_animation.unwrap().blends;
+        [(new.animation, new.time), (old.animation, old.time)]
+    };
+    assert_eq!(shown(&mut client, 1.0), [(0, 0.0), (0, 0.0)]);
+    assert_eq!(shown(&mut client, 21.0), [(0, 20.0), (0, 20.0)]);
+    client.player.stats[stat::WEAPON] = 2;
+    client.player.stats[stat::WEAPONFRAME] = 1;
+    assert_eq!(shown(&mut client, 21.0), [(1, 0.0), (1, 0.0)]);
+    assert_eq!(shown(&mut client, 22.0), [(1, 1.0), (1, 1.0)]);
+}
+
+// spec FTEMDL-16.1: an animation goes on while the entity has a muzzle flash
+#[test]
+fn a_muzzle_flash_leaves_the_animation() {
+    let mut client = among_animations();
+    client.player.stats[stat::WEAPON] = 1;
+    let times = |client: &mut Client, time: f32| {
+        client.clock.time = time;
+        client.relink_effects(&mut NoRandom, 1, (Vec3::ZERO, Vec3::ZERO), 0);
+        let entity = client.scene_entity(1).animation.unwrap().blends[0].time;
+        (
+            entity,
+            client.scene().weapon_animation.unwrap().blends[0].time,
+        )
+    };
+    assert_eq!(times(&mut client, 1.0), (0.0, 0.0));
+    const EF_MUZZLEFLASH: i32 = 2;
+    client.entities[1].effects = EF_MUZZLEFLASH;
+    assert_eq!(times(&mut client, 1.5), (0.5, 0.5));
+    assert_eq!(times(&mut client, 2.0), (1.0, 1.0));
 }

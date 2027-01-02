@@ -169,7 +169,7 @@ impl Client {
             if missing && !kept {
                 ent.model = 0;
                 ent.lerpflags.reset_move = true;
-                ent.lerpflags.reset_anim = true;
+                ent.restart();
                 continue;
             }
             let oldorg = ent.origin;
@@ -255,7 +255,7 @@ impl Client {
 
     /// `CL_RelinkEntities`' effects of slot `i`, which `moved` from its old origin to its
     /// new one, and its model's trail by `model_flags` (CLIENT-5.5 to CLIENT-5.8).
-    fn relink_effects(
+    pub(super) fn relink_effects(
         &mut self,
         rand: &mut dyn Random,
         i: usize,
@@ -343,7 +343,7 @@ impl Client {
 
     /// Entity slot `i` as the renderer draws it, with its lerps set up (CLIENT-7.3,
     /// CLIENT-7.4).
-    fn scene_entity(&mut self, i: usize) -> SceneEntity {
+    pub(super) fn scene_entity(&mut self, i: usize) -> SceneEntity {
         let time = self.clock.time;
         let lerp = self.settings.lerp;
         let info = self

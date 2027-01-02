@@ -14,7 +14,7 @@ use qs_bytes::json::Json;
 
 use super::messages::Severity;
 use super::reading::{Loader, Words, atoi};
-use super::{AliasModel, Animation, Message, ModelEvent, Repeats, int_as_float, shortened};
+use super::{AliasModel, Animation, Message, ModelEvent, Repeats, Room, int_as_float, shortened};
 use crate::mdl::make::single;
 
 /// `MAX_FRAMEINFO_POSES`: the most poses that are listed one by one.
@@ -246,28 +246,28 @@ impl Loader<'_> {
     /// a pose that the model does not have.
     pub(super) fn regroup(&self, model: &mut AliasModel) {
         let Groups { groups, flags } = self.framegroups();
+        model.flags = flags.unwrap_or(model.flags);
         if groups.is_empty() {
             return;
         }
-        model.flags = flags.unwrap_or(model.flags);
         let own: Vec<usize> = model
             .animations
             .iter()
             .flat_map(|animation| animation.poses.iter().copied())
             .collect();
         let numbered = |pose: u32| own.get(usize::try_from(pose).ok()?).copied();
+        let mut room = Room::new();
         model.animations = groups
             .into_iter()
             .map(|group| {
                 let poses = match &group.chosen {
                     Chosen::Listed(poses) => {
-                        poses.iter().map_while(|pose| numbered(*pose)).collect()
+                        room.take(poses.iter().map_while(|pose| numbered(*pose)))
                     }
                     Chosen::Run { first, count } => {
                         let first = first.cast_unsigned();
-                        (0..count.cast_unsigned())
-                            .map_while(|n| numbered(first.wrapping_add(n)))
-                            .collect()
+                        let count = 0..count.cast_unsigned();
+                        room.take(count.map_while(|n| numbered(first.wrapping_add(n))))
                     }
                 };
                 group.into_animation(poses)

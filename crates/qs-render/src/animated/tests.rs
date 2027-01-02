@@ -307,3 +307,13 @@ fn the_first_choice_of_a_part_is_drawn() {
     let mesh = AnimatedMesh::new(model, &nothing, &palette());
     assert_eq!(draw(&mesh, &entity(), 0.0), (Vec::new(), Vec::new()));
 }
+
+// spec FTEMDL-16.3: a model with bones is measured as its first animation starts
+#[test]
+fn a_model_with_bones_is_measured_in_its_first_pose() {
+    let mesh = bones();
+    let (shown, _) = draw(&mesh, &entity(), 0.0);
+    let heights = shown.iter().map(|vertex| vertex.position[2]);
+    let top = heights.fold(f32::MIN, f32::max);
+    assert!((mesh.top() - top).abs() < CLOSE, "{} {top}", mesh.top());
+}

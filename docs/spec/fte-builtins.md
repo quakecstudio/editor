@@ -1204,6 +1204,8 @@ A level has a list of its models, one of its sounds, and one of its effects. A m
     `sv_gameplayfix_setmodelsize_qw`, and otherwise the entity keeps its box.
   - For a program of Hexen II's the box is the model's own with 10 units more to each side. A sprite has no more.
   - With `sv_gameplayfix_setmodelrealbox` the box is the model's own in every game.
+  - FTE gives a Half-Life model no box of its own. Where the model's own is used, all of its box is at the entity's
+    place.
   - A model of the map that does not exist changes no box. Neither does a `.bsp` file that does not, nor a file that
     Hexen II does not find.
 
