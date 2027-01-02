@@ -13,6 +13,8 @@ use qc_types::{DefType, Slot};
 
 use qs_bytes::read_array;
 
+use crate::TableId;
+
 /// The format version id's engine loads, `PROG_VERSION`.
 ///
 /// `PROGS_VERSION` in PROGS-3.
@@ -102,6 +104,10 @@ pub const PROGS_FTE_TYPE_SIZE: usize = 28;
 /// Bytes in one line number (PROGS-21.1).
 pub const PROGS_FTE_LINE_SIZE: usize = 4;
 
+/// Bytes in the pad before a statement's op and a definition's type in uHexen2's layout,
+/// `unsigned short pad` (H2-1.2).
+pub(crate) const RECORD_PAD_SIZE: usize = 2;
+
 /// Which layout a file uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
@@ -117,6 +123,15 @@ pub enum Format {
 }
 
 impl Format {
+    /// The size of `table`'s records when each starts with a pad that no record holds (H2-1.2).
+    pub(crate) const fn padded_record_size(self, table: TableId) -> Option<usize> {
+        match (self, table) {
+            (Self::Uhexen2, TableId::Statements) => Some(self.statement_size()),
+            (Self::Uhexen2, TableId::GlobalDefs | TableId::FieldDefs) => Some(self.def_size()),
+            _ => None,
+        }
+    }
+
     /// The `version` the header stores.
     #[must_use]
     pub const fn version(self) -> i32 {
