@@ -6,6 +6,8 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use std::time::Duration;
+
 use qc_progs::{Game, Progs, ReadOptions};
 use qc_vm::convert::float_to_int;
 
@@ -96,6 +98,45 @@ fn status_prints_a_row_of_each_client() {
     );
     assert_eq!(lines[8], "");
     assert_eq!(lines.len(), 9);
+}
+
+// spec QW-23.6: the load is the share of the last hundred frames that the server worked, how long
+// each took and the packets of each; a client's row has its frame rate and the share it lost
+#[test]
+fn status_measures_the_load() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 2);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    let stats = &mut world.server.quakeworld.stats;
+    stats.latched_active = Duration::from_secs(3);
+    stats.latched_idle = Duration::from_secs(1);
+    stats.latched_packets = 250;
+    let chan = &mut world.link_mut(first()).unwrap().netchan;
+    chan.frame_rate = 0.05;
+    chan.drop_count = 3;
+    chan.incoming_sequence = 12;
+    let lines = console_lines(&mut world, &progs, "status");
+    assert_eq!(lines[1], "cpu utilization  :  75%");
+    assert_eq!(lines[2], "avg response time: 30 ms");
+    assert!(
+        lines[3].starts_with("packets/frame    :  2.50 ("),
+        "{}",
+        lines[3]
+    );
+    let row: Vec<&str> = lines[6].split_whitespace().collect();
+    assert_eq!((row[4], row[6]), ("50", "25.0"), "{}", lines[6]);
+}
+
+// spec FTEBI-39.4: `status` for a program that reads the console is as narrow as for `rcon`
+#[test]
+fn a_program_reads_a_narrow_status() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 2);
+    world.server.fte.reader = Some(first());
+    let lines = console_lines(&mut world, &progs, "status");
+    assert_eq!(lines[4], "name               userid frags");
 }
 
 // spec QW-23.6: redirected, as for `rcon`, `status` prints forty columns: the name cut to 16,
