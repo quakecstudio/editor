@@ -165,15 +165,20 @@ impl ServerCall<'_, '_, '_> {
         let (level, first) = self.level_at(PARM0);
         let mut text = self.worded(wording, first)?;
         text.truncate(LONGEST_PRINT);
+        self.print_to_all(level, &text)
+    }
+
+    /// `SV_BroadcastPrintf`.
+    pub(crate) fn print_to_all(&mut self, level: i32, text: &[u8]) -> Result<(), RunError> {
         match self.game() {
-            Game::QuakeWorld => self.server.console_out.extend_from_slice(&text),
+            Game::QuakeWorld => self.server.console_out.extend_from_slice(text),
             // The player's own console prints its copy (BRIDGE-3.7).
             Game::Quake | Game::Hexen2 => {}
         }
         for id in self.server.clients.max().ids() {
             let slot = self.server.clients.get(id);
             if slot.is_some_and(ClientSlot::is_in_use) && self.server.fte.connecting != Some(id) {
-                self.print_to(id, level, &text)?;
+                self.print_to(id, level, text)?;
             }
         }
         Ok(())

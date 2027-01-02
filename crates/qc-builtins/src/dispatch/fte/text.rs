@@ -15,7 +15,7 @@ use crate::cstring::{strncmp, strstr};
 use crate::dispatch::parms::{PARM3, PARM4};
 use crate::error::BuiltinError;
 use crate::fte::Function;
-use crate::fte::funstring::{Ampersands, shown_text};
+use crate::fte::funstring::shown_text;
 use crate::fte::info;
 use crate::fte::text::{
     Characters, LONGEST_RESULT, Matching, Pad, chr2str, compare_ignoring_case, replace,
@@ -337,18 +337,7 @@ impl Call<'_, '_, '_> {
     /// The text with its marks read and left out.
     fn without_marks(&mut self) -> Result<Vec<u8>, BuiltinError> {
         let text = self.string(0)?;
-        let encoding = self.encoding();
-        let ampersands = match self.setting("ezcompat_markup") {
-            0 => Ampersands::Text,
-            _ => Ampersands::Marks,
-        };
-        Ok(shown_text(
-            &text,
-            GLYPHS,
-            encoding,
-            ampersands,
-            self.engine.escapes(),
-        ))
+        Ok(shown_text(&text, GLYPHS, self.engine.text_style()))
     }
 
     fn strlennocol(&mut self) -> Outcome {

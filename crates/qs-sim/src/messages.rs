@@ -46,7 +46,7 @@ pub use message::{Message, Overflow};
 #[cfg(test)]
 pub(crate) use pvs::Pvs;
 pub(crate) use pvs::Vis;
-pub(crate) use quakeworld::{EntityState, PRINT_HIGH, Redirect, RedirectTo};
+pub(crate) use quakeworld::{Delivery, EntityState, PRINT_HIGH, Redirect, RedirectTo};
 use signon::Baseline;
 
 /// `MAX_DATAGRAM`: the unreliable and reliable datagrams' size (NET-1.2).
@@ -464,6 +464,7 @@ impl ServerCall<'_, '_, '_> {
     /// its datagram when it is spawned, and its message when it holds anything, then the
     /// muzzle flashes cleared.
     pub(crate) fn send_client_messages(&mut self) -> Result<(), RunError> {
+        self.follow_players()?;
         self.tell_centres()?;
         self.tell_waiting()?;
         let datagram = &mut self.server.messages.datagram;

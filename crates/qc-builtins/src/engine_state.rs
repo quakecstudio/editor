@@ -241,7 +241,8 @@ impl EngineState {
     /// [`FatalError::QuakeWorldOverflow`] when the change does not fit the reliable datagram,
     /// which has no `allowoverflow`.
     pub fn send_server_info_change(&mut self, key: &[u8], value: &[u8]) -> Result<(), FatalError> {
-        if self.level != LevelState::Begun {
+        // FTEBI-34.10: FTE tells every change of a key itself.
+        if self.level != LevelState::Begun || self.profile.starts_as_fte() {
             return Ok(());
         }
         let len = SVC_SERVERINFO_BYTES

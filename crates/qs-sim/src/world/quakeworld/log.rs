@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/pr_cmds.c, PF_logfrag
@@ -7,18 +8,20 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_ccmds.c, SV_Logfile_f, SV_Fraglogfile_f
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_send.c, Con_Printf
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/common.c, SZ_Print, SZ_GetSpace
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_logfrag
 
 //! QuakeWorld's server logs (`docs/spec/quakeworld.md`, QW-20): the frags the progs logs with
 //! `logfrag`, kept in two buffers the server swaps and written to a frag log file, and the
 //! console's prints written to `qconsole.log`.
 
+use qc_progs::Game;
 use qc_vm::RunError;
 
 use super::{Files, World};
 use crate::builtins::{PARM0, PARM1};
 use crate::clients::ClientId;
 use crate::protocol::quakeworld::{A2A_NACK, MAX_CLIENTS};
-use crate::server::ServerCall;
+use crate::server::{Server, ServerCall};
 
 /// `MAX_DATAGRAM`, the size of each of `svs.log_buf`'s two buffers.
 const MAX_DATAGRAM: usize = 1450;
@@ -144,13 +147,39 @@ impl ServerLog {
         if cursize <= LOG_HIGHWATER && !(realtime - self.logtime > LOG_FLUSH && cursize != 0) {
             return None;
         }
+        Some(self.swap(realtime))
+    }
+
+    /// FTE swaps the buffers when a line of `length` bytes does not fit in the one being filled
+    /// (FTEBI-35.7).
+    fn make_room(&mut self, length: usize, realtime: f64) -> Option<i32> {
+        // Without the 0 at its end, which FTE does not write.
+        let held = self.cursize.get(self.current())?.checked_sub(1)?;
+        let is_full = held.saturating_add(length).saturating_add(1) >= MAX_DATAGRAM;
+        is_full.then(|| self.swap(realtime))
+    }
+
+    /// Empties the other buffer to be filled, and gives the new sequence.
+    fn swap(&mut self, realtime: f64) -> i32 {
         self.logtime = realtime;
         self.logsequence = self.logsequence.wrapping_add(1);
         let b = self.current();
         if let Some(cursize) = self.cursize.get_mut(b) {
             *cursize = 0;
         }
-        Some(self.logsequence)
+        self.logsequence
+    }
+
+    /// The lines in the buffer being filled.
+    #[cfg(test)]
+    pub(crate) fn lines(&self) -> Vec<u8> {
+        let current = self.current();
+        let start = current.saturating_mul(MAX_DATAGRAM);
+        let held = self
+            .cursize
+            .get(current)
+            .map_or(0, |size| size.saturating_sub(1));
+        self.bufs.iter().skip(start).take(held).copied().collect()
     }
 
     /// `SVC_Log`'s answer to `log [seq]` (QW-21.7): `A2A_NACK` alone when the client has the
@@ -220,8 +249,21 @@ impl ServerCall<'_, '_, '_> {
         s.push(b'\\');
         s.extend(name(e2));
         s.extend_from_slice(b"\\\n");
+        self.keep_frag(&s, &fprintf_format(&s));
+        Ok(())
+    }
+
+    /// Adds a line to the frag log's buffer, and `filed` to its file when there is one open.
+    pub(crate) fn keep_frag(&mut self, line: &[u8], filed: &[u8]) {
+        if self.is_ftes() {
+            let realtime = self.server.log_time();
+            let log = &mut self.server.quakeworld.log;
+            if let Some(sequence) = log.make_room(line.len(), realtime) {
+                self.server.echo(&begins(sequence));
+            }
+        }
         let qw = &mut self.server.quakeworld;
-        if qw.log.sz_print(&s) == Space::Overflowed {
+        if qw.log.sz_print(line) == Space::Overflowed {
             // "`Sys_Printf ("SZ_GetSpace: overflow\n"); // because Con_Printf may be
             // redirected`"
             self.server
@@ -230,18 +272,33 @@ impl ServerCall<'_, '_, '_> {
         }
         let qw = &self.server.quakeworld;
         if let Some(path) = &qw.log.fraglogfile {
-            qw.files.0.append(path, &fprintf_format(&s));
+            qw.files.0.append(path, filed);
         }
-        Ok(())
+    }
+}
+
+/// What the console prints as another buffer of frags is begun.
+fn begins(sequence: i32) -> Vec<u8> {
+    format!("beginning fraglog sequence {sequence}\n").into_bytes()
+}
+
+impl Server {
+    /// The `realtime` that the log goes by.
+    fn log_time(&self) -> f64 {
+        let engine = self.builtins.engine();
+        match engine.profile.game() {
+            Game::QuakeWorld => self.quakeworld.realtime,
+            Game::Quake | Game::Hexen2 => engine.fte.realtime,
+        }
     }
 }
 
 impl World {
     /// `SV_CheckLog ();` in `SV_Frame` (QW-20.3), with its print.
-    pub(super) fn check_log(&mut self) {
-        let realtime = self.server.quakeworld.realtime;
+    pub(crate) fn check_log(&mut self) {
+        let realtime = self.server.log_time();
         if let Some(sequence) = self.server.quakeworld.log.check(realtime) {
-            self.print(format!("beginning fraglog sequence {sequence}\n"));
+            self.print(begins(sequence));
         }
     }
 

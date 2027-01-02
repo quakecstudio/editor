@@ -344,7 +344,7 @@ impl ServerCall<'_, '_, '_> {
                 Delivery::Reliable
             };
             // One that waits for the name of the sound is told it first.
-            self.tell_now(id, Subject::Sound(number))?;
+            self.tell_now(id, &Subject::Sound(number))?;
             self.send(id, delivery, &message)?;
         }
         Ok(())
@@ -398,7 +398,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Parameter `n`, which a call may leave out.
-    pub(super) fn parm_given(&self, n: u16) -> Option<f32> {
+    pub(crate) fn parm_given(&self, n: u16) -> Option<f32> {
         (self.argc() > usize::from(n)).then(|| self.vm.parm_float(n))
     }
 

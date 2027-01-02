@@ -181,7 +181,7 @@ enum Multicast {
 
 /// Whether a multicast goes to the clients' datagrams or their reliable messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Delivery {
+pub(crate) enum Delivery {
     Datagram,
     Reliable,
 }
@@ -1243,6 +1243,7 @@ impl ServerCall<'_, '_, '_> {
     ///
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn update_to_reliable(&mut self) -> Result<(), RunError> {
+        self.follow_players()?;
         self.tell_centres()?;
         self.tell_waiting()?;
         let ids: Vec<ClientId> = self.server.clients.max().ids().collect();

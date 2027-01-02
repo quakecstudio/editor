@@ -37,6 +37,8 @@ pub(crate) struct ClientParms {
     values: Vec<Slot>,
     /// `spawn_parmstring`: the text of the global `parm_string`.
     text: Vec<u8>,
+    /// `userid`: the client's number, which it keeps as long as it is there.
+    pub(super) userid: Option<i32>,
     /// `spawninfo`: the player that the client left the last level with.
     pub(super) player: Option<LeftPlayer>,
 }
@@ -74,7 +76,7 @@ fn parm_name(n: usize) -> String {
 
 impl ServerCall<'_, '_, '_> {
     /// Whether FTE's server runs the program.
-    pub(super) fn is_ftes(&self) -> bool {
+    pub(crate) fn is_ftes(&self) -> bool {
         self.server.builtins.engine().profile.starts_as_fte()
     }
 
@@ -94,7 +96,7 @@ impl ServerCall<'_, '_, '_> {
                 .map(|n| self.named_global(&parm_name(n)))
                 .collect(),
             text: self.string_text(text),
-            player: None,
+            ..ClientParms::default()
         }
     }
 
@@ -142,7 +144,7 @@ impl ServerCall<'_, '_, '_> {
         let Some(slot) = self.server.clients.get(id) else {
             return Ok(ClientParms::default());
         };
-        let came_with = slot.spawn_parms.clone();
+        let (came_with, userid) = (slot.spawn_parms.clone(), slot.userid());
         let change = self.global("SetChangeParms").as_i32();
         let value = Slot::from_i32(self.value_of(id.edict()));
         let parms = if self.is_ftes() {
@@ -151,6 +153,7 @@ impl ServerCall<'_, '_, '_> {
             self.run_if_there(change)?;
             ClientParms {
                 player: self.leaving_player(id),
+                userid: Some(userid),
                 ..self.parms_of_program()
             }
         } else {
@@ -171,7 +174,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Runs the program's function `function`, when it has it.
-    pub(super) fn run_if_there(&mut self, function: i32) -> Result<(), RunError> {
+    pub(crate) fn run_if_there(&mut self, function: i32) -> Result<(), RunError> {
         if function == 0 {
             return Ok(());
         }

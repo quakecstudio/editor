@@ -2,11 +2,13 @@
 
 #![expect(
     clippy::unreachable,
+    clippy::unwrap_used,
     reason = "test code: a missing value is a failed test"
 )]
 
 use super::{
-    HighChars, InfoRefusal, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
+    ClientSlot, HighChars, InfoChange, InfoRefusal, InfoString, InfoTable, InfoValue,
+    MAX_INFO_STRING, QuakeWorldInfo,
 };
 
 fn info(text: &[u8]) -> InfoString {
@@ -239,4 +241,65 @@ fn a_buffer_can_be_cut() {
     assert_eq!(info.buffer(buffer), b"player");
     info.truncate_buffer(buffer, 3);
     assert_eq!(info.buffer(buffer), b"pla");
+}
+
+// spec FTEBI-34.2: a value may be any bytes of any length, and none takes the key away
+// spec FTEBI-34.10: each change of a value is kept until the clients are told
+#[test]
+fn a_key_has_any_bytes() {
+    let table = InfoTable::User(ClientSlot::new(3));
+    let mut info = QuakeWorldInfo::default();
+    let key = |info: &QuakeWorldInfo| info.blob_for_key(table, b"hat");
+    assert_eq!(key(&info), None);
+    for value in [
+        b"red".to_vec(),
+        b"a\\b\n\0".to_vec(),
+        vec![b'x'; 5000],
+        b"blue".to_vec(),
+    ] {
+        assert_eq!(
+            info.set_blob_for_key(table, b"hat", &value),
+            InfoChange::Changed
+        );
+        assert_eq!(key(&info), Some(value.clone()));
+        assert_eq!(info.take_changes(), [(table, b"hat".to_vec())].into());
+        assert_eq!(
+            info.set_blob_for_key(table, b"hat", &value),
+            InfoChange::Same
+        );
+        assert!(info.take_changes().is_empty());
+    }
+    assert_eq!(
+        info.set_blob_for_key(table, b"hat", b""),
+        InfoChange::Changed
+    );
+    assert_eq!(key(&info), None);
+    assert_eq!(info.blob_for_key(InfoTable::Server, b"hat"), None);
+}
+
+// spec FTEBI-34.2: a value that id's string cannot hold goes as the others do
+#[test]
+fn another_value_takes_the_place_of_any_bytes() {
+    let table = InfoTable::Server;
+    let blob = || {
+        let mut info = QuakeWorldInfo::default();
+        let _changed = info.set_blob_for_key(table, b"hat", b"a\0b");
+        drop(info.take_changes());
+        info
+    };
+    let mut info = blob();
+    info.set_value_for_key(table, b"hat", b"red", HighChars::Kept)
+        .unwrap();
+    assert_eq!(info.blob_for_key(table, b"hat"), Some(b"red".to_vec()));
+    assert_eq!(info.take_changes().len(), 1);
+    let mut info = blob();
+    info.remove_key(table, b"hat");
+    assert_eq!(info.blob_for_key(table, b"hat"), None);
+    assert_eq!(info.take_changes().len(), 1);
+    info.remove_key(table, b"hat");
+    assert!(info.take_changes().is_empty());
+    let slot = ClientSlot::new(1);
+    let _changed = info.set_blob_for_key(InfoTable::User(slot), b"hat", b"a\0b");
+    info.clear_user(slot);
+    assert_eq!(info.blob_for_key(InfoTable::User(slot), b"hat"), None);
 }

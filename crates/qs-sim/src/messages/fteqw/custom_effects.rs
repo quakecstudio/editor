@@ -265,7 +265,7 @@ impl ServerCall<'_, '_, '_> {
             } else {
                 delivery
             };
-            self.tell_now(id, looks)?;
+            self.tell_now(id, &looks)?;
             self.send(id, delivery, message)?;
         }
         Ok(())

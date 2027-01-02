@@ -29,7 +29,7 @@ use crate::console::LocalConsole;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::protocol::ProtocolVersion;
 use crate::settings::{
-    QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings, saved_settings,
+    FTE_SERVERINFO, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings, saved_settings,
 };
 
 /// The random source's first state (MOVE-6.1).
@@ -93,6 +93,13 @@ impl HostState {
         }
         for name in saved_settings(options.profile) {
             cvars.save(name);
+        }
+        if options.profile.starts_as_fte() {
+            for name in FTE_SERVERINFO {
+                if cvars.text(name).is_some() && cvars.server_info_name(name).is_none() {
+                    cvars.tell_clients(name);
+                }
+            }
         }
         Self {
             rng: Rng::new(options.seed.unwrap_or(RANDOM_SEED)),

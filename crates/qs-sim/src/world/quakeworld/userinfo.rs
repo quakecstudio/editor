@@ -20,7 +20,7 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use crate::World;
 use crate::clients::connection::{Msg, NetAdr, Phase};
 use crate::clients::{
-    ClientId, ClientSlot, Connection, Lifecycle, QuakeWorldClient, Role, SlotKind,
+    ClientId, ClientSlot, Connection, Lifecycle, QuakeWorldClient, Role, SlotKind, Tell,
 };
 use crate::messages::{FteClient, PRINT_HIGH};
 use crate::protocol::quakeworld::{SVC_DISCONNECT, SVC_SETINFO};
@@ -350,6 +350,13 @@ impl World {
         id: ClientId,
     ) -> Result<(), WorldError> {
         let table = InfoTable::User(id.info_slot());
+        if self.profile().starts_as_fte() {
+            self.call(progs)
+                .read_userinfo(id, Tell::Everyone)
+                .map_err(WorldError::Frame)?;
+            self.read_rate_and_level(id);
+            return Ok(());
+        }
         let mut val = self.info_op(|info, _| info.value_for_key(table, b"name"));
         let newname = trimmed_name(val.text());
         if val.text() != newname.as_slice() {
@@ -441,6 +448,13 @@ impl World {
             .unwrap_or_else(|| val.text())
             .to_vec();
         self.sync_client_name(id);
+        self.read_rate_and_level(id);
+        Ok(())
+    }
+
+    /// The keys `rate` and `msg` of client `id`, which `SV_ExtractFromUserinfo` reads last.
+    fn read_rate_and_level(&mut self, id: ClientId) {
+        let table = InfoTable::User(id.info_slot());
         let rate = self
             .info_op(|info, _| info.value_for_key(table, b"rate"))
             .text()
@@ -469,7 +483,6 @@ impl World {
                 state.message_level = atoi(&message_level);
             }
         }
-        Ok(())
     }
 
     /// `SV_Begin_f`'s look-ups of the client's `pmodel` and `emodel`, which take two of the
@@ -540,6 +553,10 @@ impl World {
             return Ok(());
         }
         self.extract_from_userinfo(progs, id)?;
+        if self.profile().starts_as_fte() {
+            // FTEBI-34.10: FTE tells every change of a key itself.
+            return Ok(());
+        }
         // `svc_setinfo`, the slot, the key and `Info_ValueForKey(host_client->userinfo,
         // Cmd_Argv(1))` to `sv.reliable_datagram`.
         let value = self.info_op(|info, _| info.value_for_key(table, key));
@@ -616,6 +633,7 @@ impl World {
             return Ok(());
         };
         let (spawned, role) = (state.connection.is_spawned(), state.role);
+        let kind = client.kind;
         // `MSG_WriteByte (&drop->netchan.message, svc_disconnect);`, which may overflow.
         if let Some(link) = self
             .server
@@ -640,18 +658,17 @@ impl World {
         }
         // `Con_Printf ("Client %s removed\n",drop->name);`, which a user command's redirect
         // sends (QW-13.2).
-        let mut print = match role {
-            Role::Player => b"Client ".to_vec(),
-            Role::Spectator => b"Spectator ".to_vec(),
+        let slot = call.server.clients.get(id);
+        let name = slot.map_or_default(|slot| slot.name.clone());
+        let print = if call.is_ftes() {
+            role.removed(&name)
+        } else {
+            let what = match role {
+                Role::Player => b"Client ".as_slice(),
+                Role::Spectator => b"Spectator ",
+            };
+            [what, &name, b" removed\n"].concat()
         };
-        print.extend_from_slice(
-            &call
-                .server
-                .clients
-                .get(id)
-                .map_or_default(|c| c.name.clone()),
-        );
-        print.extend_from_slice(b" removed\n");
         call.con_printf(&print).map_err(WorldError::Frame)?;
         call.set_float(ent, "frags", 0.0);
         let realtime = self.server.quakeworld.realtime;
@@ -662,7 +679,12 @@ impl World {
                 Lifecycle::QuakeWorld(client) => Some(&mut **client),
                 Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
             } {
-                state.connection.drop_at(realtime);
+                // FTEBI-33.4: a bot of the program's leaves its slot free at once.
+                if kind == SlotKind::Bot {
+                    state.connection = Connection::Free;
+                } else {
+                    state.connection.drop_at(realtime);
+                }
                 state.connection_started = realtime;
                 // QW-18.8: `fclose (drop->download)`, `fclose (drop->upload)`, `*drop->uploadfn
                 // = 0;`.
@@ -703,15 +725,13 @@ impl World {
         let droptime = double_to_float(realtime - f64::from(self.setting_value("timeout")));
         let mut players = 0_usize;
         for id in self.maxplayers().ids() {
-            let Some(state) = self
-                .server
-                .clients
-                .get(id)
-                .and_then(|slot| match slot.lifecycle() {
-                    Lifecycle::QuakeWorld(client) => Some(&**client),
-                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
-                })
-            else {
+            let slot = self.server.clients.get(id);
+            // FTEBI-33.5: a bot of the program's sends nothing to wait for.
+            let is_heard = slot.is_some_and(|slot| slot.kind != SlotKind::Bot);
+            let Some(state) = slot.and_then(|slot| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            }) else {
                 continue;
             };
             if state.connection.is_active() {
@@ -722,7 +742,7 @@ impl World {
                 let silent = state
                     .connection
                     .link()
-                    .is_some_and(|link| link.netchan.last_received < droptime);
+                    .is_some_and(|link| is_heard && link.netchan.last_received < droptime);
                 if silent {
                     let mut text = self.client_name(id).unwrap_or_default();
                     text.extend_from_slice(b" timed out\n");
@@ -741,9 +761,11 @@ impl World {
             }
         }
         if self.server.paused && players == 0 {
-            self.call(progs)
-                .toggle_pause_quakeworld(b"Pause released since no players are left.\n")
-                .map_err(WorldError::Frame)?;
+            let mut call = self.call(progs);
+            if call.may_toggle_pause(None).map_err(WorldError::Frame)? {
+                call.toggle_pause_quakeworld(b"Pause released since no players are left.\n")
+                    .map_err(WorldError::Frame)?;
+            }
         }
         Ok(())
     }

@@ -3,11 +3,14 @@
 //! How a client enters under FTEQW (FTEBI-21.57, FTEBI-21.58), and what it carries to the next
 //! level (FTEBI-50).
 
-use qc_progs::{Engine, Progs, ReadOptions};
+use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 use qc_types::Slot;
 
 use super::{P, Running, compile_for_fteqw, ledge, player_from, quake_on, running_from};
-use crate::LoadOptions;
+use crate::world::quakeworld::tests::{
+    checked_models, first, quake_world_progs_with, second, settled_with, sign_on,
+};
+use crate::{LoadOptions, SaveGame};
 
 fn options() -> LoadOptions {
     LoadOptions {
@@ -29,6 +32,7 @@ fn next_level(run: &mut Running) -> Running {
     let carried = run.world.save_spawn_parms(&parsed).unwrap();
     let options = LoadOptions {
         carried: Some(carried),
+        host: Some(run.world.host_state()),
         ..options()
     };
     player_from(&ledge(), run.progs.clone(), options)
@@ -145,4 +149,64 @@ fn a_program_without_put_client_in_server_has_a_player() {
     assert_eq!(run.world.vector(P, "mins"), [-16.0, -16.0, -24.0]);
     assert_eq!(run.world.vector(P, "maxs"), [16.0, 16.0, 32.0]);
     assert_eq!(run.world.vector(P, "view_ofs"), [0.0, 0.0, 22.0]);
+}
+
+// spec FTEBI-21.58: the program is told that a saved game has been loaded, in place of the player
+// that enters
+#[test]
+fn a_program_is_told_of_a_loaded_game() {
+    let more = "void() RestoreGame = { self.ammo_cells = self.ammo_cells + 5; };\n\
+        void() ClientConnect = { self.ammo_nails = self.ammo_nails + 1; };\n";
+    let put = "self.health = 100; self.ammo_shells = self.ammo_shells + 1;";
+    let mut saved = player_from(&ledge(), program(put, more), options());
+    saved.frames(2, 0.1).unwrap();
+    let progs = saved.progs.clone();
+    let progs = Progs::read_with(&progs, ReadOptions::UNCHECKED).unwrap();
+    let text = saved.world.save_game(&progs).unwrap();
+    let save = SaveGame::read(&text).unwrap();
+    let mut loaded = running_from(&ledge(), saved.progs.clone(), "", Vec::new(), options());
+    loaded.world.restore(&progs, &save).unwrap();
+    loaded.connect();
+    let names = ["ammo_shells", "ammo_nails", "ammo_cells"];
+    assert_eq!(has(&saved, names), [1.0, 1.0, 0.0]);
+    assert_eq!(has(&loaded, names), [1.0, 1.0, 5.0]);
+}
+
+// spec FTEBI-21.57: the keys of the player's looks are in the program's fields
+#[test]
+fn a_program_reads_a_players_looks() {
+    let more = ".string playermodel, playerskin;\n\
+        float(entity e, string key, string value) forceinfokey = #0;\n\
+        void() SetChangeParms = { forceinfokey(self, \"model\", \"m\"); \
+        forceinfokey(self, \"skin\", \"s\"); };\n";
+    let put = "self.ammo_cells = 0; if (self.playermodel == \"m\") self.ammo_cells = 1; \
+        if (self.playerskin == \"s\") self.ammo_cells = self.ammo_cells + 2;";
+    let mut first = player_from(&ledge(), program(put, more), options());
+    let next = next_level(&mut first);
+    assert_eq!(has(&first, ["ammo_cells"]), [0.0]);
+    assert_eq!(has(&next, ["ammo_cells"]), [3.0]);
+}
+
+// spec FTEBI-21.58: a spectator enters by its own function, and follows no one yet
+#[test]
+fn a_spectator_enters_by_its_own_function() {
+    let bytes = quake_world_progs_with(
+        "",
+        "void() PutClientInServer = { self.frags = 1; };\n\
+         void() SpectatorConnect = { self.ammo_cells = 7; if (!self.goalentity) \
+         self.ammo_shells = 1; self.ammo_nails = self.movetype; };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::QuakeWorld, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let mut world = settled_with(&progs, 2, checked_models(), options);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    sign_on(&mut world, &progs, second(), "\\name\\s\\spectator\\1");
+    let has = |n: usize| {
+        ["frags", "ammo_cells", "ammo_shells", "ammo_nails"].map(|name| world.float(n, name))
+    };
+    assert_eq!(has(1), [1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(has(2), [0.0, 7.0, 1.0, 8.0]);
 }

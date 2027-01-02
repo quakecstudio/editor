@@ -20,11 +20,11 @@ use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_vfs::MissionPack;
 
-use crate::clients::{ClientId, Lifecycle, SlotKind, UNCONNECTED};
+use crate::clients::{ClientId, ClientSlot, Lifecycle, SlotKind, UNCONNECTED};
 use crate::console::VERSION;
 use crate::physics::MoveType;
-use crate::protocol::SVC_PRINT;
 use crate::protocol::hexen2::SVC_UPDATECLASS;
+use crate::protocol::{SVC_PRINT, SVC_SETPAUSE};
 use crate::server::ServerCall;
 use crate::settings::Setting;
 use crate::spawn::{ParseRules, Parser, Token, c_atof, ftoi};
@@ -55,7 +55,6 @@ const IT_SHOTGUN: i32 = 1;
 /// `svc_updatename`, `svc_updatecolors` and `svc_setpause` (`WinQuake/protocol.h`).
 const SVC_UPDATENAME: i32 = 13;
 const SVC_UPDATECOLORS: i32 = 17;
-const SVC_SETPAUSE: i32 = 24;
 /// `MAX_ARGS`, the words `Cmd_TokenizeString` keeps.
 pub(crate) const MAX_ARGS: usize = 80;
 /// Hexen II's classes as `Host_Class_f` names them, `ClassNames` in `menu.c` (H2-13.6).
@@ -321,10 +320,10 @@ impl ServerCall<'_, '_, '_> {
             }
             b"give" if cheat => self.give(ent, &words.argv, 1),
             b"kill" => self.kill(ent)?,
-            b"name" => self.name(ent, &words),
-            b"color" => self.color(ent, &words),
+            b"name" => self.name(ent, &words)?,
+            b"color" => self.color(ent, &words)?,
             b"playerclass" if self.game().has_player_classes() => self.player_class(ent, &words)?,
-            b"pause" => self.pause(ent),
+            b"pause" => self.pause(ent)?,
             b"say" => self.say(ent, &words, SayTo::All),
             b"say_team" => self.say(ent, &words, SayTo::Team),
             b"tell" => self.tell(ent, &words),
@@ -416,18 +415,23 @@ impl ServerCall<'_, '_, '_> {
     /// is the client's name and its `netname`, and `svc_updatename` goes to every client; a
     /// client with a name already, not "unconnected", that changes it is reported on the
     /// host's console (NET-7.6).
-    fn name(&mut self, ent: usize, words: &Words) {
+    fn name(&mut self, ent: usize, words: &Words) -> Result<(), RunError> {
+        if self.is_ftes()
+            && let (Some(id), Some(name)) = (ClientId::of_edict(ent), words.argv.get(1))
+        {
+            return self.take_name(id, name);
+        }
         let mut name = match words.argv.len() {
-            0 | 1 => return,
+            0 | 1 => return Ok(()),
             2 => words.argv.get(1).cloned().unwrap_or_default(),
             _ => words.args.clone(),
         };
         name.truncate(NAME_LENGTH);
         let Some(id) = ClientId::of_edict(ent) else {
-            return;
+            return Ok(());
         };
         let Some(slot) = self.server.clients.get_mut(id) else {
-            return;
+            return Ok(());
         };
         let old = core::mem::replace(&mut slot.name, name.clone());
         if !old.is_empty() && old != UNCONNECTED && old != name {
@@ -443,14 +447,21 @@ impl ServerCall<'_, '_, '_> {
         message.write_byte(SVC_UPDATENAME);
         message.write_byte(id.byte());
         message.write_string(&name);
+        Ok(())
     }
 
     /// PHYS-11.7: `Host_Color_f`: the top and bottom colours, each `& 15` and at most 13, one
     /// word giving both; `team` becomes bottom + 1, and `svc_updatecolors` goes to every
     /// client.
-    fn color(&mut self, ent: usize, words: &Words) {
+    fn color(&mut self, ent: usize, words: &Words) -> Result<(), RunError> {
+        if self.is_ftes()
+            && let (Some(id), Some(top)) = (ClientId::of_edict(ent), words.argv.get(1))
+        {
+            let bottom = words.argv.get(2).map(Vec::as_slice);
+            return self.take_colors(id, top, bottom);
+        }
         let (top, bottom) = match words.argv.len() {
-            0 | 1 => return,
+            0 | 1 => return Ok(()),
             2 => {
                 let both = words.argv.get(1).map_or(0, |w| atoi(w));
                 (both, both)
@@ -464,7 +475,7 @@ impl ServerCall<'_, '_, '_> {
         let bottom = (bottom & COLOR_MASK).min(MAX_COLOR);
         let colors = top.wrapping_mul(COLOR_ROW).wrapping_add(bottom);
         let Some(id) = ClientId::of_edict(ent) else {
-            return;
+            return Ok(());
         };
         if let Some(slot) = self.server.clients.get_mut(id) {
             slot.colors = colors;
@@ -474,6 +485,7 @@ impl ServerCall<'_, '_, '_> {
         message.write_byte(SVC_UPDATECOLORS);
         message.write_byte(id.byte());
         message.write_byte(colors);
+        Ok(())
     }
 
     /// H2-13.6: Hexen II's `Host_Class_f` from a client: one word, or with more the rest of
@@ -523,19 +535,24 @@ impl ServerCall<'_, '_, '_> {
                 class = held;
             }
         }
-        if let Some(client) =
-            self.server
-                .clients
-                .get_mut(id)
-                .and_then(|slot| match slot.lifecycle_mut() {
-                    Lifecycle::Hexen2(client) => Some(&mut **client),
-                    Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
-                })
-        {
-            client.playerclass = class;
+        self.take_class(id, class);
+        self.change_class_weapon(id, class)
+    }
+
+    /// Client `id` and its edict take the class `class`.
+    pub(crate) fn take_class(&mut self, id: ClientId, class: f32) {
+        let slot = self.server.clients.get_mut(id);
+        match slot.map(ClientSlot::lifecycle_mut) {
+            Some(Lifecycle::Hexen2(client)) => client.playerclass = class,
+            Some(Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_)) | None => {}
         }
-        self.set_float(ent, "playerclass", class);
-        let value = self.value_of(ent);
+        self.set_float(id.edict(), "playerclass", class);
+    }
+
+    /// `ClassChangeWeapon` runs for client `id`, whose class is `class`, and every client is told of
+    /// the class.
+    pub(crate) fn change_class_weapon(&mut self, id: ClientId, class: f32) -> Result<(), RunError> {
+        let value = self.value_of(id.edict());
         self.set_global("self", Slot::from_i32(value));
         let function = self.global("ClassChangeWeapon").as_i32();
         self.run(function)?;
@@ -548,10 +565,13 @@ impl ServerCall<'_, '_, '_> {
 
     /// PHYS-11.8: `Host_Pause_f`: with `pausable` set, the game pauses or unpauses, saying so to
     /// every client, and `svc_setpause` goes to every client; otherwise "Pause not allowed.".
-    fn pause(&mut self, ent: usize) {
+    fn pause(&mut self, ent: usize) -> Result<(), RunError> {
         if self.setting(Setting::Pausable) == 0.0 {
             self.client_printf(ent, b"Pause not allowed.\n");
-            return;
+            return Ok(());
+        }
+        if !self.may_toggle_pause(ClientId::of_edict(ent))? {
+            return Ok(());
         }
         self.server.paused = !self.server.paused;
         let netname = self.string_text(self.entity_raw(ent, "netname"));
@@ -567,6 +587,7 @@ impl ServerCall<'_, '_, '_> {
         let reliable = &mut self.server.messages.reliable_datagram;
         reliable.write_byte(SVC_SETPAUSE);
         reliable.write_byte(paused);
+        Ok(())
     }
 
     /// `Host_Say` (NET-7.6): the rest of the text, a leading `"` and the last byte dropped

@@ -494,7 +494,7 @@ impl Collision {
 
     /// The box of the map's hull for players.
     pub(crate) fn player_hull(&self) -> Option<Bounds> {
-        self.brushwork(1.0)?.set.hull_size(PLAYER_HULL)
+        self.brushwork(1.0)?.set.player_hull()
     }
 
     /// What the map has at `p`, as FTE reads it (FTEBI-21.14).

@@ -9,6 +9,19 @@ ported from `fte-team/fteqw` at the commit in [`docs/porting.md`](../porting.md#
 implemented by `crates/qs-sim` and `crates/qs-client`. No other engine reads these messages from the
 preview host, so where FTE has several forms for the same thing, only one is here.
 
+## FTENET-6 The players on this computer
+
+**Source:** `server/sv_send.c`, `SV_UpdateToReliableMessages`.
+
+- **FTENET-6.2** After each frame, the server looks at what the program has changed of its players:
+  - Another `clientcolors` becomes the player's `topcolor` and `bottomcolor`.
+  - Another `netname` becomes the player's `name`, and the field gets the name that the server took.
+  - Another `clientcamera` moves the player's eyes to that entity.
+
+  Every client is told of the colours and the names.
+- **FTENET-6.3** After each frame, the server also writes the field `ping` of each player, in milliseconds, and the field
+  `ping_packetloss`, in hundredths. A program without one of the fields has nothing written.
+
 ## FTENET-7 What a client reads of the other messages
 
 **Source:** `client/cl_parse.c`, `CLQW_ParseServerMessage`, `CL_ParsePrecache`; `client/cl_tent.c`,

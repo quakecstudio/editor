@@ -7,12 +7,17 @@
 
 //! Text with colours and other marks in it, FTE's "fun strings" (FTEBI-3.4).
 
+mod name;
+
 use qs_bytes::unicode::{
     Decoded, Encoding, LAST, Markup, QUAKE, REPLACEMENT, unicode_encode, utf8_decode, utf8_encode,
 };
 
+use qc_vm::convert::float_to_int;
+
 use super::parse::Escapes;
 use super::text::LONGEST_RESULT;
+use crate::engine_state::EngineState;
 
 /// `CON_CHARMASK`: the bits of a character in a `conchar_t`.
 const CHAR_MASK: u32 = 0xffff;
@@ -29,12 +34,42 @@ const CODE_MARK: usize = 6;
 /// The length of the text that a part in another encoding is read in at a time.
 const PART: usize = 1024 - 32;
 
-/// Whether a character of a line is seen, `CON_HIDDEN`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Seen {
-    Shown,
-    Hidden,
-}
+/// How a character of a line is drawn, by the bits of a `conchar_t`: `CON_NONCLEARBG`,
+/// `CON_HALFALPHA`, `CON_LINKSPECIAL`, `CON_HIDDEN`, `CON_BLINKTEXT`, `CON_2NDCHARSETTEXT` and
+/// `CON_RICHFORECOLOUR`.
+const HAS_BACKGROUND: u32 = 0x0080_0000;
+const HALF_ALPHA: u32 = 0x0040_0000;
+const LINK: u32 = 0x0020_0000;
+const HIDDEN: u32 = 0x0008_0000;
+const BLINK: u32 = 0x0004_0000;
+const SECOND_SET: u32 = 0x0002_0000;
+const RICH: u32 = 0x0001_0000;
+/// Its colour and the one behind it, `CON_FGMASK` and `CON_BGMASK`, each one of 16.
+const FOREGROUND_SHIFT: u32 = 24;
+const BACKGROUND_SHIFT: u32 = 28;
+const FOREGROUND: u32 = 0x0f00_0000;
+const BACKGROUND: u32 = 0xf000_0000;
+/// The red, green and blue of a `^xrgb`, `CON_RICHFOREMASK`.
+const RICH_COLOUR: u32 = 0xfff0_0000;
+const RICH_SHIFTS: [u32; 3] = [28, 24, 20];
+/// `CON_WHITEMASK`: how text without marks is drawn.
+const WHITE: u32 = FOREGROUND;
+const RED: u32 = 12 << FOREGROUND_SHIFT;
+/// `q3codemasks`: what `^0` to `^9` give.
+const QUAKE3_COLOURS: [u32; 10] = [
+    0,
+    RED,
+    10 << FOREGROUND_SHIFT,
+    14 << FOREGROUND_SHIFT,
+    9 << FOREGROUND_SHIFT,
+    11 << FOREGROUND_SHIFT,
+    13 << FOREGROUND_SHIFT,
+    WHITE,
+    WHITE | HALF_ALPHA,
+    7 << FOREGROUND_SHIFT,
+];
+/// `extstack`: how many states `^s` keeps.
+const MOST_KEPT: usize = 4;
 
 /// `ezcompat_markup`: what ezQuake's `&cf80`, `&r` and `` =`k8: `` are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +83,13 @@ pub(crate) enum Ampersands {
 struct Character {
     /// Its Unicode number, or one of Quake's from [`QUAKE`].
     code: u32,
-    seen: Seen,
+    flags: u32,
+}
+
+impl Character {
+    const fn is_hidden(self) -> bool {
+        self.flags & HIDDEN != 0
+    }
 }
 
 /// A line being read, with the room that `COM_ParseFunString` counts down.
@@ -58,10 +99,35 @@ struct Reader<'a> {
     /// `outsize`: the glyphs that there is still room for, the ending 0 among them. A character
     /// past 16 bits takes two.
     room: usize,
+    /// `defaultflags`, and `ext`: how the line starts, and how the next character is drawn.
+    start: u32,
+    state: u32,
+    style: Style,
     encoding: Encoding,
-    ampersands: Ampersands,
+}
+
+/// What the settings say of how a line is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Style {
+    pub(crate) encoding: Encoding,
+    pub(crate) ampersands: Ampersands,
     /// `dpcompat_console`, under which a first byte of 3 gives a colour too.
-    escapes: Escapes,
+    pub(crate) escapes: Escapes,
+}
+
+impl EngineState {
+    /// How the settings say that text is read.
+    pub(crate) fn text_style(&self) -> Style {
+        let setting = |name| float_to_int(self.cvars.value(name).unwrap_or(0.0));
+        Style {
+            encoding: Encoding::from_setting(setting("com_parseutf8")),
+            ampersands: match setting("ezcompat_markup") {
+                0 => Ampersands::Text,
+                _ => Ampersands::Marks,
+            },
+            escapes: self.escapes(),
+        }
+    }
 }
 
 /// Ends the line: there is no more room.
@@ -70,21 +136,15 @@ struct Full;
 /// `COM_ParseFunString`, then `COM_DeFunString` with the flags ignored: the characters of `text`
 /// that show, without its marks (FTEBI-3.4). `glyphs` is one more than the most glyphs that are
 /// read.
-pub(crate) fn shown_text(
-    text: &[u8],
-    glyphs: usize,
-    encoding: Encoding,
-    ampersands: Ampersands,
-    escapes: Escapes,
-) -> Vec<u8> {
+pub(crate) fn shown_text(text: &[u8], glyphs: usize, style: Style) -> Vec<u8> {
     let mut room = LONGEST_RESULT.saturating_sub(1);
     let mut out = Vec::new();
-    for character in characters(text, glyphs, encoding, ampersands, escapes).0 {
-        if character.seen == Seen::Hidden {
+    for character in characters(text, glyphs, WHITE, style).0 {
+        if character.is_hidden() {
             continue;
         }
         let left = room.saturating_sub(1);
-        let Some(bytes) = unicode_encode(character.code, left, encoding, Markup::Off) else {
+        let Some(bytes) = unicode_encode(character.code, left, style.encoding, Markup::Off) else {
             break;
         };
         room = room.saturating_sub(bytes.len());
@@ -93,25 +153,24 @@ pub(crate) fn shown_text(
     out
 }
 
-/// The characters of `text`, and how many of the `room` glyphs they take.
-fn characters(
-    text: &[u8],
-    room: usize,
-    encoding: Encoding,
-    ampersands: Ampersands,
-    escapes: Escapes,
-) -> (Vec<Character>, usize) {
+/// The characters of `text`, of which the first is drawn as `start` says, and how many of the
+/// `room` glyphs they take.
+fn characters(text: &[u8], room: usize, start: u32, style: Style) -> (Vec<Character>, usize) {
+    // A first byte of 1 or 2 only gives the line its colour, and for DarkPlaces one of 3.
+    let (rest, start) = match (text, style.escapes) {
+        ([1 | 2, rest @ ..], _) | ([3, rest @ ..], Escapes::DarkPlaces) => {
+            (rest, start ^ SECOND_SET)
+        }
+        (text, _) => (text, start),
+    };
     let mut reader = Reader {
-        // A first byte of 1 or 2 only gives the line its colour, and for DarkPlaces one of 3.
-        rest: match (text, escapes) {
-            ([1 | 2, rest @ ..], _) | ([3, rest @ ..], Escapes::DarkPlaces) => rest,
-            (text, _) => text,
-        },
+        rest,
         out: Vec::new(),
         room,
-        encoding,
-        ampersands,
-        escapes,
+        start,
+        state: start,
+        style,
+        encoding: style.encoding,
     };
     let _full = reader.read();
     (reader.out, room.saturating_sub(reader.room))
@@ -127,32 +186,65 @@ impl Reader<'_> {
         self.rest = self.rest.get(bytes..).unwrap_or_default();
     }
 
-    fn push(&mut self, code: u32, seen: Seen) -> Result<(), Full> {
+    fn push(&mut self, code: u32, flags: u32) -> Result<(), Full> {
         let glyphs = if code > CHAR_MASK { 2 } else { 1 };
         self.room = self.room.saturating_sub(glyphs);
         if self.room == 0 {
             return Err(Full);
         }
-        self.out.push(Character { code, seen });
+        self.out.push(Character { code, flags });
         Ok(())
     }
 
     fn push_code(&mut self, code: u32) -> Result<(), Full> {
         let code = if code > LAST { REPLACEMENT } else { code };
-        self.push(code, Seen::Shown)
+        self.push(code, self.state)
     }
 
-    /// Whether the three digits of a colour come after a mark of two bytes, `^xrgb` and `&crgb`.
-    fn has_rich_colour(&self) -> bool {
+    /// Takes the three digits of a colour that come after a mark of two bytes, `^xrgb` and `&crgb`.
+    /// Whether they were there.
+    fn takes_rich_colour(&mut self) -> bool {
         let digits = self.rest.get(2..RICH_MARK).unwrap_or_default();
-        !digits.is_empty() && digits.iter().all(u8::is_ascii_hexdigit)
+        let values = digits.iter().zip(RICH_SHIFTS).map(|(digit, shift)| {
+            let value = char::from(*digit).to_digit(HEXADECIMAL)?;
+            Some(value.wrapping_shl(shift))
+        });
+        let colour: Option<u32> = values.sum();
+        let Some(colour) = colour.filter(|_| !digits.is_empty()) else {
+            return false;
+        };
+        self.state = (self.state & !RICH_COLOUR) | RICH | colour;
+        self.skip(RICH_MARK);
+        true
     }
 
-    /// Whether the two colours of `^&fb` follow, each a digit or a `-`.
-    fn has_terminal_colours(&self) -> bool {
+    /// Takes the two colours of `^&fb`, each a digit or a `-`. Whether they were there.
+    fn takes_terminal_colours(&mut self) -> bool {
         let digits = self.rest.get(2..TERMINAL_MARK).unwrap_or_default();
         let is_one = |byte: &u8| matches!(byte, b'-' | b'0'..=b'9' | b'A'..=b'F');
-        !digits.is_empty() && digits.iter().all(is_one)
+        let [front, back] = digits else {
+            return false;
+        };
+        if !digits.iter().all(is_one) {
+            return false;
+        }
+        // `-` is no digit: the colour that text without marks has.
+        let [front, back] = [*front, *back].map(|digit| char::from(digit).to_digit(HEXADECIMAL));
+        self.end_rich_colour();
+        let front = front.map_or(WHITE, |digit| digit.wrapping_shl(FOREGROUND_SHIFT));
+        let back = back.map_or(0, |digit| {
+            digit.wrapping_shl(BACKGROUND_SHIFT) | HAS_BACKGROUND
+        });
+        self.state = (self.state & !(FOREGROUND | BACKGROUND | HAS_BACKGROUND)) | front | back;
+        self.skip(TERMINAL_MARK);
+        true
+    }
+
+    /// Makes text white that a `^xrgb` gave its colour.
+    const fn end_rich_colour(&mut self) {
+        if self.state & RICH != 0 {
+            self.state = WHITE | (self.state & !(RICH_COLOUR | RICH));
+        }
     }
 
     /// Text in another encoding up to `` `= ``, `of` making UTF-8 of a byte of it.
@@ -165,13 +257,11 @@ impl Reader<'_> {
             }
             // FTE gives the room that it counts in glyphs as bytes, and a glyph has four.
             let room = self.room.wrapping_shr(2);
-            let (read, glyphs) = characters(
-                &text,
-                room,
-                Encoding::Utf8Forced,
-                self.ampersands,
-                self.escapes,
-            );
+            let style = Style {
+                encoding: Encoding::Utf8Forced,
+                ..self.style
+            };
+            let (read, glyphs) = characters(&text, room, self.state, style);
             self.room = self.room.saturating_sub(glyphs);
             self.out.extend(read);
             if self.rest.starts_with(b"`=") {
@@ -192,17 +282,18 @@ impl Reader<'_> {
         let code = match self.encoding {
             Encoding::Quake => match byte {
                 b'\n' | b'\r' | b'\t' | 0x0b | b' '..=b'~' => code,
-                0xa0.. => code & LOW_BITS,
+                0xa0.. => return self.push(code & LOW_BITS, self.state | SECOND_SET),
                 _ => code | QUAKE,
             },
             Encoding::Latin | Encoding::Utf8 | Encoding::Utf8Forced => code,
         };
-        self.push(code, Seen::Shown)
+        self.push(code, self.state)
     }
 
     fn read(&mut self) -> Result<(), Full> {
-        // Where the `[` of the link that is open is.
-        let mut link: Option<usize> = None;
+        // Where the `[` of the link that is open is, and how the text before it is drawn.
+        let mut link: Option<(usize, u32)> = None;
+        let mut kept: Vec<u32> = Vec::new();
         while !self.rest.is_empty() {
             let first = self.at(0);
             if first & HIGH_BIT != 0 {
@@ -218,7 +309,7 @@ impl Reader<'_> {
                     }
                 }
             }
-            let marks = self.ampersands == Ampersands::Marks;
+            let marks = self.style.ampersands == Ampersands::Marks;
             match (first, self.at(1)) {
                 (b'=', b'`') if marks && self.rest.starts_with(b"=`k8:") => {
                     self.skip(b"=`k8:".len());
@@ -228,26 +319,75 @@ impl Reader<'_> {
                     self.skip(b"^`u8:".len());
                     self.part(|byte| vec![byte]);
                 }
-                // Colours, and `b`link, `d`efault, the other set of characters, `h`alf
-                // transparent, and `s`ave and `r`estore of them all.
-                (b'^', b'0'..=b'9' | b'b' | b'd' | b'm' | b'a' | b'h' | b's' | b'r') => {
+                (b'^', digit @ b'0'..=b'9') => {
+                    self.end_rich_colour();
+                    let colour = QUAKE3_COLOURS.get(usize::from(digit.wrapping_sub(b'0')));
+                    self.state =
+                        colour.copied().unwrap_or(WHITE) | (self.state & !(WHITE | HALF_ALPHA));
                     self.skip(2);
                 }
-                (b'&', b'r') if marks => self.skip(2),
-                (b'^', b'&') if self.has_terminal_colours() => self.skip(TERMINAL_MARK),
-                (b'^', b'x') => {
-                    self.skip(if self.has_rich_colour() { RICH_MARK } else { 2 });
+                (b'^', b'b') => {
+                    self.state ^= BLINK;
+                    self.skip(2);
                 }
-                (b'&', b'c') if marks && self.has_rich_colour() => self.skip(RICH_MARK),
+                (b'^', b'd') => {
+                    self.state = if link.is_some() { RED } else { self.start };
+                    self.skip(2);
+                }
+                (b'^', b'm' | b'a') => {
+                    self.state ^= SECOND_SET;
+                    self.skip(2);
+                }
+                (b'^', b'h') => {
+                    self.state ^= HALF_ALPHA;
+                    self.skip(2);
+                }
+                (b'^', b's') => {
+                    if kept.len() < MOST_KEPT {
+                        kept.push(self.state);
+                    }
+                    self.skip(2);
+                }
+                (b'^', b'r') => {
+                    self.state = kept.pop().unwrap_or(self.state);
+                    self.skip(2);
+                }
+                (b'&', b'r') if marks => {
+                    self.state = WHITE | (self.state & !(RICH_COLOUR | RICH));
+                    self.skip(2);
+                }
+                (b'^', b'&') => {
+                    if !self.takes_terminal_colours() {
+                        self.plain()?;
+                    }
+                }
+                (b'^', b'x') => {
+                    if !self.takes_rich_colour() {
+                        self.skip(2);
+                    }
+                }
+                (b'&', b'c') if marks => {
+                    if !self.takes_rich_colour() {
+                        self.plain()?;
+                    }
+                }
                 (b'^', b'[') if link.is_none() => {
-                    link = Some(self.out.len());
-                    self.push(u32::from(b'['), Seen::Shown)?;
+                    let before = self.state;
+                    link = Some((self.out.len(), before));
+                    self.push(u32::from(b'['), 0)?;
+                    self.state = RED;
+                    if before & RICH == 0 {
+                        self.state |= before & (HAS_BACKGROUND | HALF_ALPHA | BACKGROUND);
+                    }
                     self.skip(2);
                 }
                 (b'^', b']') => {
-                    self.push(u32::from(b']'), Seen::Shown)?;
-                    if let Some(start) = link.take() {
+                    if let Some((start, before)) = link.take() {
+                        self.push(u32::from(b']'), LINK | HIDDEN)?;
                         hide(&mut self.out, start);
+                        self.state = before;
+                    } else {
+                        self.push(u32::from(b']'), LINK)?;
                     }
                     self.skip(2);
                 }
@@ -255,7 +395,7 @@ impl Reader<'_> {
                     let code = (2..CODE_MARK).fold(0, |code: u32, n| {
                         code.wrapping_shl(DIGIT_BITS) | loose_digit(self.at(n))
                     });
-                    self.push(code & CHAR_MASK, Seen::Shown)?;
+                    self.push(code & CHAR_MASK, self.state)?;
                     self.skip(CODE_MARK);
                 }
                 (b'^', b'{') => {
@@ -298,13 +438,13 @@ fn hide(line: &mut [Character], start: usize) {
     let Some([bracket, rest @ ..]) = line.get_mut(start..) else {
         return;
     };
-    bracket.seen = Seen::Hidden;
+    bracket.flags |= LINK | HIDDEN;
     let shown = rest
         .iter()
         .position(|character| character.code == u32::from(b'\\'))
         .unwrap_or_else(|| rest.len().saturating_sub(1));
     for character in rest.get_mut(shown..).unwrap_or_default() {
-        character.seen = Seen::Hidden;
+        character.flags |= HIDDEN;
     }
 }
 
@@ -350,13 +490,17 @@ fn koi8(byte: u8) -> u32 {
 mod tests {
     use qs_bytes::unicode::Encoding;
 
-    use super::{Ampersands, Escapes, shown_text};
+    use super::{Ampersands, Escapes, Style, shown_text};
 
     // spec FTEBI-3.4: a character past 16 bits takes the room of two
     #[test]
     fn a_character_past_16_bits_is_two_glyphs() {
-        let shown =
-            |text: &[u8]| shown_text(text, 4, Encoding::Utf8, Ampersands::Marks, Escapes::None);
+        let style = Style {
+            encoding: Encoding::Utf8,
+            ampersands: Ampersands::Marks,
+            escapes: Escapes::None,
+        };
+        let shown = |text: &[u8]| shown_text(text, 4, style);
         assert_eq!(shown(b"abcd"), b"abc");
         assert_eq!(shown(b"^{1f600}ab"), "\u{1f600}a".as_bytes());
         assert_eq!(shown(b"^{ffff}ab"), "\u{ffff}ab".as_bytes());

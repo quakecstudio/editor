@@ -11,7 +11,7 @@ use qc_builtins::{BaseBuiltins, EngineState};
 use qc_progs::Game;
 use qs_bsp::{Bsp, BspVersion, Submodel};
 
-use crate::clients::Clients;
+use crate::clients::{Clients, Watched};
 use crate::collision::Collision;
 use crate::debug::Debugger;
 use crate::messages::{FteLevel, ServerMessages, Vis};
@@ -23,6 +23,7 @@ use crate::rerelease::BuiltinTable;
 use crate::world::Tracer;
 
 mod call;
+mod serving;
 
 pub(crate) use call::{FL_ONGROUND, ServerCall, Vm, field_slot};
 
@@ -61,8 +62,8 @@ pub struct Server {
     pub(crate) qc_time: std::time::Duration,
     /// Whether the server is paused, `sv.paused` (PHYS-11.8).
     pub(crate) paused: bool,
-    /// The PVS of the client `checkclient` chose last, id's `checkpvs`.
-    pub(crate) checkpvs: Vec<u8>,
+    /// What the client that `checkclient` chose last sees.
+    pub(crate) watched: Watched,
     /// Reads a model file of the game.
     pub(crate) files: ModelFiles,
     /// What the host's console printed since it was taken, `Con_Printf` (PHYS-13).
@@ -108,7 +109,7 @@ impl Server {
             profile: Vec::new(),
             qc_time: std::time::Duration::ZERO,
             paused: false,
-            checkpvs: Vec::new(),
+            watched: Watched::default(),
             files,
             console_out: Vec::new(),
             loaded: false,
@@ -184,7 +185,7 @@ impl Server {
             }
             Game::Quake | Game::Hexen2 => {}
         }
-        self.checkpvs.clear();
+        self.watched = Watched::default();
         let bounds = &mut self.builtins.engine_mut().model_bounds;
         bounds.retain(|(key, _)| *key != world && Submodel::parse(key).is_none());
         bounds.extend(brush_model_bounds(name, bsp));

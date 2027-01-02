@@ -3118,6 +3118,7 @@ mod files;
 mod fte_clients;
 mod fte_effects;
 mod fte_entities;
+mod fte_infos;
 mod fte_map;
 mod fte_messages;
 mod fte_physics;

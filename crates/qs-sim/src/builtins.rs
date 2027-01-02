@@ -34,10 +34,10 @@ use qs_mdl::mdl::{IdLimits, MdlRules};
 use qs_mdl::{Mdl, Sprite};
 use qs_units::{Axis, Vec3};
 
-use crate::clients::{ClientId, SlotKind};
-use crate::collision::MoveKind;
+use crate::clients::{ClientId, SlotKind, Watched};
+use crate::collision::{MoveFlags, MoveKind};
 use crate::messages::hexen2::{ChannelSound, Particles};
-use crate::messages::{BIT_MASK, BYTE_SHIFT, WRITE_BYTE, WRITE_ENTITY};
+use crate::messages::{WRITE_BYTE, WRITE_ENTITY};
 use crate::protocol::EntAlpha;
 use crate::protocol::{SVC_CENTERPRINT, SVC_PRINT};
 use crate::rerelease::{BuiltinTable, RRE_NUM_BUILTINS};
@@ -698,6 +698,9 @@ impl FteHost for Server {
     ) -> Option<Result<(), RunError>> {
         let mut call = ServerCall::in_builtin(context, self);
         call.map_builtin(function)
+            .or_else(|| call.slot_builtin(function))
+            .or_else(|| call.info_builtin(function))
+            .or_else(|| call.serving_builtin(function))
             .or_else(|| call.fte_message(function))
     }
 
@@ -760,22 +763,12 @@ impl ServerCall<'_, '_, '_> {
         if self.is_free(chosen) || self.float(chosen, "health") <= 0.0 {
             return self.set_return_entity(0);
         }
-        // "if current entity can't possibly see the check entity, return 0": the leaf at
-        // self's eye, numbered from the first after leaf 0, must be in the stored PVS.
-        let me = self.self_edict();
-        let view = self.eye(me);
-        let visible = self
-            .server
-            .messages
-            .vis
-            .point_in_leaf(view)
-            .and_then(|leaf| leaf.checked_sub(1))
-            .is_some_and(|l| {
-                self.server
-                    .checkpvs
-                    .get(l >> BYTE_SHIFT)
-                    .is_some_and(|byte| byte & (1 << (l & BIT_MASK)) != 0)
-            });
+        // "if current entity can't possibly see the check entity, return 0"
+        let view = self.eye(self.self_edict());
+        let watched = &self.server.watched;
+        // FTEBI-33.1: FTE's sees only so far.
+        let visible = watched.sees(&self.server.messages.vis, view)
+            && (!self.is_ftes() || watched.is_near(view));
         self.set_return_entity(if visible { chosen } else { 0 })
     }
 
@@ -788,8 +781,10 @@ impl ServerCall<'_, '_, '_> {
     )]
     fn aim(&mut self) -> Result<(), RunError> {
         let ent = self.vm.parm_edict(PARM0)?;
+        let is_fte = self.is_ftes();
+        // FTE has one `aim` for every game.
         let hexen2 = match self.game() {
-            Game::Hexen2 => true,
+            Game::Hexen2 => !is_fte,
             Game::Quake | Game::QuakeWorld => false,
         };
         // H2-14.8: Hexen II shoots from its second argument.
@@ -799,12 +794,19 @@ impl ServerCall<'_, '_, '_> {
             self.vector(ent, "origin")
         };
         let mut start = shot;
-        start[Axis::Z] += AIM_EYE;
+        start[Axis::Z] += if is_fte {
+            self.vector(ent, "view_ofs").z()
+        } else {
+            AIM_EYE
+        };
         let forward = self.global_vector("v_forward");
+        if is_fte && self.allowed_aim(ent) >= 1.0 {
+            return self.set_return_vector(forward);
+        }
         // QW-3.9: QuakeWorld's "noaim option", a client below slot 32 whose userinfo's `noaim`
         // is above 0, `if (i>0 && i<MAX_CLIENTS)`, aims straight ahead.
         if match self.game() {
-            Game::QuakeWorld => ent < QW_LIMIT_MAX_CLIENTS,
+            Game::QuakeWorld => !is_fte && ent < QW_LIMIT_MAX_CLIENTS,
             Game::Quake | Game::Hexen2 => false,
         } && let Some(slot) = ent.checked_sub(1)
         {
@@ -828,8 +830,7 @@ impl ServerCall<'_, '_, '_> {
         let aimed = if hexen2 { H2_DAMAGE_YES } else { DAMAGE_AIM };
         let team = self.float(ent, "team");
         let line = (start, POINT, POINT, end);
-        let trace = self.hull_cleared(ent, |call| call.trace(line, MoveKind::Normal, ent))?;
-        if let Some(hit) = trace.ent
+        if let Some(hit) = self.aimed_at(ent, line)?
             && self.float(hit, "takedamage") == aimed
             && (!teamplay || team <= 0.0 || team != self.float(hit, "team"))
         {
@@ -863,8 +864,7 @@ impl ServerCall<'_, '_, '_> {
                 continue;
             }
             let line = (start, POINT, POINT, end);
-            let trace = self.hull_cleared(ent, |call| call.trace(line, MoveKind::Normal, ent))?;
-            if trace.ent == Some(check) {
+            if self.aimed_at(ent, line)? == Some(check) {
                 bestdist = dist;
                 bestent = Some(check);
             }
@@ -887,6 +887,19 @@ impl ServerCall<'_, '_, '_> {
         end[Axis::Z] = dir.z();
         let (end, _) = end.normalize();
         self.set_return_vector(end)
+    }
+
+    /// What a shot of `ent`'s along `line` hits.
+    fn aimed_at(
+        &mut self,
+        ent: usize,
+        line: (Vec3, Vec3, Vec3, Vec3),
+    ) -> Result<Option<usize>, RunError> {
+        if self.is_ftes() {
+            return Ok(self.world_move(line, MoveFlags::NORMAL, ent)?.trace.ent);
+        }
+        let trace = self.hull_cleared(ent, |call| call.trace(line, MoveKind::Normal, ent))?;
+        Ok(trace.ent)
     }
 
     /// `PF_newcheckclient` (WORLD-8.7): from after `check`, the next client edict that is not
@@ -922,10 +935,10 @@ impl ServerCall<'_, '_, '_> {
         // A point in no leaf, where id stops the engine, or a PVS that does not read, sees
         // nothing.
         let vis = &self.server.messages.vis;
-        self.server.checkpvs = vis
-            .point_in_leaf(org)
-            .and_then(|leaf| vis.leaf_row(leaf))
-            .unwrap_or_default();
+        let leaves = vis.point_in_leaf(org).and_then(|leaf| vis.leaf_row(leaf));
+        // FTEBI-33.1: with `sv_nopvs` the map is not asked.
+        let is_asked = !self.is_ftes() || !self.is_on("sv_nopvs");
+        self.server.watched = Watched::new(org, is_asked.then(|| leaves.unwrap_or_default()));
         i
     }
 

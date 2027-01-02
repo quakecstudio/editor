@@ -234,7 +234,7 @@ impl ServerCall<'_, '_, '_> {
             Some(number) => {
                 let warning = format!("WARNING: SV_ModelIndex: model {name} not precached\n");
                 self.con_dprintf(warning.as_bytes())?;
-                self.tell_all_of(Subject::Model(number));
+                self.tell_all_of(&Subject::Model(number));
                 number
             }
             None => {
@@ -255,7 +255,7 @@ impl ServerCall<'_, '_, '_> {
                 Precache::Sound => ("sound", Subject::Sound(number)),
                 Precache::Model => ("model", Subject::Model(number)),
             };
-            self.tell_all_of(subject);
+            self.tell_all_of(&subject);
             self.con_dprintf(format!("Delayed {what} precache: {name}\n").as_bytes())?;
         }
         Ok(number)
@@ -346,7 +346,7 @@ impl ServerCall<'_, '_, '_> {
         }
         effects.push(name.to_vec());
         if self.server.builtins.engine().server_active {
-            self.tell_all_of(Subject::Effect(number));
+            self.tell_all_of(&Subject::Effect(number));
             self.con_dprintf(&[b"Delayed particle precache: ", name, b"\n"].concat())?;
         }
         Ok(Some(number))

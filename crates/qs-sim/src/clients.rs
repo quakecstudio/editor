@@ -22,7 +22,10 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
+pub(crate) use self::info::Tell;
 pub(crate) use self::parms::{ClientParms, NUM_SPAWN_PARMS};
+pub(crate) use self::slots::Watched;
+pub(crate) use self::userinfo::{NameChanges, is_large};
 use crate::builtins::PARM0;
 use crate::messages::hexen2::{ClientDatagram, EntityFrames, SentView};
 use crate::messages::{FteClient, Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Overflow};
@@ -458,6 +461,40 @@ impl ClientSlot {
         }
     }
 
+    /// `userid`: the server's count of the clients when this one connected.
+    pub(crate) fn userid(&self) -> i32 {
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) => client.userid,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => self.fte.userid,
+        }
+    }
+
+    /// How many hundredths it has of the file that it downloads.
+    pub(crate) fn percent_downloaded(&self) -> Option<usize> {
+        const PERCENT: usize = 100;
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) => {
+                let download = client.download.as_ref()?;
+                let done = download.count.saturating_mul(PERCENT);
+                Some(done.checked_div(download.file.len()).unwrap_or(0))
+            }
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }
+    }
+
+    /// The buttons that it holds.
+    pub(crate) fn held_buttons(&self) -> u8 {
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) => client.oldbuttons,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => self.cmd.buttons,
+        }
+    }
+
+    /// Whether it is a person's client that has connected, which FTE tells of every change.
+    pub(crate) fn is_told(&self) -> bool {
+        self.kind == SlotKind::Local && self.is_in_use()
+    }
+
     /// Whether it has reliable messages that wait for room, `num_backbuf>0`. Only QuakeWorld keeps
     /// any back.
     pub(crate) fn is_backed_up(&self) -> bool {
@@ -739,6 +776,9 @@ impl ServerCall<'_, '_, '_> {
             name: UNCONNECTED.to_vec(),
             ..ClientSlot::default()
         };
+        if self.is_ftes() {
+            self.connect_fte_client(id, &parms)?;
+        }
         // NET-2.2: the serverinfo, sent at the end of the frame the stage ran in.
         self.send_serverinfo(id);
         self.flush_signon(id);
@@ -839,24 +879,36 @@ impl ServerCall<'_, '_, '_> {
             self.run(disconnect)?;
             self.set_global("self", saved);
         }
+        let mut name = Vec::new();
         if let Some(slot) = self.server.clients.get_mut(id) {
             if let Some(flags) = slot.quake_mut() {
                 flags.active = false;
             }
-            slot.name.clear();
+            name = core::mem::take(&mut slot.name);
             slot.old_frags = DROPPED_FRAGS;
             // `NET_Close`: what the connection sent and the server has not read goes with it.
             slot.commands.clear();
         }
-        // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
-        match self.game() {
-            Game::Hexen2 => {
-                self.vm
-                    .machine()
-                    .edicts_mut()
-                    .clear_edict(EdictNumber::new(id.edict()));
+        let is_cleared = if self.is_ftes() {
+            self.con_printf(&Role::Player.removed(&name))?;
+            self.set_float(id.edict(), "frags", 0.0);
+            let info = self.server.builtins.engine_mut().cvars.info_mut();
+            info.clear_user(id.info_slot());
+            // `if (progstype == PROG_NQ) ED_Clear(svprogfuncs, cl->edict);`
+            match self.game() {
+                Game::Quake => true,
+                Game::Hexen2 | Game::QuakeWorld => false,
             }
-            Game::Quake | Game::QuakeWorld => {}
+        } else {
+            // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
+            match self.game() {
+                Game::Hexen2 => true,
+                Game::Quake | Game::QuakeWorld => false,
+            }
+        };
+        if is_cleared {
+            let edicts = self.vm.machine().edicts_mut();
+            edicts.clear_edict(EdictNumber::new(id.edict()));
         }
         if let Some(active) = self
             .server
@@ -955,6 +1007,9 @@ impl ServerCall<'_, '_, '_> {
 
 pub(crate) mod connection;
 mod entering;
+mod info;
 mod parms;
+mod slots;
 #[cfg(test)]
 mod tests;
+mod userinfo;
