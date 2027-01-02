@@ -676,6 +676,47 @@ fn a_player_climbs_a_ladder() {
     assert_eq!(climbs("setorigin(self, '20 0 100');", 200.0), 0.0);
 }
 
+// spec FTEBI-21.53: a player that commands move climbs a ladder in front of it
+#[test]
+fn a_command_climbs_a_ladder() {
+    let climbs = |x: u8| {
+        // What commands move meets only the ladders that are entities.
+        let put = format!(
+            "local entity e = spawn(); e.solid = 20; setsize(e, '-8 -64 -200', '8 64 200'); \
+             setorigin(e, '{x} 0 100'); setorigin(self, '{x} 0 100');"
+        );
+        let spec = Spec {
+            put: &put,
+            settings: &[("sv_nqplayerphysics", "0"), ("sv_gravity", "0")],
+            ..Spec::default()
+        };
+        let cmd = UserCmd {
+            up: 200.0,
+            ..UserCmd::default()
+        };
+        moved(&mut spec.on(&ladder()), cmd, 3, TIC).vector(P, "velocity")[2]
+    };
+    let up = climbs(70);
+    assert!(up > 100.0, "{up}");
+    assert_eq!(climbs(20), 0.0);
+}
+
+// spec FTEBI-21.49: a command takes its player through a portal
+#[test]
+fn a_command_goes_through_a_portal() {
+    let spec = Spec {
+        put: "local entity e = spawn(); e.solid = 21; e.camera_transform = far; \
+              setsize(e, '-4 -64 -64', '4 64 64'); setorigin(e, '60 0 50'); \
+              setorigin(self, '30 0 50'); self.velocity = '400 0 0';",
+        more: &portal(""),
+        settings: &[("sv_nqplayerphysics", "0"), ("sv_gravity", "0")],
+        ..Spec::default()
+    };
+    let place = moved(&mut spec.on(&ledge()), UserCmd::default(), 1, TIC).vector(P, "origin");
+    // 10 of the 20 are before the portal.
+    assert!((place[0] - 210.0).abs() < 1.0, "{place:?}");
+}
+
 // spec FTEBI-21.35: the other bits of `pmove_flags` are the program's
 #[test]
 fn a_ladder_is_one_bit() {
@@ -687,7 +728,11 @@ fn a_ladder_is_one_bit() {
                    void() PlayerPostThink = { self.frags = self.pmove_flags; };",
             ..Spec::default()
         };
-        after_a_frame(spec, &ladder(), UserCmd::default(), "frags")
+        let run = &mut spec.on(&ladder());
+        let after = |count| moved(run, UserCmd::default(), count, TIC).float(P, "frags");
+        let each = [1, 1].map(after);
+        assert_eq!(each[0], each[1], "{put}");
+        each[0]
     };
     assert_eq!(flags("setorigin(self, '70 0 100');", 6), 6.0);
     assert_eq!(flags("setorigin(self, '20 0 100');", 6), 4.0);

@@ -9,7 +9,6 @@
 //! What a player's move goes by: the numbers of the level (QW-10.1), and the rules and the settings
 //! that only FTEQW has (PRULE-2.26, PRULE-2.27).
 
-use qc_progs::GameProfile;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 use super::HALF;
@@ -54,16 +53,6 @@ pub enum MoveRules {
     QuakeWorld,
     /// FTEQW's `PM_PlayerMove`.
     Fteqw,
-}
-
-impl From<GameProfile> for MoveRules {
-    fn from(profile: GameProfile) -> Self {
-        if profile.runs_fte_vm() {
-            Self::Fteqw
-        } else {
-            Self::QuakeWorld
-        }
-    }
 }
 
 /// The settings of a player's move that only FTEQW has (PRULE-2.27). The default is how QuakeWorld

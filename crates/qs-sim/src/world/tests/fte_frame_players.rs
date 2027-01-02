@@ -3,12 +3,14 @@
 //! The players that a frame moves under FTEQW, as Quake moves its own (FTEBI-21.37, FTEBI-21.38).
 
 use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
+use qc_vm::convert::float_to_int;
 use qs_bsp::ClipNode;
 
 use super::fte_players::Spec;
 use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::{P, ledge, ledge_over, moved};
 use crate::clients::ClientId;
+use crate::collision::CONTENTS_WATER;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, plane};
 use crate::pmove::MoveCmd;
 use crate::world::Signon;
@@ -179,6 +181,113 @@ fn a_walking_player_goes_down_a_step() {
     assert_eq!(falls(16.0, "0"), 0.0);
     assert_eq!(falls(16.0, "1"), 16.0);
     assert_eq!(falls(18.5, "1"), 0.0);
+}
+
+// spec FTEBI-21.37: a player goes down a step only from the ground, when it does not rise, and when
+// it is not in the water to its waist
+#[test]
+fn a_player_in_the_air_goes_down_no_step() {
+    /// What a step down to 18 below is, within a hundredth.
+    const PIT: f32 = 18.01;
+    let falls = |map: &MapSpec, velocity: &str, on_ground: bool| {
+        let put = format!("setorigin(self, '110 0 24'); self.velocity = '{velocity}';");
+        let spec = Spec {
+            put: &put,
+            settings: &[
+                ("sv_gameplayfix_stepdown", "1"),
+                ("sv_gravity", "0"),
+                ("sv_friction", "0"),
+                ("sv_waterfriction", "0"),
+            ],
+            ..Spec::default()
+        };
+        let run = &mut spec.on(map);
+        run.world
+            .set_float_field(P, "flags", if on_ground { 512.0 } else { 0.0 });
+        let world = moved(run, UserCmd::default(), 1, TIC);
+        let stands = float_to_int(world.float(P, "flags")) & 512 != 0;
+        ((24.0 - world.vector(P, "origin")[2]).round(), stands)
+    };
+    let dry = ledge_over(PIT);
+    assert_eq!(falls(&dry, "300 0 0", true), (18.0, true));
+    assert_eq!(falls(&dry, "300 0 0", false), (0.0, false));
+    assert_eq!(falls(&dry, "300 0 20", true), (-1.0, false));
+    let mut wet = ledge_over(PIT);
+    wet.leafs[1] = CONTENTS_WATER;
+    let (sinks, stands) = falls(&wet, "300 0 0", true);
+    assert!(sinks < 10.0 && !stands, "{sinks}");
+    // What is down there is too steep to stand on.
+    let mut steep = ledge_over(PIT);
+    steep.planes[5] = plane([0.8, 0.0, 0.6], 116.0 * 0.8 + 10.0 * 0.6, 3);
+    assert_eq!(falls(&steep, "300 0 0", true), (0.0, false));
+}
+
+/// A floor at 0 with a step of 16 up at x 100, and a wall at `wall` for the middle of a player.
+fn stair_to_a_wall(wall: f32) -> MapSpec {
+    let mut spec = stair(16.0);
+    spec.planes.push(plane([1.0, 0.0, 0.0], wall, 0));
+    spec.clipnodes[0].children[0] = 3;
+    spec.clipnodes.push(ClipNode {
+        planenum: 6,
+        children: [CONTENTS_SOLID, 2],
+    });
+    spec
+}
+
+/// The player that runs at `velocity` from the ground at x `from` for a frame, without friction on
+/// the ground or a pull down: where it is, how fast it goes, and whether it stands.
+fn runs(
+    map: &MapSpec,
+    (from, velocity): (&str, &str),
+    settings: &[(&str, &str)],
+) -> ([f32; 3], [f32; 3], bool) {
+    let put = format!("setorigin(self, '{from} 0 24'); self.velocity = '{velocity}';");
+    let still = [("sv_gravity", "0"), ("sv_friction", "0")];
+    let spec = Spec {
+        put: &put,
+        settings: &[&still, settings].concat(),
+        ..Spec::default()
+    };
+    let run = &mut spec.on(map);
+    run.world.set_float_field(P, "flags", 512.0);
+    let world = moved(run, UserCmd::default(), 1, TIC);
+    let stands = float_to_int(world.float(P, "flags")) & 512 != 0;
+    (
+        world.vector(P, "origin"),
+        world.vector(P, "velocity"),
+        stands,
+    )
+}
+
+// spec FTEBI-21.37: a player that gets no further from the height of a step stays where it slid to,
+// and one that does stands on the step, slowed by a wall that it looks at
+#[test]
+fn a_wall_behind_a_step_slows_a_player() {
+    let run = ("80", "300 100 0");
+    let (place, speed, stands) = runs(&stair(100.0), run, &[]);
+    assert!(place[0] < 84.1 && place[2] < 24.1 && !stands, "{place:?}");
+    assert!((speed[1] - 100.0).abs() < 0.1, "{speed:?}");
+
+    let map = stair_to_a_wall(88.0);
+    let (place, speed, stands) = runs(&map, run, &[]);
+    assert!(place[0] > 87.0 && place[2] > 39.9 && stands, "{place:?}");
+    // It looks straight at the wall.
+    assert!((speed[1] - 50.0).abs() < 0.1, "{speed:?}");
+    let (_, speed, _) = runs(&map, run, &[("sv_wallfriction", "0")]);
+    assert!((speed[1] - 100.0).abs() < 0.1, "{speed:?}");
+}
+
+// spec FTEBI-21.37: a player that goes slower than a thirty-second of a unit a second goes up no
+// step
+#[test]
+fn a_player_that_hardly_moves_goes_up_no_step() {
+    let goes_up = |velocity: &str| {
+        let (place, _, _) = runs(&stair(16.0), ("83.9995", velocity), &[]);
+        place[2] > 30.0
+    };
+    assert!(!goes_up("0.02 0 0"));
+    assert!(goes_up("0.03125 0 0"));
+    assert!(goes_up("0.02 0.03125 0"));
 }
 
 // spec FTEBI-21.38: a command turns where the player looks, unless the program has

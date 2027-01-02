@@ -533,7 +533,7 @@ fn a_model_leans_off_its_wall() {
 // spec FTEBI-21.53: with `pm_autobunny` the program sees the button come up
 #[test]
 fn a_move_leaves_its_jump() {
-    let left = |settings: &[(&str, &str)], waterjumptime, oldbuttons| {
+    let left_by = |settings: &[(&str, &str)], waterjumptime, oldbuttons, flags| {
         let mut run = entered(Spec {
             settings,
             ..Spec::default()
@@ -541,7 +541,7 @@ fn a_move_leaves_its_jump() {
         with_call(&mut run, |call| {
             call.server.builtins.engine_mut().clock = 10.0;
             call.set_float(P, "teleport_time", 3.0);
-            call.set_flags(P, 0);
+            call.set_flags(P, flags);
             let moved = Moved {
                 waterjumptime,
                 oldbuttons,
@@ -552,11 +552,14 @@ fn a_move_leaves_its_jump() {
             (call.float(P, "teleport_time"), is_up)
         })
     };
+    let left = |settings, jump, buttons| left_by(settings, jump, buttons, 0);
     assert_eq!(left(&[], 0.0, BUTTON_JUMP), (3.0, false));
     assert_eq!(left(&[], 1.5, 0), (11.5, false));
     let bunny = [("pm_autobunny", "1")];
     assert_eq!(left(&bunny, 0.0, BUTTON_JUMP), (3.0, true));
     assert_eq!(left(&bunny, 0.0, 0), (3.0, false));
+    let was_up = left_by(&bunny, 0.0, BUTTON_JUMP, FL_JUMP_RELEASED);
+    assert_eq!(was_up, (3.0, true));
     in_quakeworld("", &[], |call| {
         call.set_float(P, "teleport_time", 3.0);
         let moved = at_rest(call);
@@ -564,6 +567,26 @@ fn a_move_leaves_its_jump() {
             .unwrap();
         assert_eq!(call.float(P, "teleport_time"), 0.0);
     });
+}
+
+// spec FTEBI-21.44: a player that jumps out of the water has the flag for it before the program
+// thinks
+#[test]
+fn a_program_is_told_of_a_jump_out_of_the_water() {
+    for before in [0, FL_WATERJUMP] {
+        let mut run = entered(Spec {
+            pre: "self.frags = self.flags;",
+            ..Spec::default()
+        });
+        with_call(&mut run, |call| {
+            call.server.builtins.engine_mut().clock = 10.0;
+            call.set_float(P, "teleport_time", 12.0);
+            call.set_flags(P, before);
+            call.before_move(P).unwrap();
+            let seen = float_to_int(call.float(P, "frags"));
+            assert_eq!(seen & FL_WATERJUMP, FL_WATERJUMP, "{before}");
+        });
+    }
 }
 
 // spec FTEBI-21.48: the last place that was free is that of `oldorigin`, for a program of Quake's
@@ -595,7 +618,8 @@ fn touches(
     things: &[usize],
     touched: &mut BTreeSet<usize>,
 ) -> f32 {
-    for (ent, function) in [(P, &b"mine"[..]), (P + 1, b"its")] {
+    let own = (P, &b"mine"[..]);
+    for (ent, function) in things.iter().map(|ent| (*ent, &b"its"[..])).chain([own]) {
         let touch = call.function_named(function);
         call.set_entity_raw(ent, "touch", touch);
         call.set_progs_field(ent, "touches", Slot::ZERO);
@@ -652,6 +676,23 @@ fn what_a_move_met_is_touched() {
     assert_eq!(after(goes, &[THING], &[]).2[1], 0.0);
 }
 
+// spec FTEBI-21.44: what a touch does to the speed of the player lasts to the next touch
+#[test]
+fn a_touch_has_the_speed_that_another_left() {
+    let more = touching("other.velocity = '7 0 0';");
+    let mut run = entered(Spec {
+        more: &more,
+        put: "self.owner = spawn2(); self.owner = spawn2();",
+        ..Spec::default()
+    });
+    with_call(&mut run, |call| {
+        let things = [P + 1, P + 2];
+        assert_eq!(touches(call, &things, &mut BTreeSet::new()), 7.0);
+        let met_at = things.map(|ent| call.progs_float(ent, "frags"));
+        assert_eq!(met_at, [400.0, 7.0]);
+    });
+}
+
 // spec FTEBI-21.44: a program of QuakeWorld's has the speed at the end of the move
 #[test]
 fn a_quakeworld_touch_has_the_speed_after() {
@@ -675,7 +716,7 @@ fn a_player_pushes_another() {
         });
         with_call(&mut run, |call| {
             call.set_vector(P, "origin", Vec3::new(20.0, 0.0, 0.0));
-            call.set_vector(P, "velocity", Vec3::new(1.0, 0.0, 0.0));
+            call.set_vector(P, "velocity", Vec3::new(1.0, -1.0, 0.0));
             // What goes at the player need not be one, but what is pushed must be.
             let from = P + 1;
             call.set_vector(from, "origin", Vec3::new(20.0, -30.0, 0.0));
@@ -685,8 +726,8 @@ fn a_player_pushes_another() {
             call.vector(other, "velocity").get()
         })
     };
-    assert_eq!(pushed("100", P), [1.0, 80.0, 0.0]);
-    assert_eq!(pushed("0", P), [1.0, 0.0, 0.0]);
+    assert_eq!(pushed("100", P), [1.0, 79.0, 0.0]);
+    assert_eq!(pushed("0", P), [1.0, -1.0, 0.0]);
     assert_eq!(pushed("100", P + 1), [300.0, 400.0, 0.0]);
 }
 

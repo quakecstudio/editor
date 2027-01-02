@@ -17,6 +17,7 @@ use super::{
 };
 use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, HULL1};
 use crate::fixtures::{MapSpec, bsp, node, plane};
+use crate::pmove::{EdgeLook, WallJump};
 
 mod fteqw;
 
@@ -678,12 +679,135 @@ fn a_player_slides_down_a_slope_by_a_setting() {
             },
             |pm| {
                 pm.player_move().unwrap();
+                assert!(!pm.on_ladder, "no map of Quake's has a ladder");
                 pm.origin.x()
             },
         )
     };
     assert_eq!(goes(false), 0.0);
     assert!(goes(true) > 0.1, "{}", goes(true));
+}
+
+// spec PRULE-2.27: which setting is which, and what each is when it is empty
+#[test]
+fn each_setting_is_read_by_its_name() {
+    let only = |name: &'static str, value: f32| {
+        let read = move |asked: &str| (asked == name).then_some(value);
+        (
+            MoveSettings::of_level(read),
+            MoveSettings::default().with(read),
+        )
+    };
+    let usual = MoveSettings::default();
+    assert_eq!(only("pm_other", 1.0), (usual, usual));
+    // The level has these, and each command reads them again.
+    for (name, wanted) in [
+        (
+            "pm_watersinkspeed",
+            MoveSettings {
+                sink_speed: 7.0,
+                ..usual
+            },
+        ),
+        (
+            "pm_flyfriction",
+            MoveSettings {
+                fly_friction: 7.0,
+                ..usual
+            },
+        ),
+        (
+            "pm_edgefriction",
+            MoveSettings {
+                edge_friction: 7.0,
+                edge_look: EdgeLook::Line,
+                ..usual
+            },
+        ),
+    ] {
+        assert_eq!(only(name, 7.0), (wanted, wanted), "{name}");
+    }
+    let steps = MoveSettings {
+        step_height: 7.0,
+        ..usual
+    };
+    assert_eq!(only("pm_stepheight", 7.5), (steps, usual));
+    // The level has none of these.
+    for (name, wanted) in [
+        (
+            "pm_bunnyspeedcap",
+            MoveSettings {
+                bunny_speed_cap: 3.0,
+                ..usual
+            },
+        ),
+        (
+            "pm_ktjump",
+            MoveSettings {
+                kt_jump: 1.0,
+                ..usual
+            },
+        ),
+        (
+            "pm_walljump",
+            MoveSettings {
+                wall_jump: WallJump::Jumps,
+                ..usual
+            },
+        ),
+        (
+            "pm_slidefix",
+            MoveSettings {
+                slide_fix: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_airstep",
+            MoveSettings {
+                air_step: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_pground",
+            MoveSettings {
+                keeps_ground: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_stepdown",
+            MoveSettings {
+                step_down: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_slidyslopes",
+            MoveSettings {
+                slidy_slopes: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_bunnyfriction",
+            MoveSettings {
+                bunny_friction: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_autobunny",
+            MoveSettings {
+                auto_bunny: true,
+                ..usual
+            },
+        ),
+    ] {
+        assert_eq!(only(name, 3.0), (usual, wanted), "{name}");
+    }
+    assert_eq!(only("pm_ktjump", 0.25).1.kt_jump, 0.25);
 }
 
 // spec QW-10.7: in deep liquid the button swims up, by the liquid
