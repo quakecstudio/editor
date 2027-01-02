@@ -601,7 +601,7 @@ impl Client {
             return;
         };
         if ent.model != state.modelindex {
-            ent.lerpflags.reset_anim = true;
+            ent.restart();
         }
         ent.msgtime = time;
         ent.model = state.modelindex;

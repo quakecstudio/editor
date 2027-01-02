@@ -61,6 +61,18 @@ pub(crate) struct Run {
     pub sort: Sort,
 }
 
+/// One animation alone, `time` seconds after its start.
+fn still(animation: i32, time: f32) -> Region {
+    let mut still = Region::default();
+    let [first, ..] = &mut still.blends;
+    *first = Blend {
+        animation,
+        time,
+        weight: 1.0,
+    };
+    still
+}
+
 /// An IQM or a Half-Life model ready to draw.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AnimatedMesh {
@@ -101,7 +113,10 @@ impl AnimatedMesh {
             top: 0.0,
             middle: 0.0,
         };
-        let still = FrameState::default();
+        let still = FrameState {
+            regular: still(0, 0.0),
+            ..FrameState::default()
+        };
         let heights: Vec<f32> = mesh
             .parts
             .iter()
@@ -160,16 +175,7 @@ impl AnimatedMesh {
         out: &mut Vec<AliasVertex>,
     ) -> Vec<Run> {
         let state = FrameState {
-            regular: shown.unwrap_or_else(|| {
-                let mut still = Region::default();
-                let [first, ..] = &mut still.blends;
-                *first = Blend {
-                    animation: i32::try_from(entity.frame).unwrap_or(0),
-                    time,
-                    weight: 1.0,
-                };
-                still
-            }),
+            regular: shown.unwrap_or_else(|| still(i32::try_from(entity.frame).unwrap_or(0), time)),
             ..FrameState::default()
         };
         let light = shade_vector(entity.angles[1]);

@@ -566,7 +566,7 @@ impl Client {
         )]
         let mut forcelink = ent.msgtime != mtime[1];
         if ent.msgtime + CLIENT_LERP_RESET_GAP < mtime[0] {
-            ent.lerpflags.reset_anim = true;
+            ent.restart();
         }
         ent.msgtime = mtime[0];
         let mut modnum = if bits & U_MODEL != 0 {
@@ -674,7 +674,7 @@ impl Client {
         let model = self.level.models.get(modnum).and_then(Option::as_ref);
         if modnum != ent.model {
             ent.model = modnum;
-            ent.lerpflags.reset_anim = true;
+            ent.restart();
             match model {
                 Some(info) => {
                     ent.syncbase = if info.random_sync {

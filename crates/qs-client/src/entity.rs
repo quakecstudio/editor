@@ -81,7 +81,8 @@ pub struct Lerp {
     /// `currentangles`.
     pub current_angles: [f32; 3],
     /// The animations of a model that has them (FTEMDL-16.1).
-    pub animation: AnimationLerp,
+    /// `None` when it starts anew.
+    pub animation: Option<AnimationLerp>,
 }
 
 /// An animation that an entity shows, and when it started.
@@ -155,6 +156,12 @@ impl Entity {
             },
             ..Self::default()
         }
+    }
+
+    /// Has what the entity shows start anew, as another thing is in its slot.
+    pub(crate) const fn restart(&mut self) {
+        self.lerpflags.reset_anim = true;
+        self.lerp.animation = None;
     }
 
     /// Whether the slot shows a model.
@@ -243,15 +250,12 @@ impl Entity {
             frame: self.frame,
             at: time,
         };
-        let change = &mut self.lerp.animation;
-        if self.lerpflags.reset_anim {
-            self.lerpflags.reset_anim = false;
-            *change = AnimationLerp {
-                new: started,
-                old: started,
-                span: 0.0,
-            };
-        } else if change.new.frame != self.frame {
+        let change = self.lerp.animation.get_or_insert(AnimationLerp {
+            new: started,
+            old: started,
+            span: 0.0,
+        });
+        if change.new.frame != self.frame {
             let span = match self.lerpflags.finish {
                 Some(finish) => finish - time,
                 None => time - change.new.at,

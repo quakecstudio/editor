@@ -26,6 +26,7 @@ mod side_files;
 mod tests;
 
 use core::cmp::Ordering;
+use core::ops::Range;
 
 use qs_units::{Bounds, Vec3};
 
@@ -200,8 +201,7 @@ impl Surface {
         for surface in surfaces {
             if let Vertices::OnBones(vertices) = &mut surface.vertices {
                 for (vertex, normal) in vertices.iter_mut().zip(&normals) {
-                    let (normal, _) = (vertex.vertex.normal + *normal).normalize();
-                    vertex.vertex.normal = normal;
+                    (vertex.vertex.normal, _) = normal.normalize();
                 }
             }
         }
@@ -227,6 +227,26 @@ pub enum Repeats {
 impl From<bool> for Repeats {
     fn from(is_looped: bool) -> Self {
         if is_looped { Self::Loop } else { Self::Hold }
+    }
+}
+
+/// The most poses that the animations of a model list together, and the most places of bones that
+/// its poses have. Ours (FTEMDL-4.6): a small file can name as many as it likes.
+const MOST_PLACES: usize = 1 << 22;
+
+/// How many more poses the animations of a model may list.
+struct Room(usize);
+
+impl Room {
+    const fn new() -> Self {
+        Self(MOST_PLACES)
+    }
+
+    /// The poses that there is still room for.
+    fn take(&mut self, poses: impl Iterator<Item = usize>) -> Vec<usize> {
+        let taken: Vec<usize> = poses.take(self.0).collect();
+        self.0 = self.0.saturating_sub(taken.len());
+        taken
     }
 }
 
@@ -586,8 +606,8 @@ fn shortened(name: &[u8]) -> Vec<u8> {
 }
 
 /// The poses of an animation that starts at `first`, of a model that has `count`.
-fn poses(first: usize, length: usize, count: usize) -> Vec<usize> {
-    (first..first.saturating_add(length).min(count)).collect()
+fn poses(first: usize, length: usize, count: usize) -> Range<usize> {
+    first..first.saturating_add(length).min(count)
 }
 
 /// An `int` as C's `float`.

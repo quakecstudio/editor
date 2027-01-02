@@ -43,7 +43,12 @@ impl Client {
         let (weapon_poses, weapon_animation) = if refdef.weapon.model == ModelIndex::NONE {
             (None, None)
         } else {
-            self.drawn.weapon.model = refdef.weapon.model.get();
+            let model = refdef.weapon.model.get();
+            if self.drawn.weapon.model != model {
+                // `CL_LinkViewModel`: "if the model changed, reset everything."
+                self.drawn.weapon.lerp.animation = None;
+            }
+            self.drawn.weapon.model = model;
             self.drawn.weapon.frame = refdef.weapon.frame;
             // CLIENT-9.8: the weapon takes the view entity's LERP_FINISH.
             self.drawn.weapon.lerpflags.finish = self

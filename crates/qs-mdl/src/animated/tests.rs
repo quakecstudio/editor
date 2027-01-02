@@ -687,3 +687,91 @@ fn a_surface_that_is_struck_has_a_short_name() {
     assert_eq!(struck(b"walls/old\\metal"), b"metal");
     assert_eq!(struck(b""), b"");
 }
+
+// spec FTEMDL-11.2: a rate that is not over 0 is 10, in the file beside the model too
+#[test]
+fn an_iqm_animation_has_a_rate() {
+    for rate in ["-5", "-0.5"] {
+        let groups = format!("0 2 {rate} 1 walk\n").into_bytes();
+        let files = [("models/bones.iqm.framegroups", groups)];
+        let (model, _) = alias_with("models/bones.iqm", &files);
+        assert_eq!(model.animations[0].rate, 10.0);
+    }
+}
+
+// spec FTEMDL-5.2: a file without animations gives a model its flags too
+#[test]
+fn flags_without_animations() {
+    let files = [(
+        "models/quake.mdl.framegroups",
+        br#"{"modelflags":4}"#.to_vec(),
+    )];
+    let (model, _) = alias_with("models/quake.mdl", &files);
+    let (plain, _) = alias_with("models/quake.mdl", &[]);
+    assert_eq!(model.flags, 4);
+    assert_ne!(plain.flags, 4);
+    assert_eq!(model.animations.len(), plain.animations.len());
+}
+
+// spec FTEMDL-4.6: a small file cannot ask for all the memory there is
+#[test]
+fn poses_have_a_limit() {
+    const FRAMES: usize = 92;
+    let too_many = 1_500_000_i32.to_le_bytes();
+    refused("models/bones.iqm", FRAMES, too_many, " has too many poses");
+
+    // Each line lists 256 poses, and the last of them one pose more than there is room for.
+    const LINES: usize = 16_384;
+    let line = format!("{} 0 10 0 a\n", ["0"; 256].join(","));
+    let mut groups = line.repeat(LINES - 1);
+    groups.push_str("0,0 0 10 0 two\n");
+    groups.push_str(&line);
+    let files = [("models/quake.mdl.framegroups", groups.into_bytes())];
+    let (model, _) = alias_with("models/quake.mdl", &files);
+    assert_eq!(model.animations.len(), LINES + 1);
+    let last = model.animations.iter().rev().take(3);
+    let listed: Vec<_> = last.map(|animation| animation.poses.len()).collect();
+    assert_eq!(listed, [254, 2, 256]);
+}
+
+// spec FTEMDL-11.6: a model without normals gets them from its triangles alone
+#[test]
+fn an_iqm_model_without_normals() {
+    const ARRAYS: usize = 44;
+    const RECORD: usize = 20;
+    const NORMAL: u32 = 2;
+    const CUSTOM: u32 = 16;
+    let name = "models/solid.iqm";
+    let bytes = file(name).unwrap();
+    let number = |at: usize| u32::from_le_bytes(bytes[at..][..4].try_into().unwrap());
+    let small = |at: usize| usize::try_from(number(at)).unwrap();
+    let (count, first) = (small(ARRAYS), small(ARRAYS + 8));
+    let normals = (0..count)
+        .map(|n| first + n * RECORD)
+        .find(|at| number(*at) == NORMAL);
+    let changed = normals.map_or_else(
+        || bytes.clone(),
+        |at| patched(name, &[(at, CUSTOM.to_le_bytes())]),
+    );
+    let (model, _) = alias_with(name, &[(name, changed)]);
+    let surface = &model.surfaces[0];
+    let Vertices::OnBones(vertices) = &surface.vertices else {
+        panic!("an IQM model has such vertices");
+    };
+    let mut sums = vec![Vec3::ZERO; vertices.len()];
+    for triangle in &surface.triangles {
+        let [a, b, c] = triangle.map(|corner| vertices[corner].vertex.place);
+        for corner in triangle {
+            sums[*corner] += (c - a).cross(b - a);
+        }
+    }
+    for (vertex, sum) in vertices.iter().zip(sums) {
+        let (wanted, _) = sum.normalize();
+        let off = vertex.vertex.normal - wanted;
+        assert!(
+            off.dot(off) < CLOSE * CLOSE,
+            "{:?} {wanted:?}",
+            vertex.vertex.normal
+        );
+    }
+}

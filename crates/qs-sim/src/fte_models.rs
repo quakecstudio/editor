@@ -22,6 +22,7 @@ use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_mdl::SpriteFile;
 use qs_mdl::animated::{AnimatedModel, BoneMatrix, Build, FrameState, ModelEvent};
+use qs_units::{Bounds, Vec3};
 
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4};
 use crate::collision::Solids;
@@ -85,6 +86,16 @@ impl ModelFile {
             Self::Sprite(frames) => *frames,
             Self::Animated(model, _) => model.animation_count(),
         }
+    }
+
+    /// `mins` and `maxs` of a model with animations, of which one that is not Half-Life's has
+    /// `wider` more to each side (FTEBI-31.5). FTE gives a Half-Life model none, so its box has no
+    /// size.
+    pub(crate) fn bounds(&self, wider: f32) -> Option<Bounds> {
+        self.animated().map(|model| match &**model {
+            AnimatedModel::Alias(model) => model.bounds.grown(Vec3::splat(wider)),
+            AnimatedModel::HalfLife(_) => Bounds::default(),
+        })
     }
 
     /// The model when it has animations.
@@ -182,12 +193,17 @@ impl ServerCall<'_, '_, '_> {
         {
             return Some(ModelFile::Brush);
         }
+        self.named_model_file(name)
+    }
+
+    /// The model in the file `name`, which is read the first time that it is asked for.
+    pub(crate) fn named_model_file(&self, name: &str) -> Option<ModelFile> {
         let known = self.server.read_models.borrow().files.get(name).cloned();
         known.unwrap_or_else(|| {
             let (model, said) = self.read_model(name);
             let mut models = self.server.read_models.borrow_mut();
             models.said.extend(said);
-            models.files.insert(name.clone(), model.clone());
+            models.files.insert(name.to_owned(), model.clone());
             model
         })
     }
