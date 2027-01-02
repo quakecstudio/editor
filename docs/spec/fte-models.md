@@ -247,6 +247,11 @@ engine does in a game that it draws.
   from the vertex to the eye and `n` the normal, the reflection is `r = 2 (n . v) n - v`. The place is then
   `0.5 + r.y / 2` across and `0.5 - r.z / 2` down.
 
+The preview host draws one model of each format below. From the left: an IQM model, a Half-Life model and one of
+Quake's. Above them are a Half-Life sprite and one of version 32.
+
+![Three models and two sprites in a room](vectors/fte-server/models/drawn.png)
+
 What the preview host does in its own way:
 
 - The light is the one that the chosen look gives an `.mdl`.
