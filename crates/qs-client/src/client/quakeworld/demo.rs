@@ -106,7 +106,8 @@ enum Record {
     Corrupted,
     /// A record cut short by the file's end.
     Short,
-    /// A packet longer than `MAX_MSGLEN`, or than `MAX_OVERALLMSGLEN` from FTE's server: "`Demo message > MAX_MSGLEN`".
+    /// A packet longer than `MAX_MSGLEN`, or than `MAX_OVERALLMSGLEN` from FTE's server: "`Demo
+    /// message > MAX_MSGLEN`".
     TooLong,
 }
 
