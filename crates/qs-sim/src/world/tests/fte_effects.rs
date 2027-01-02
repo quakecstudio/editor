@@ -11,6 +11,7 @@ use super::fte_sounds::{at, played_by, sent_in_quake_world};
 use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::{P, entity};
 use crate::ClientId;
+use crate::clients::SlotKind;
 use crate::protocol::ProtocolVersion;
 
 /// The parts of a message as one.
@@ -168,13 +169,21 @@ fn the_effects_at_a_place() {
 fn the_rain_of_hexen2_in_quake() {
     let more = "void(vector a, vector b, vector s, vector d, float c, float n) rain_go = #0;\n";
     let call = "rain_go('8 16 24', '32 40 48', '0 0 0', '1 2 3', 9, 300);";
-    let [sent, _] = with(more, call).sent();
+    let mut told = with(more, call).played();
+    let mut rng = told.run.world.server.builtins.engine().rng;
+    let [sent, _] = told.go();
     let start = joined(&[&[23, 55], &at([8, 16, 48]), &at([32, 40, 48])]);
     let found = sent.windows(start.len()).position(|part| part == start);
     let rest = &sent[found.unwrap() + start.len()..];
     let parts = [0, 2, 4].map(|n| f32::from(i16::from_le_bytes([rest[n], rest[n + 1]])) / 8.0);
     assert_eq!(parts[..2], [1.0, 2.0]);
-    assert!((-956.0..=-256.0).contains(&parts[2]), "{parts:?}");
+    // The frame draws numbers of its own before the program runs.
+    let speeds = [(); 4].map(|()| {
+        let drawn = u16::try_from(rng.next_rand()).unwrap();
+        -(f32::from(drawn) / 32767.0 * 700.0 + 256.0)
+    });
+    let is_drawn = |speed: &f32| (speed - parts[2]).abs() < 0.125;
+    assert!(speeds.iter().any(is_drawn), "{parts:?} of {speeds:?}");
     assert_eq!(rest[6..9], [44, 1, 9]);
 }
 
@@ -304,7 +313,8 @@ fn an_effect_of_nothing_is_not_sent() {
     ] {
         assert_eq!(shown(call, &message), ALL, "{call}");
     }
-    let calls = "second.effects = 8; te_muzzleflash(second); print(ftos(second.effects));";
+    let calls = "second.effects = 8; te_muzzleflash(second); te_muzzleflash(second); \
+                 print(ftos(second.effects));";
     assert_eq!(with(EFFECTS, calls).printed(), "10");
 }
 
@@ -323,6 +333,10 @@ fn a_clients_own_effects() {
             joined(&[&[74], &place, &[model, 1, 6, 10]]),
         ),
         (
+            "effect('8 16 24', \"progs/a.spr\", 255, 6, 10);",
+            joined(&[&[74], &place, &[model, 255, 6, 10]]),
+        ),
+        (
             "effect('8 16 24', \"progs/a.spr\", 256, 6, 10);",
             joined(&[&[75], &place, &[model, 0, 0, 1, 6, 10]]),
         ),
@@ -338,6 +352,14 @@ fn a_clients_own_effects() {
             "pointparticles(5, '8 16 24', '32 40 48', 3);",
             joined(&[&[81, 5, 0], &place, &end, &[3, 0]]),
         ),
+        (
+            "pointparticles(5, '8 16 24', '32 40 48');",
+            joined(&[&[81, 5, 0], &place, &end, &[1, 0]]),
+        ),
+        (
+            "pointparticles(5, '8 16 24', '0 0 0', 3);",
+            joined(&[&[81, 5, 0], &place, &at([0, 0, 0]), &[3, 0]]),
+        ),
     ] {
         assert_eq!(shown(call, &message), ALL, "{call}");
     }
@@ -350,6 +372,37 @@ fn a_clients_own_effects() {
     assert_eq!(who(&sent, &trail), ALL);
     let calls = "trailparticles(0, second, '8 16 24', '32 40 48'); pointparticles(0, '8 16 24');";
     assert_eq!(shown(calls, &place), NONE);
+}
+
+// spec FTEBI-27.8: two bytes for the number of a model past 255 too
+#[test]
+fn a_sprite_of_a_late_number() {
+    let place = at([8, 16, 24]);
+    let calls = "float n; string s; while (n < 256) { s = strcat(\"progs/\", ftos(n), \".spr\"); \
+                 precache_model(s); n = getmodelindex(s); \
+                 if (n >= 255) effect('8 16 24', s, 1, 6, 10); }";
+    let sent = with(EFFECTS, calls).sent();
+    for message in [
+        joined(&[&[74], &place, &[255, 1, 6, 10]]),
+        joined(&[&[75], &place, &[0, 1, 1, 0, 6, 10]]),
+    ] {
+        assert_eq!(who(&sent, &message), ALL, "{message:?}");
+    }
+}
+
+// spec FTEBI-27.9: a sound that moves is not in FTE, which says so to a developer
+#[test]
+fn a_sound_that_moves_is_not_there() {
+    let setup = Setup {
+        settings: &[("developer", "1")],
+        ..with(
+            "void(entity e) updatesoundpos = #0;\n",
+            "updatesoundpos(second);",
+        )
+    };
+    let said = setup.printed();
+    let expected = "FTE-H2 FIXME: updatesoundpos not implemented\n";
+    assert!(said.contains(expected), "{said}");
 }
 
 const CUSTOM: &str = "float(float style, string name, ...) RegisterTempEnt = #0;\n\
@@ -543,6 +596,24 @@ fn pictures_on_the_screen() {
     }
     let said = refused(PICTURES, "hidepic(\"a\", world);");
     assert!(said.contains("PF_HidePic: not a client"), "{said}");
+}
+
+// spec FTEBI-29.2: a bot has no screen, and neither has a slot that no client is in
+#[test]
+fn a_picture_is_for_a_client_with_a_screen() {
+    let mut told = Setup {
+        empty_slots: 1,
+        ..with(PICTURES, "hidepic(\"a\");")
+    }
+    .played();
+    let [_, second, empty] = [0, 1, 2].map(|n| ClientId::new(n).unwrap());
+    let clients = &mut told.run.world.server.clients;
+    clients.get_mut(second).unwrap().kind = SlotKind::Bot;
+    assert_eq!(who(&told.go(), b"\x46a\0"), FIRST);
+    for id in [second, empty] {
+        let slot = told.run.world.server.clients.get(id).unwrap();
+        assert!(!holds(slot.message.bytes(), b"\x46a\0"), "{id:?}");
+    }
 }
 
 // spec FTEBI-27.5: and has Quake's own particles
