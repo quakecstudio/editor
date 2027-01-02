@@ -25,14 +25,14 @@ use super::around::Around;
 use super::{MS_PER_SECOND, MSEC_CHOP, Met, Moved};
 use crate::builtins::PARM0;
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Role, SlotKind};
+use crate::collision::CONTENTS_EMPTY;
 use crate::messages::{Delivery, MoveUse};
 use crate::physics::MoveType;
 use crate::player::fteqw::PMF_LADDER;
-use crate::player::motion::{JUMP_SPEED, STEP_HEIGHT};
+use crate::player::motion::JUMP_SPEED;
 use crate::player::{FL_WATERJUMP, UserCmd, angle_vectors, move_angle, wire_short};
 use crate::pmove::{
-    BUTTON_JUMP, Coordinates, DOWN, EdgeLook, Kind, MoveCmd, MoveSettings, MoveVars, PlayerMove,
-    PmoveGlobals,
+    BUTTON_JUMP, Coordinates, DOWN, Kind, MoveCmd, MoveSettings, MoveVars, PlayerMove, PmoveGlobals,
 };
 use crate::protocol::SVC_SETANGLE;
 use crate::server::{FL_ONGROUND, ServerCall};
@@ -486,14 +486,9 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
             None if self.is_spread_out() => Coordinates::Any,
             None => Coordinates::Eighths,
         };
-        let height = |height| int_to_float(float_to_int(height));
         MoveSettings {
-            step_height: self
-                .number_when_set("pm_stepheight")
-                .map_or(STEP_HEIGHT, height),
             coordinates,
-            edge_look: EdgeLook::with(self.number_when_set("pm_edgefriction")),
-            ..MoveSettings::default()
+            ..MoveSettings::of_level(|name| self.number_when_set(name))
         }
     }
 
@@ -702,16 +697,20 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         float_to_int(value) == float_to_int(QUIETLY)
     }
 
-    /// `movevars` for a move of entity `n`, the player of `id` when it is a client's.
+    /// `movevars` for a player with this gravity scale and top speed.
     fn move_vars(&self, (entgravity, maxspeed): (f32, f32)) -> MoveVars {
-        let level = self.server.movevars;
-        let settings = level.settings.with(|name| self.number_when_set(name));
         MoveVars {
             entgravity,
             maxspeed,
-            settings,
-            ..level
+            ..self.server.movevars
         }
+    }
+
+    /// Reads the settings that every command of a client reads again. They are then those of
+    /// `runstandardplayerphysics` too, which reads none itself (FTEBI-21.46).
+    fn read_settings(&mut self) {
+        let level = self.server.movevars.settings;
+        self.server.movevars.settings = level.with(|name| self.number_when_set(name));
     }
 
     /// The gravity scale and the top speed of the fields of entity `n`.
@@ -783,6 +782,7 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         pm.safe = safe;
         pm.oldbuttons = start.oldbuttons;
         pm.waterjumptime = waterjumptime;
+        pm.watertype = CONTENTS_EMPTY;
         pm.onground = onground;
         Ok(pm)
     }
@@ -797,6 +797,7 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         let on_foot = float_to_int(self.progs_float(n, "pmove_flags")) & !PMF_LADDER;
         self.set_progs_field(n, "pmove_flags", Slot::from_f32(int_to_float(on_foot)));
         let kind = self.kind_of(Some(id), n);
+        self.read_settings();
         let slot = self.server.clients.get(id);
         let start = Start {
             cmd,

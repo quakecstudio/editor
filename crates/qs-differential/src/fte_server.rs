@@ -352,8 +352,12 @@ pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box
     folders.set_out(vector)?;
     let files = folders.files();
     let mut settings = FteStart::new(&files, &[]).settings();
-    // The manifest's `set com_parseutf8 0` for Quake is for the host's console, which is not here.
-    let set = [("com_parseutf8", "0"), ("developer", "1")];
+    // The manifest's commands for Quake are for the host's console, which is not here.
+    let set = [
+        ("com_parseutf8", "0"),
+        ("sv_bigcoords", ""),
+        ("developer", "1"),
+    ];
     settings.extend(set.map(|(name, text)| (name.to_owned(), text.to_owned())));
     let bsp = Bsp::read(bsp, BspLoader::default())?;
     let profile = GameProfile::new(Game::Quake, Engine::Fteqw)?;

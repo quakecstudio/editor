@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cl_pred.c, CL_PredictUsercmd, CL_PredictMove
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cl_ents.c, CL_SetSolidEntities, CL_SetUpPlayerPrediction, CL_SetSolidPlayers
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_main.c, CL_CheckServerInfo
 
 //! QuakeWorld's prediction (`docs/spec/quakeworld.md`, QW-14.13 to QW-14.15): the client moves
 //! its own player through the commands the server has not yet answered, and the other players
 //! half the time since their last move, with the server's own player move.
 
+use qc_builtins::math::q_atof;
 use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
 use qs_sim::protocol::quakeworld::{MAX_CLIENTS, PF_DEAD};
 use qs_sim::quakeworld_client::{
-    Collision, CollisionError, Kind, MoveCmd, MoveVars, PLAYER_MAXS, PLAYER_MINS, PhysEnt,
-    PhysEnts, PlayerMove, PmoveGlobals, Role, Shape,
+    Collision, CollisionError, Kind, MoveCmd, MoveRules, MoveSettings, MoveVars, PLAYER_MAXS,
+    PLAYER_MINS, PhysEnt, PhysEnts, PlayerMove, PmoveGlobals, Role, Shape,
 };
 use qs_units::{Axis, Bounds, Vec3};
 
@@ -285,6 +288,24 @@ impl QuakeWorld {
 }
 
 impl Client {
+    /// `CL_CheckServerInfo`: the player's move of FTE's server, whose settings are keys of the
+    /// server's info string (PRULE-2.27). Another server's players move as QuakeWorld's do.
+    pub(super) fn read_move_settings(&mut self) {
+        if self.fteqw.is_none() {
+            return;
+        }
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
+        let read = |name: &str| {
+            let text = qw.serverinfo.value_for_key(name.as_bytes());
+            (!text.is_empty()).then(|| q_atof(&String::from_utf8_lossy(&text)))
+        };
+        let settings = MoveSettings::of_level(read).with(read);
+        qw.prediction.movevars.rules = MoveRules::Fteqw;
+        qw.prediction.movevars.settings = settings;
+    }
+
     /// `CL_PredictMove` (QW-14.14): the client's clock, `cl.time = realtime - cls.latency -
     /// cl_pushlatency.value*0.001;` no later than `realtime`, then, outside an intermission and
     /// with a valid frame not too far behind, the first frame after the signon the client's

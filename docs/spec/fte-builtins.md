@@ -1348,7 +1348,8 @@ FTE's server calls these functions by name when the program has them.
   a game for one player, and on a level that started with `sv_cheats` set. Any other time the client reads "Cheats are
   not allowed on this server". `setpos` takes a place, or a place and angles, and starts `noclip`. With any other number
   of words it prints where the player is. `give` with a word that is no item says "give: unknown item", where FTE's
-  reads the words as an expression of the program's.
+  reads the words as an expression of the program's. A player in QuakeWorld also has `6dof`, to fly and turn every way,
+  and `spiderpig`, to walk on walls.
 - **FTEBI-38.11** A client's `setinfo` sets a key of its info string, up to 128 keys and 8192 bytes. A key that starts
   with a star is refused. In NetQuake games `bottomcolor` also sets the `team` field, `model` sets `playermodel` and
   `skin` sets `playerskin`. `rate` is kept but limits nothing here, because no client of ours is behind a slow line.
@@ -1368,7 +1369,7 @@ FTE's server calls these functions by name when the program has them.
   - In NetQuake games, `kick` and `ban` do nothing.
 
 These commands of FTE's clients are not in our server: `efpslist`, `observe` in a NetQuake game, votes while `votelevel`
-is set, `6dof` and `spiderpig`, and the ones for voices, for more players on one connection, and for the files of
+is set, and the ones for voices, for more players on one connection, and for the files of
 recorded games. A program is still asked about each of them.
 
 ## FTEBI-39 Commands that a program gives

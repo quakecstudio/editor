@@ -10,7 +10,7 @@
 //! that only FTEQW has (PRULE-2.26, PRULE-2.27).
 
 use qc_progs::GameProfile;
-use qc_vm::convert::{double_to_float, float_to_int};
+use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 use crate::clients::Role;
 use crate::player::motion::STEP_HEIGHT;
@@ -127,6 +127,22 @@ impl Default for MoveSettings {
 }
 
 impl MoveSettings {
+    /// What a level begins with, `SV_SetMoveVars`. `read` gives nothing for a setting that is empty.
+    #[must_use]
+    pub fn of_level(read: impl Fn(&str) -> Option<f32>) -> Self {
+        let usual = Self::default();
+        let height = read("pm_stepheight").unwrap_or(usual.step_height);
+        Self {
+            // `movevars.stepheight` is an `int`.
+            step_height: int_to_float(float_to_int(height)),
+            sink_speed: read("pm_watersinkspeed").unwrap_or(usual.sink_speed),
+            fly_friction: read("pm_flyfriction").unwrap_or(usual.fly_friction),
+            edge_friction: read("pm_edgefriction").unwrap_or(usual.edge_friction),
+            edge_look: EdgeLook::with(read("pm_edgefriction")),
+            ..usual
+        }
+    }
+
     /// These, with what `read` gives for each setting that FTEQW looks at again for every command.
     /// It gives nothing for one that is empty.
     #[must_use]
@@ -139,6 +155,7 @@ impl MoveSettings {
             sink_speed: read("pm_watersinkspeed").unwrap_or(WATER_DRIFT),
             fly_friction: read("pm_flyfriction").unwrap_or(FLY_FRICTION),
             edge_friction: read("pm_edgefriction").unwrap_or(EDGE_FRICTION),
+            edge_look: EdgeLook::with(read("pm_edgefriction")),
             wall_jump: WallJump::of(float_to_int(value("pm_walljump"))),
             slide_fix: is_on("pm_slidefix"),
             air_step: is_on("pm_airstep"),
