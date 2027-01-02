@@ -990,6 +990,9 @@ fn a_water_jump_climbs_a_ledge() {
     assert_eq!(jump(&water_to(40.0), 0.0, 0.0), (Vec3::ZERO, 0.0, 0));
     // a wall with no air above it
     assert_eq!(jump(&water_to(100.0), 0.0, 0.0), (Vec3::ZERO, 0.0, 0));
+    let mut higher = ledge();
+    higher.planes[2].dist = 60.0;
+    assert_eq!(jump(&higher, 0.0, 0.0), (Vec3::ZERO, 0.0, 0));
 }
 
 // spec QW-10.12: a spectator's friction is half again the ground's, and with nothing to add it
@@ -1010,6 +1013,55 @@ fn a_spectator_coasts_to_a_stop_in_place() {
     );
     assert_eq!(origin, Vec3::ZERO);
     assert!(close(velocity.x(), 400.0), "{velocity:?}");
+}
+
+// spec QW-10.12: friction takes no more than the speed that a spectator has
+#[test]
+fn a_slow_spectator_stops() {
+    let velocity = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.kind = Kind::OldSpectator;
+            pm.velocity = Vec3::new(10.0, 0.0, 0.0);
+            pm.cmd.msec = 100;
+        },
+        |pm| {
+            pm.player_move().unwrap();
+            pm.velocity
+        },
+    );
+    assert_eq!(velocity, Vec3::ZERO);
+}
+
+// spec QW-10.6: what is too steep to stand on is no ground
+#[test]
+fn a_steep_slope_is_no_ground() {
+    let mut spec = MapSpec::default();
+    spec.planes[1] = plane([-0.8, 0.0, 0.6], 0.0, 3);
+    let onground = with_move(
+        &spec,
+        |pm| pm.origin = Vec3::new(0.0, 0.0, 0.5),
+        |pm| {
+            pm.categorize_position().unwrap();
+            pm.onground
+        },
+    );
+    assert_eq!(onground, None);
+}
+
+// spec QW-10.4: a wall that is met twice is one that the player goes along
+#[test]
+fn a_wall_met_twice_is_gone_along() {
+    let wall = Vec3::new(-1.0, 0.0, 0.0);
+    let velocity = with_move(
+        &MapSpec::default(),
+        |_| {},
+        |pm| {
+            pm.slide_along(&[wall, wall], Vec3::new(100.0, 50.0, 0.0));
+            pm.velocity
+        },
+    );
+    assert_eq!(velocity, Vec3::new(0.0, 50.0, 0.0));
 }
 
 // spec QW-10.12: a spectator flies along its view and the up move, cut to

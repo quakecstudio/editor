@@ -1043,3 +1043,6 @@ struct Start {
     down: Vec3,
     oldbuttons: u8,
 }
+
+#[cfg(test)]
+mod tests;

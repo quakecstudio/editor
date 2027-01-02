@@ -936,6 +936,18 @@ fn a_stuck_player_is_freed() {
     assert_eq!(freed(5.5, |_| {}), Vec3::new(0.0, 0.0, 6.0));
     assert_eq!(freed(17.0, |_| {}), Vec3::new(0.0, 0.0, 17.0));
     assert_eq!(freed(17.5, |_| {}), Vec3::ZERO, "it knows no safe place");
+    // A quarter of a unit either way along an axis comes before a whole one up.
+    let beside = |x: f32| {
+        let mut pm = among(vec![ground(-FEET - 50.0)]);
+        pm.around
+            .blocks
+            .push(block([x - 1.0, -99.0, -99.0], [x + 1.0, 99.0, 99.0]));
+        pm.nudge_position().unwrap();
+        pm.origin
+    };
+    let out = SIDE + 0.8;
+    assert_eq!(beside(-out), Vec3::new(0.25, 0.0, 0.0));
+    assert_eq!(beside(out), Vec3::new(-0.25, 0.0, 0.0));
     // The place tried last becomes the safe one as the safe one is tried.
     let last = Vec3::new(0.125, 0.125, 17.0);
     assert_eq!(
