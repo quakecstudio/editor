@@ -677,7 +677,8 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
   - In a program for QuakeWorld, or in a game for more than one player, the commands do.
   - In any other game the frames do.
 
-  Any other text is a number, and the frames move them when it is not 0.
+  Any other text is a number, and the frames move them when it is not 0. In a game for Quake or Hexen II the commands
+  move the players of a program with `SV_RunClientCommand` whatever the setting is, and whatever else it has.
 - **FTEBI-21.17** A frame moves each entity in order, by its `movetype` cut to a whole number:
 
   - 0 only thinks.
@@ -760,7 +761,7 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
 
 - **FTEBI-21.40** In a game for Quake or Hexen II, a command lasts as long as it is since the client's last one, in
   whole milliseconds. It lasts 250 at most. A command of a QuakeWorld client says itself how long it lasts. A command of
-  no time does nothing.
+  no time moves nobody, but its buttons and its impulse count.
 - **FTEBI-21.41** The command is in the program's `input_` globals: its length, angles, moves, buttons, impulse and
   number.
 - **FTEBI-21.42** Bits 0 and 1 of the buttons are `button0` and `button2`. Bit 2 is `button1`, only for a program for
@@ -783,6 +784,7 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
   the height of a step. When none is free it goes to the last place that was, for a program that is not for QuakeWorld.
 - **FTEBI-21.49** A `movetype` of 5 or 33 flies, and 8 goes through everything. One of 0 stands still. A player that
   goes into a portal comes out at an eighth of a unit, and stays in front when it does not fit there.
+  With `sv_brokenmovetypes` a client moves as in QuakeWorld, whatever its `movetype` is: as a spectator, dead or alive.
 - **FTEBI-21.50** A player that runs into planes goes along them, and along the crease of two. With `pm_walljump` it
   jumps off a wall that it meets at more than 200 while it holds jump, and with 2 it bounces off everything.
 - **FTEBI-21.51** A player on the ground goes over a step when that takes it further. In the air it needs `pm_airstep`,
@@ -806,6 +808,7 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
   `PutClientInServer` gets a player of its own size with 100 health. A spectator starts at the first `info_player_start`
   and runs `SpectatorConnect`. A command of no time follows for a new player. None follows for a spectator, nor for a
   player that `ClientReEnter` takes. A game that is loaded runs `RestoreGame` in place of all these.
+  Each of them is then told where to look.
 - **FTEBI-21.59** A server of a program for QuakeWorld runs as many frames as bring it up to its clock. Each is
   `sv_maxtic` long at most, and there are `sv_limittics` of them at most. No frame is shorter than `sv_mintic`.
 - **FTEBI-21.60** A level reads these settings once, when it has settled, and keeps them: `sv_stopspeed`,

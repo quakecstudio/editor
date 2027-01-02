@@ -2270,6 +2270,28 @@ fn water_jumps() {
     assert!(close(velocity[2], 220.0));
 }
 
+// spec PHYS-9.5: a water jump lasts through the moment of teleport_time
+// spec PHYS-9.2: going back is cut before teleport_time, and not at it
+#[test]
+fn teleport_time_ends_as_it_comes() {
+    let at_its_time = |put: &str, cmd| {
+        let put = format!("setorigin(self, '0 0 100'); self.waterlevel = 1; {put}");
+        let mut run = player(&ledge(), &put, "", "");
+        let bytes = run.progs.clone();
+        let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
+        run.world.with_call(&progs, |call| {
+            call.server.builtins.engine_mut().clock = 8.0;
+            call.set_float(P, "teleport_time", 8.0);
+        });
+        let world = moved(&mut run, cmd, 1, 0.1);
+        (world.float(P, "flags"), world.vector(P, "velocity")[0])
+    };
+    let (flags, _) = at_its_time("self.flags = 2048;", UserCmd::default());
+    assert_eq!(flags, 2048.0);
+    let (_, back) = at_its_time("", forward(-200.0));
+    assert!(back < -1.0, "{back}");
+}
+
 // spec PHYS-8.1: a connected client runs PlayerPreThink, has its velocity bounded, moves,
 // touches triggers and runs PlayerPostThink, each think with self the client and time now
 // spec PRULE-1.9: Quake's moves the player in the frame

@@ -108,17 +108,19 @@ fn the_program_and_the_game_say_what_moves_a_player() {
     assert_eq!(thinks("", 2), 2.0);
     assert_eq!(thinks("void() SV_PlayerPhysics = {};", 2), 1.0);
 
-    // The program has both: the frames move the player.
+    // The program has both. Its own function for commands comes first, whatever else says.
     let both = Spec {
         more: "void() SV_PlayerPhysics = { self.ammo_shells = 1; };\n\
                void() SV_RunClientCommand = { self.ammo_nails = 1; };",
         ..Spec::default()
     };
-    let mut run = both.on(&ledge());
-    run.world.set_float_field(P, "ammo_nails", 0.0);
-    let world = moved(&mut run, ahead(100.0), 1, TIC);
-    assert_eq!(world.float(P, "ammo_nails"), 0.0);
-    assert_eq!(world.float(P, "ammo_shells"), 1.0);
+    for settings in [&[][..], &[("sv_nqplayerphysics", "1")]] {
+        let mut run = Spec { settings, ..both }.on(&ledge());
+        run.world.set_float_field(P, "ammo_nails", 0.0);
+        let world = moved(&mut run, ahead(100.0), 1, TIC);
+        assert_eq!(world.float(P, "ammo_nails"), 1.0);
+        assert_eq!(world.float(P, "ammo_shells"), 0.0);
+    }
     assert_eq!(thinks("void() SV_RunClientCommand = {};", 1), 1.0);
 }
 
@@ -280,10 +282,14 @@ fn a_program_that_runs_commands_is_told_of_them() {
     run.frames(1, TIC).unwrap();
     assert_eq!(run.world.float(P, "ammo_rockets"), sequence + 1.0);
 
-    // A command of no time does nothing.
-    let count = run.world.float(P, "armortype");
-    run.frames(1, 0.0).unwrap();
-    assert_eq!(run.world.float(P, "armortype"), count);
+    // A command of no time has an impulse all the same.
+    let cmd = UserCmd {
+        impulse: 3,
+        ..UserCmd::default()
+    };
+    let world = moved(&mut run, cmd, 1, 0.0);
+    assert_eq!(world.float(P, "ammo_nails"), 3.0);
+    assert_eq!(world.float(P, "frags"), 0.0);
 }
 
 // spec FTEBI-21.42: each button is a field of its own; bit 2 is `button3` and not `button1`
@@ -335,6 +341,23 @@ fn a_long_command_has_one_impulse() {
     assert_eq!(world.float(P, "ammo_shells"), 7.0);
     assert_eq!(world.float(P, "ammo_rockets"), 1.0);
     assert!((world.float(P, "ammo_nails") - 0.1).abs() < 0.002);
+}
+
+// spec FTEBI-21.53: a player that keeps the button down jumps once
+#[test]
+fn a_held_button_is_one_jump() {
+    let mut run = JUMPS.on(&ledge());
+    let held = UserCmd {
+        buttons: 2,
+        ..UserCmd::default()
+    };
+    // It is up for most of a second, and another jump would begin at once.
+    let world = moved(&mut run, held, 30, TIC);
+    assert_eq!(world.vector(P, "velocity")[2], 0.0);
+    assert!(world.float(P, "flags").rem_euclid(1024.0) >= 512.0);
+    moved(&mut run, UserCmd::default(), 1, TIC);
+    let world = moved(&mut run, held, 1, TIC);
+    assert!(world.vector(P, "velocity")[2] > 100.0);
 }
 
 /// A player on the floor who may jump, as Quake's own program lets it: `PlayerJump`.

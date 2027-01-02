@@ -18,6 +18,8 @@ use super::{
 use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, HULL1};
 use crate::fixtures::{MapSpec, bsp, node, plane};
 
+mod fteqw;
+
 /// QuakeWorld's default movement settings (`sv_phys.c`), with the client's gravity scale 1.
 fn vars() -> MoveVars {
     MoveVars {

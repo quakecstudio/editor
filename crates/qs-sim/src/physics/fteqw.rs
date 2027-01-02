@@ -245,9 +245,9 @@ impl ServerCall<'_, '_, '_> {
         if let Some(program) = self.server.frames.program {
             return program;
         }
-        let players = if self.function_named(b"SV_RunClientCommand") != 0 {
+        let players = if self.moves_by_commands() {
             Players::Commands
-        } else if self.function_named(b"SV_PlayerPhysics") != 0 {
+        } else if self.has_player_physics() {
             Players::Frames
         } else {
             Players::Unsaid
