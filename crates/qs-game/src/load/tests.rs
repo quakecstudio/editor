@@ -19,13 +19,15 @@ use qs_bsp::{
 };
 
 use qs_mdl::mdl::MdlRules;
+use qs_render::{Dialect, MaterialFiles};
 
 use super::files::{EntSearch, GameFiles, LocFile};
+use super::materials::materials;
 use super::mesh::is_external_brush_model;
 use super::sound::{GameMusic, cd_sheet};
 use crate::args::{Args, engine_style};
 use crate::audio::{MusicFiles, MusicPlace, RootMusic};
-use crate::game::tests::quake_world_progs;
+use crate::game::tests::{game_with, quake_world_progs};
 use crate::rand::Rand;
 
 /// A game root removed when the test ends.
@@ -971,4 +973,48 @@ fn keys_with_no_text_are_told_of() {
     let found = LocFile::Found.missing_keys_line(1, "$qc_x");
     assert!(found.contains("have no text in"), "{found}");
     assert!(!found.contains("was found"), "{found}");
+}
+
+// spec FTEMAT-2.2: the game's scripts are those of its four folders, and ask for its settings
+// spec FTEMAT-2.5: an engine that does not read FTE's models has none
+#[test]
+fn a_games_scripts_are_read_from_its_folders() {
+    use qc_progs::ModelFormats;
+
+    let root = quake("scripts", &[]);
+    for (path, text) in [
+        ("id1/scripts/common.rscript", b"d { }"),
+        ("id1/scripts/Common.SHADER", b"c { }"),
+        ("id1/shaders/one.shader", b"b { }"),
+        ("id1/materials/one.mtr", b"a { }"),
+        ("id1/materials/one.shader", b"e { }"),
+        ("id1/scripts/more/two.shader", b"f { }"),
+        ("id1/one.shader", b"g { }"),
+        ("id1/scriptsone.shader", b"h { }"),
+    ] {
+        root.write(path, text);
+    }
+    let files = fte_args(&root, &[]).search_path(None).unwrap();
+    let (mut game, _session) = game_with("");
+    game.set_setting("sv_gravity", 321.0);
+
+    let mut wanted = MaterialFiles::default();
+    for (text, dialect) in [
+        ("a { }", Dialect::Doom3),
+        ("b { }", Dialect::Quake3),
+        ("c { }", Dialect::Quake3),
+        ("d { }", Dialect::Quake3),
+    ] {
+        wanted.add(text.into(), dialect);
+    }
+    let of = |formats| materials(&files, formats, game.world());
+    assert_ne!(of(ModelFormats::Fte), wanted);
+    wanted.follow_settings(game.world().settings());
+    assert!(
+        game.world()
+            .settings()
+            .any(|one| one == ("sv_gravity", "321.000000"))
+    );
+    assert_eq!(of(ModelFormats::Fte), wanted);
+    assert_eq!(of(ModelFormats::Id), MaterialFiles::default());
 }
