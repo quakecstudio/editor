@@ -14,6 +14,7 @@ mod engine_fields;
 #[cfg(test)]
 mod fixtures;
 mod fte_map;
+mod fte_models;
 mod fte_start;
 mod game_folder;
 pub mod input;

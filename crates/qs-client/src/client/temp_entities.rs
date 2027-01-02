@@ -348,6 +348,7 @@ impl Client {
                         current: 0,
                         blend: 1.0,
                     }),
+                    animation: None,
                     alpha: EntAlpha::DEFAULT,
                     scale: EntScale::DEFAULT,
                     looks: None,

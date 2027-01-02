@@ -777,7 +777,7 @@ impl Client {
             .and_then(Option::as_ref)
             .map(|m| &m.kind)
         {
-            Some(ModelKind::Sprite { frames }) => *frames,
+            Some(ModelKind::Sprite { frames } | ModelKind::Animated { frames }) => *frames,
             Some(ModelKind::Alias { frames, .. }) => frames.len(),
             Some(ModelKind::Brush) | None => 1,
         };

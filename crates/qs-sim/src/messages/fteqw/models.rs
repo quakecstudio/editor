@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use qc_builtins::INLINE_MODEL_PREFIX;
 use qc_builtins::engine_state::Precache;
 use qc_builtins::fte::{FteError, Function};
-use qc_progs::Game;
+use qc_progs::{Game, ModelFormats};
 use qc_vm::RunError;
 use qc_vm::convert::int_to_float;
 use qs_mdl::mdl::{IdLimits, MdlRules};
-use qs_mdl::{Mdl, Sprite};
+use qs_mdl::{Mdl, SpriteFile};
 use qs_units::{Bounds, Vec3};
 
 use super::names::puzzle_model;
@@ -25,6 +25,9 @@ use crate::server::ServerCall;
 
 /// The box that an entity gets with a model whose own is not known.
 const PLAIN_BOX: Bounds = Bounds::new(Vec3::splat(-16.0), Vec3::splat(16.0));
+
+/// `hexen2expansion`: how much wider the box of an alias model is to each side in Hexen II.
+const HEXEN2_EXPANSION: f32 = 10.0;
 
 /// What the server keeps of the models that entities have been given.
 #[derive(Clone, Debug, Default)]
@@ -138,7 +141,12 @@ impl ServerCall<'_, '_, '_> {
         let is_map = is_inline || name.ends_with(b".bsp");
         let size = if is_map || is_measured && !has_own_box {
             let known = self.server.builtins.engine().known_bounds(&text);
-            known.map(|known| Bounds::new(known.mins.into(), known.maxs.into()))
+            let known = known.map(|known| Bounds::new(known.mins.into(), known.maxs.into()));
+            if is_map {
+                known
+            } else {
+                known.or_else(|| self.named_model_file(&text)?.bounds(HEXEN2_EXPANSION))
+            }
         } else if has_own_box {
             self.own_box(text)
         } else {
@@ -161,10 +169,10 @@ impl ServerCall<'_, '_, '_> {
         read
     }
 
-    /// Every pose of an alias model, or a sprite's size.
+    /// Every pose of an alias model, a sprite's size, or the box of a model with animations.
     fn read_box(&self, name: &str) -> Option<Bounds> {
         let bytes = (self.server.files)(name)?;
-        if let Ok(sprite) = Sprite::read(&bytes) {
+        if let Ok(SpriteFile { sprite, .. }) = SpriteFile::read(&bytes, ModelFormats::Fte) {
             let (mins, maxs) = sprite.bounds();
             let corner = |corner: [i32; 3]| Vec3::from(corner.map(int_to_float));
             return Some(Bounds::new(corner(mins), corner(maxs)));
@@ -173,7 +181,9 @@ impl ServerCall<'_, '_, '_> {
             Game::Quake | Game::QuakeWorld => MdlRules::Quake,
             Game::Hexen2 => MdlRules::Hexen2,
         };
-        let model = Mdl::read_for(&bytes, IdLimits::Unchecked, rules).ok()?;
+        let Ok(model) = Mdl::read_for(&bytes, IdLimits::Unchecked, rules) else {
+            return self.named_model_file(name)?.bounds(0.0);
+        };
         let (mins, maxs) = model.pose_bounds();
         Some(Bounds::new(Vec3::from(mins), Vec3::from(maxs)))
     }

@@ -71,6 +71,15 @@ pub struct GameProfile {
     engine: Engine,
 }
 
+/// Which files of models an engine reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelFormats {
+    /// The game's own: `.mdl` and the first version of `.spr` (MDL-1, SPR-1).
+    Id,
+    /// Also IQM, Half-Life's models and two more versions of `.spr` (FTEMDL-4, FTEMDL-15).
+    Fte,
+}
+
 impl Default for GameProfile {
     /// Quake on id's engine.
     fn default() -> Self {
@@ -268,6 +277,22 @@ impl GameProfile {
             | Engine::Kex
             | Engine::QuakeWorld
             | Engine::Hexen2 => false,
+        }
+    }
+
+    /// Which files of models the engine reads.
+    #[must_use]
+    pub const fn model_formats(self) -> ModelFormats {
+        match self.engine {
+            Engine::Fteqw => ModelFormats::Fte,
+            Engine::Vanilla
+            | Engine::QuakeSpasm
+            | Engine::Ironwail
+            | Engine::VkQuake
+            | Engine::DarkPlaces
+            | Engine::Kex
+            | Engine::QuakeWorld
+            | Engine::Hexen2 => ModelFormats::Id,
         }
     }
 

@@ -7,6 +7,7 @@
     reason = "test code: a failed unwrap or index is a failed test; a frame's size is small"
 )]
 
+use qc_progs::ModelFormats;
 use qs_mdl::spr::{
     SPR_FACING_UPRIGHT, SPR_MAGIC, SPR_ORIENTED, SPR_SINGLE, SPR_VERSION, SPR_VP_PARALLEL,
     SPR_VP_PARALLEL_ORIENTED, SPR_VP_PARALLEL_UPRIGHT,
@@ -100,7 +101,7 @@ fn palette() -> Palette {
 }
 
 fn read(spec: &SprSpec) -> SpriteModel {
-    SpriteModel::read("progs/s_test.spr", &spr(spec), &palette()).unwrap()
+    SpriteModel::read("progs/s_test.spr", &spr(spec), &palette(), ModelFormats::Id).unwrap()
 }
 
 /// An eye at the origin looking down +x, right -y, up +z.
@@ -152,7 +153,7 @@ fn group(kind: i32, intervals: &[f32]) -> SprSpec {
 
 #[test]
 fn a_file_that_is_not_a_sprite_is_reported() {
-    let error = SpriteModel::read("x.spr", b"IDPO", &palette()).unwrap_err();
+    let error = SpriteModel::read("x.spr", b"IDPO", &palette(), ModelFormats::Id).unwrap_err();
     assert!(
         matches!(error, SpriteError::Spr(ref m) if m.starts_with("x.spr: ")),
         "{error}"

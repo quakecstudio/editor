@@ -157,7 +157,7 @@ impl Client {
             if !linked && ent.has_model() {
                 ent.model = 0;
                 ent.lerpflags.reset_move = true;
-                ent.lerpflags.reset_anim = true;
+                ent.restart();
             }
         }
     }

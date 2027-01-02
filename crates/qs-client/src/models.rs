@@ -13,6 +13,7 @@
 
 use qc_vm::convert::int_to_float;
 
+use qs_mdl::animated::AnimatedModel;
 use qs_mdl::mdl::{Mdl, MdlFrameEntry};
 use qs_mdl::spr::Sprite;
 use qs_sim::collision::LeafTree;
@@ -66,6 +67,11 @@ pub enum ModelKind {
     /// A `.spr`: how many frame entries it has, `numframes`.
     Sprite {
         /// Its frame entries.
+        frames: usize,
+    },
+    /// An IQM or a Half-Life model: how many animations it has (FTEMDL-4).
+    Animated {
+        /// Its animations.
         frames: usize,
     },
 }
@@ -169,6 +175,25 @@ impl ModelInfo {
         Bounds::new(mins, maxs)
     }
 
+    /// An IQM or a Half-Life model's info. A Half-Life model has neither flags nor bounds.
+    #[must_use]
+    pub const fn animated(model: &AnimatedModel) -> Self {
+        let (flags, bounds) = match model {
+            AnimatedModel::Alias(alias) => (alias.flags.cast_signed(), alias.bounds),
+            AnimatedModel::HalfLife(_) => (0, Bounds::at(Vec3::ZERO)),
+        };
+        Self {
+            kind: ModelKind::Animated {
+                frames: model.animation_count(),
+            },
+            flags,
+            random_sync: false,
+            nolerp: false,
+            crc: 0,
+            bounds,
+        }
+    }
+
     /// A sprite's info from its file.
     #[must_use]
     pub fn sprite(sprite: &Sprite<'_>) -> Self {
@@ -207,7 +232,7 @@ impl ModelInfo {
     pub fn frame(&self, frame: usize) -> Option<FrameInfo> {
         match &self.kind {
             ModelKind::Alias { frames } => frames.get(frame).or_else(|| frames.first()).copied(),
-            ModelKind::Brush | ModelKind::Sprite { .. } => None,
+            ModelKind::Brush | ModelKind::Sprite { .. } | ModelKind::Animated { .. } => None,
         }
     }
 }

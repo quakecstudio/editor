@@ -23,6 +23,7 @@ const RGB: usize = 3;
 const FULL_TURN: f32 = 360.0;
 
 mod alias;
+mod animated;
 mod anorm_dots;
 mod camera;
 mod flat;

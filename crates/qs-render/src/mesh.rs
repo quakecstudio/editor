@@ -40,7 +40,7 @@ use crate::{CHANNEL_MAX, RGB, RGBA_BYTES};
 /// A face with no texinfo's `vecs`.
 const NO_VECS: [[f32; 4]; 2] = [[0.0; 4]; 2];
 /// `l+0.5`: a light's nearest texel (REND-5.3).
-const HALF: f32 = 0.5;
+pub(crate) const HALF: f32 = 0.5;
 /// GLQuake's `vid_gamma` on any card but a 3Dfx, "default to 0.7 on non-3dfx hardware"
 /// (REND-3.1).
 pub const GAMMA: f32 = 0.7;

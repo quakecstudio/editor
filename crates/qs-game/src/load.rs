@@ -199,7 +199,7 @@ impl Args {
         let look = self.drawn_look();
 
         let search_path = Rc::new(self.search_path(request.host.kept())?);
-        let mut files = GameFiles::new(&search_path, self.profile.game());
+        let mut files = GameFiles::new(&search_path, *self.profile);
         let palette = self.palette(&search_path)?;
         let bsp_name = format!("maps/{map}.bsp");
         let bsp_bytes = required(&search_path, &bsp_name)?;

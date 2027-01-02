@@ -40,17 +40,22 @@ impl Client {
         }
         // H2-21.4: `r_origin`, which the next frame's snow reads.
         self.state.set_view_origin(refdef.origin);
-        let weapon_poses = if refdef.weapon.model == ModelIndex::NONE {
-            None
+        let (weapon_poses, weapon_animation) = if refdef.weapon.model == ModelIndex::NONE {
+            (None, None)
         } else {
-            self.drawn.weapon.model = refdef.weapon.model.get();
+            let model = refdef.weapon.model.get();
+            if self.drawn.weapon.model != model {
+                // `CL_LinkViewModel`: "if the model changed, reset everything."
+                self.drawn.weapon.lerp.animation = None;
+            }
+            self.drawn.weapon.model = model;
             self.drawn.weapon.frame = refdef.weapon.frame;
             // CLIENT-9.8: the weapon takes the view entity's LERP_FINISH.
             self.drawn.weapon.lerpflags.finish = self
                 .entities
                 .get(self.level.viewentity)
                 .and_then(|e| e.lerpflags.finish);
-            self.alias_poses_for_weapon()
+            (self.alias_poses_for_weapon(), self.animation_for_weapon())
         };
 
         let statics = self
@@ -67,6 +72,7 @@ impl Client {
                 skin: e.skin,
                 syncbase: 0.0,
                 poses: None,
+                animation: None,
                 alpha: e.alpha,
                 scale: e.scale,
                 looks: self.state.static_looks(j),
@@ -87,6 +93,7 @@ impl Client {
                 .flatten(),
             view: refdef,
             weapon_poses,
+            weapon_animation,
             weapon_alpha: self.drawn.weapon.alpha,
             weapon_looks: self.state.weapon_looks(self.level.viewentity),
             blend,

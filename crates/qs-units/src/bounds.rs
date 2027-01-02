@@ -80,7 +80,7 @@ impl Corner for DVec3 {
 /// A box whose `mins` is above its `maxs` on an axis holds nothing. Such a box is where a
 /// loop starts that widens a box to hold each point it meets, as id's `ClearBounds` does.
 /// It is written to JSON as the two corners, `[mins, maxs]`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bounds<V = Vec3> {
     mins: V,
     maxs: V,

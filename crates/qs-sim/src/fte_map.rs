@@ -14,12 +14,16 @@ use qc_progs::Def;
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{InProgram, ProgramNumber, RunError};
+use qs_mdl::animated::AnimatedModel;
 use qs_units::Vec3;
 
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, PARM5};
 use crate::collision::surfaces::{Attribute, Surface, Surfaces};
-use crate::collision::{CollisionError, Impact, MoveFlags, all_contents, whole, world_move};
+use crate::collision::{
+    CollisionError, Impact, MoveFlags, Struck, all_contents, whole, world_move,
+};
 use crate::console::command_names;
+use crate::fte_models::ModelFile;
 use crate::physics::Pushed;
 use crate::server::ServerCall;
 use crate::{HALF, POINT};
@@ -231,21 +235,55 @@ impl ServerCall<'_, '_, '_> {
         self.set_trace_bits("trace_endcontents", impact.contents.bits());
         let hit = int_to_float(impact.contents.darkplaces());
         self.set_named_global("trace_dphitcontents", [Slot::from_f32(hit)]);
-        // A map's own hulls and brushes do not say which face a move met.
-        self.set_trace_bits("trace_surfaceflags", 0);
-        for name in [
-            "trace_surfacename",
-            "trace_dphittexturename",
-            "trace_dpstartcontents",
-            "trace_dphitq3surfaceflags",
-            "trace_brush_id",
-            "trace_brush_faceid",
-            "trace_surface_id",
-            "trace_bone_id",
-            "trace_triangle_id",
-        ] {
-            self.set_named_global(name, [Slot::ZERO]);
+        self.set_struck_globals(impact.struck);
+    }
+
+    /// Sets the globals that say which part of a thing a move met (FTEBI-46.4). A map's own hulls
+    /// and brushes do not say which face it was.
+    fn set_struck_globals(&mut self, struck: Struck) {
+        let counted = |index: usize| i32::try_from(index.saturating_add(1)).unwrap_or(0);
+        let mut name = None;
+        let (mut flags, mut surface, mut bone, mut triangle) = (0, 0, 0, 0);
+        let (mut brush, mut side) = (0, 0);
+        match struck {
+            Struck::Unknown => {}
+            Struck::Hitbox(hit) => {
+                (brush, side) = (counted(hit.number), i32::from(hit.side));
+                (surface, bone) = (hit.body, counted(hit.bone));
+            }
+            Struck::Triangle(hit) => {
+                bone = hit.bone.map_or(0, counted);
+                triangle = counted(hit.triangle);
+                let file = self.model_file(hit.model);
+                if let Some(AnimatedModel::Alias(model)) = file
+                    .as_ref()
+                    .and_then(ModelFile::animated)
+                    .map(|model| &**model)
+                    && let Some(met) = model.surfaces.get(hit.surface)
+                {
+                    name = Some(met.struck_name.clone()).filter(|name| !name.is_empty());
+                    flags = met.flags.cast_signed();
+                    surface = met.id.number().cast_signed();
+                }
+            }
         }
+        let strings = &mut self.server.builtins.engine_mut().strings;
+        let name = name.map_or(0, |name| strings.set_temp(name));
+        for (global, value) in [
+            ("trace_surfacename", name),
+            ("trace_dphittexturename", name),
+            ("trace_dpstartcontents", 0),
+            ("trace_brush_id", brush),
+            ("trace_brush_faceid", side),
+            ("trace_surface_id", surface),
+            ("trace_bone_id", bone),
+            ("trace_triangle_id", triangle),
+        ] {
+            self.set_named_global(global, [Slot::from_i32(value)]);
+        }
+        let as_float = double_to_float(f64::from(flags.cast_unsigned()));
+        self.set_named_global("trace_dphitq3surfaceflags", [Slot::from_f32(as_float)]);
+        self.set_trace_bits("trace_surfaceflags", flags);
     }
 
     /// Sets a global of bits that FTE has as a float, `name` with an `f`, and as an int, with an

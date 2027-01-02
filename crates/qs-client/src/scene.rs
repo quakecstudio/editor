@@ -4,6 +4,7 @@
 //! interpolation, the dynamic lights, the particles, the eye and the weapon, and the blend
 //! over the view.
 
+use qs_mdl::animated::Region;
 use qs_units::Vec3;
 use std::sync::Arc;
 
@@ -72,6 +73,9 @@ pub struct SceneEntity {
     pub syncbase: f32,
     /// The poses an alias model blends (CLIENT-7.3); `None` for another model.
     pub poses: Option<PoseBlend>,
+    /// The animations that an IQM or a Half-Life model blends (FTEMDL-16.1). Without them it
+    /// shows `frame` at the scene's time.
+    pub animation: Option<Region>,
     /// Its alpha and scale, as the server sent them (CLIENT-9.3, CLIENT-9.4).
     pub alpha: EntAlpha,
     pub scale: EntScale,
@@ -196,6 +200,8 @@ pub struct Scene {
     pub stereo: Option<Stereo>,
     /// The weapon's pose blend, when it has a model.
     pub weapon_poses: Option<PoseBlend>,
+    /// The weapon's animations, when it is an IQM or a Half-Life model (FTEMDL-16.1).
+    pub weapon_animation: Option<Region>,
     /// The weapon's alpha, `cl.viewent.alpha` (CLIENT-9.6).
     pub weapon_alpha: EntAlpha,
     /// Hexen II's `cl.viewent` looks: its draw flags and colour shade; `None` for Quake.

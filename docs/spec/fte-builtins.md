@@ -528,6 +528,26 @@ as C's conversion to a `size_t` gives on id's machine.
   - The server tells a player of the items in `items2` only when the program declares that field.
   - The text of a level's world is in `message`, and the engine's own field of that kind is named `_message`.
 
+## FTEBI-17 JSON
+
+**Source:** `common/json.c`, `JSON_Parse`, `JSON_ParseNode`, `JSON_ParseString`, `JSON_SkipWhite`, `JSON_ReadBody`.
+
+- **FTEBI-17.1** A text has one value, and none when the text is wrong. FTE reads a `.framegroups` file so
+  (FTEMDL-5.2). It differs from the JSON standard in these ways:
+
+  - Comments of C and C++ are blanks, and a UTF-8 byte order mark may be first.
+  - A list or an object may have a `,` after its last value.
+  - A key without a `:` is passed over, and so is one whose value is missing at the end.
+  - A word without quotes is a number, whatever it is. `true`, `false` and `null` may be in capitals.
+  - A blank between a value of a list and the `,` after it is wrong.
+
+  Ours also refuses a value that is inside more than 1000 others, where FTE runs out of stack.
+- **FTEBI-17.2** In a string, `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r` and `\t` are the standard's characters, and any
+  other one after a `\` stays with its `\`. A `\u` and four digits is a character, or a half of one, in UTF-8. FTE looks
+  for the digits in the text that it is writing and so finds none that are there. Ours finds them. A key is kept as it
+  is written.
+The builtins that read JSON for a program are issue P10-01 of the plan.
+
 ## FTEBI-19 The program's functions and globals by name
 
 **Source:** `common/pr_bgcmd.c`, `PF_externcall`, `PF_externrefcall`, `PF_externset`, `PF_externvalue`,
@@ -1186,6 +1206,8 @@ A level has a list of its models, one of its sounds, and one of its effects. A m
     `sv_gameplayfix_setmodelsize_qw`, and otherwise the entity keeps its box.
   - For a program of Hexen II's the box is the model's own with 10 units more to each side. A sprite has no more.
   - With `sv_gameplayfix_setmodelrealbox` the box is the model's own in every game.
+  - FTE gives a Half-Life model no box of its own. Where the model's own is used, all of its box is at the entity's
+    place.
   - A model of the map that does not exist changes no box. Neither does a `.bsp` file that does not, nor a file that
     Hexen II does not find.
 
@@ -1493,13 +1515,134 @@ recorded games. A program is still asked about each of them.
 - **FTEBI-39.8** The console has FTE's `set`, `seta`, `set_tp`, `setfl`, `toggle`, `inc`, `vstr`, `localinfo` and
   `serverinfo`. It does not have the rest of FTE's scripting, which is `if` and names after `$`.
 
+## FTEBI-43 The animations of a model
+
+**Source:** `client/pr_skelobj.c`, `PF_frametoname`, `PF_frameforname`, `PF_frameforaction`, `PF_frameduration`,
+`PF_modelframecount`, `PF_processmodelevents`, `PF_getnextmodelevent`, `PF_getmodeleventidx`, `PF_skintoname`,
+`PF_skinforname`; `server/pr_cmds.c`, `SVPR_GetCModel`. What the models have is in [`fte-models.md`](fte-models.md).
+
+- **FTEBI-43.1** `frametoname`, `frameduration` and `modelframecount` give what an animation is named, how long it lasts
+  and how many there are. `frameforname` gives the number of an animation, and -1 without one of that name. An animation
+  that the model does not have has no name and lasts 0.
+- **FTEBI-43.2** `frameforname` gives 0 for a map, a sprite and the empty model 0, whatever the name is.
+- **FTEBI-43.3** `frameforaction` gives an animation with an action (FTEMDL-3.3), and -1 without one. Its second
+  parameter is an `int`.
+- **FTEBI-43.4** A server does not load skins, so `skintoname` gives no name and `skinforname` gives -1.
+- **FTEBI-43.5** A model is read when a program first asks for something in it, and the console then says what is wrong
+  with it. For a file that is missing or refused it says "Unable to load" and the name.
+- **FTEBI-43.6** `processmodelevents` calls a function for each event from a time on, up to but without another time. It
+  gives the function the event's time, code and text, then sets the program's first time to the second. When the two
+  times are the same it does nothing.
+- **FTEBI-43.7** `getnextmodelevent` gives 1 and the first event after a time, up to and with another time. Without one
+  it gives 0, the second time, the code 0 and no text.
+- **FTEBI-43.8** `getmodeleventidx` gives 1 and an event by its number (FTEMDL-3.7), or 0 with the time and code 0.
+
+The events of an animation that loops go on in the next round (FTEMDL-3.6). Rounds that take no time would never end, so
+ours stops there.
+
+## FTEBI-44 Skeletons and tags
+
+**Source:** `client/pr_skelobj.c`, `skel_get`, `skel_create`, `PF_skel_create`, `PF_skel_build`, `PF_skel_build_ptr`,
+`PF_skel_get_numbones`, `PF_skel_get_bonename`, `PF_skel_get_boneparent`, `PF_skel_find_bone`, `PF_skel_get_bonerel`,
+`PF_skel_get_boneabs`, `PF_skel_set_bone`, `PF_skel_set_bone_world`, `PF_skel_premul_bone`, `PF_skel_premul_bones`,
+`PF_skel_postmul_bone`, `PF_skel_copybones`, `PF_skel_delete`, `PF_skel_mmap`, `PF_skel_ragedit`, `PF_gettaginfo`,
+`PF_gettagindex`, `bonemat_fromentity`, `bonemat_fromqcvectors`; `server/pr_cmds.c`, `SVPR_Get_FrameState`;
+`common/pr_bgcmd.c`, `PF_setattachment`.
+
+A *skeleton* is a program's own pose of a model. Skeletons and bones are counted from 1.
+
+- **FTEBI-44.1** `skel_create` makes a skeleton for a model. Its bones are told from the bones that carry them, or all
+  from the model when the second parameter is not 0. It gives 0 for a model without bones. A skeleton of the second kind
+  also has the tags. Every number of a new skeleton is 0.
+- **FTEBI-44.2** `skel_delete` ends a skeleton. A later `skel_create` for as many bones takes its number and its memory,
+  but not in the same frame. FTE's server never moves the time that it compares, so there no number is taken again.
+- **FTEBI-44.3** `skel_build` blends what an entity shows into a skeleton. Each bone keeps the part of itself that the
+  fourth parameter says, and gets the part that the last one says. Without the last parameter the two parts are 1
+  together. The first and last bone may be given, and 0 is the end on that side.
+  - For skeleton 0 it makes a new one, which knows no model.
+  - Without the model or the skeleton it gives 0.
+  - A skeleton told from the model can only be built as a whole, and is told from the carriers from then on. For a part
+    of it the console says "skel_build on non-relative skeleton".
+- **FTEBI-44.4** An entity shows the animation `frame` at the time `frame1time`. Its bones up to `basebone` show
+  `baseframe` (FTEMDL-2.4). Its `skeletonindex` takes the place of both.
+- **FTEBI-44.5** `skel_build_ptr` does the same from a list of `skelblend_t` in the program's memory. Each has a model
+  or another skeleton's, a range of bones, the part that is kept, and four animations with a time and a weight.
+  - A record that keeps all and adds nothing is passed over. One that keeps nothing and adds nothing clears its first
+    bone alone.
+  - It gives 0 when a record's size is less than that of a `skelblend_t`.
+  - An address that is not the program's ends the game.
+  - FTE writes past a skeleton that has fewer bones than the record's model. Ours stops at the skeleton's last.
+- **FTEBI-44.6** `skel_get_bonerel` tells a bone from the one that carries it, and `skel_get_boneabs` from the model.
+  Both set `v_forward`, `v_right` and `v_up`. For a bone that is not there they give the map's own directions and the
+  place 0. When the skeleton is told from the model, FTE multiplies the two matrices of `skel_get_bonerel` in the wrong
+  order, and so does ours. For a bone without a carrier FTE then reads what is before the skeleton. Ours gives the bone
+  as it is.
+- **FTEBI-44.7** `skel_set_bone` sets a bone. `skel_premul_bone` turns one before what it was, `skel_premul_bones` does
+  so for a range, and `skel_postmul_bone` turns one after. Each takes three directions, or uses `v_forward`, `v_right`
+  and `v_up` without them. A bone that is not there is left out.
+- **FTEBI-44.8** `skel_copybones` copies a range of bones between two skeletons. To one that is told from the model it
+  copies the bones as told from it. The other way round it copies nothing.
+- **FTEBI-44.9** `gettaginfo` gives where a bone or tag of an entity is in the map, and sets the three directions. Tag
+  0, or one that is not there, is the entity's own place. When the entity is held by another (`tag_entity`), the place
+  is told through that one, and so on. The entity itself is held at the tag that was asked for, and each one after at
+  its `tag_index`. The pitch of a model that is not the map's or Half-Life's is turned by `r_meshpitch`.
+- **FTEBI-44.10** `skel_set_bone_world` puts a bone of an entity's skeleton at a place of the map. With four parameters
+  the last has angles. With more there are three directions, and with fewer the program's globals are used.
+- **FTEBI-44.11** `setattachment` has an entity held by another at a tag. Without a name, or when the tag is not there,
+  the entity is held at the other's own place. For a tag that is not there a developer's console says so.
+- **FTEBI-44.12** `skel_mmap` gives the address of a skeleton's matrices, each of 12 floats, and 0 without a skeleton.
+  The program may write there. `skel_ragupdate` gives 0, because ours, as an FTE server without that plugin, has no
+  engine for rigid bodies.
+- **FTEBI-44.13** `skel_get_bonename`, `skel_get_boneparent`, `skel_find_bone` and `gettagindex` give no name, or 0, for
+  what is not there. The first bone's carrier is 0.
+
+## FTEBI-46 A move that meets a model itself
+
+**Source:** `server/world.c`, `World_ClipMoveToEntity`, `World_TransformedTrace`, `World_Move`; `common/com_mesh.c`,
+`PlaneNearest`, `Mod_Trace_Trisoup`, `Mod_Trace`, `Mod_SetMeshModelFuncs`, `Alias_TransformVerticies_V`;
+`gl/gl_hlmdl.c`, `HLMDL_Trace`; `server/pr_cmds.c`, `set_trace_globals`; `common/pmovetst.c`, `PM_TestPlayerPosition`,
+`PM_PlayerTrace`.
+
+A move is stopped by the box of an entity. `MOVE_HITMODEL` (4) asks for more: a move that meets the box goes on to the
+model that the entity shows.
+
+- **FTEBI-46.1** With `MOVE_HITMODEL`, the model decides when all of these hold. Otherwise the box does.
+  - The box stops the move, or the move starts in it.
+  - The entity is no portal, and no part of a map is its shape.
+  - Its model is one with animations. A sprite or no model leaves what the box gave.
+- **FTEBI-46.2** A model of triangles stops a move at the first triangle that the mover's box meets from its front. The
+  move ends one 32nd of a unit before the triangle. A move that starts behind the triangles, or among them, does not
+  start in something solid. The normal is that of the triangle, turned with the entity.
+- **FTEBI-46.3** The model is posed as the entity shows it.
+  - Bones are blended as they are in FTEBI-44. A model without bones shows one whole pose, with nothing between two.
+  - The entity's pitch is multiplied by `r_meshpitch` (-1) and its roll by `r_meshroll` (1). A Half-Life model takes
+    both as they are.
+  - What a negative `skin` makes of the entity counts for the box alone.
+- **FTEBI-46.4** The globals tell what was met.
+  - For a triangle these are `trace_surfaceflags`, `trace_surfacename` with 15 letters at most, `trace_surface_id`,
+    `trace_bone_id` and `trace_triangle_id`. The three numbers count from 1. The bone is the one that pulls a corner the
+    most.
+  - For a box around a bone they are `trace_brush_id`, its number from 1, `trace_brush_faceid`, its side from 1, and
+    `trace_bone_id`. `trace_surface_id` is the part of the body. The side is 0 for a move that starts in the box.
+- **FTEBI-46.5** A model that nothing can move is an `.iqm` without bones. As the shape of an entity whose `solid`
+  is `SOLID_BSP`, it stops every move with its triangles, as FTEBI-47 says, and needs no `MOVE_HITMODEL`.
+- **FTEBI-46.6** A player's own movement meets the triangles of an entity whose `solid` is `SOLID_BSP`.
+  - The model has its first pose, or the one that its bones start from. Its angles are taken as they are.
+  - A Half-Life model never stops a player.
+- **FTEBI-46.7** A Half-Life model stops a move with the boxes around its bones. FTE misplaces them for an entity that
+  is turned, for want of a term in `R_ConcatTransformsAxis`. Ours turns them with the entity.
+
+`MOVE_LAGGED` (64) moves other players back to where a distant player last saw them. Everyone who plays in ours is on
+the same machine and sees the present. So the move is an ordinary one.
+
 ## FTEBI-47 Solids of any size of mover
 
-**Source:** `common/com_bih.c`, `BIH_ClipBoxToBrush`, `BIH_TestBoxInBrush`, `BIH_RecursiveTrace`, `BIH_RecursiveTest`,
-`BIH_Trace`, `BIH_TestContents`, `BIH_BuildNode`, `BIH_Build`; `common/q1bsp.c`, `Q1BSP_LoadBrushes`.
+**Source:** `common/com_bih.c`, `BIH_ClipToTriangle`, `BIH_TestToTriangle`, `BIH_ClipBoxToBrush`, `BIH_TestBoxInBrush`,
+`BIH_RecursiveTrace`, `BIH_RecursiveTest`, `BIH_Trace`, `BIH_TestContents`, `BIH_BuildNode`, `BIH_Build`,
+`BIH_BuildAlias`; `common/q1bsp.c`, `Q1BSP_LoadBrushes`.
 
 A map's hulls suit a few sizes of mover. A map can also list its brushes, in the lump `BRUSHLIST` of its extended part.
-FTE keeps those in a tree that stops a mover of any size.
+FTE keeps those, and the triangles of the models of FTEBI-46.5, in a tree that stops a mover of any size.
 
 - **FTEBI-47.1** The lump has one list after another. Each has a version, the number of a model of the map, how many
   brushes there are, and how many planes. A brush has its box, its contents as a leaf of the map has them, how many
@@ -1510,6 +1653,9 @@ FTE keeps those in a tree that stops a mover of any size.
 - **FTEBI-47.3** A move is stopped where the mover's box first meets a solid, one 32nd of a unit before it. One that
   starts in a solid starts solid, and goes on to what else is in its way. What does not move is only tested for being in
   one. An entity whose `geomtype` is 3 moves as a pillar with round ends.
+- **FTEBI-47.4** A triangle is solid for 4 units behind its face, for a move that comes within about a unit of its
+  box. A box is stopped by the sides of the box around the triangle too, so that it does not catch on a sharp edge.
+  `pointcontents` finds no triangle.
 - **FTEBI-47.5** The tree does not change how far a move gets to a solid. Fewer than 8 solids are looked at in turn, and
   more are divided in halves along an axis. Of two solids that are just as far off, the one that the tree looks at last
   stops the move. Each ends the move a 32nd of a unit before its own face, so `trace_fraction` can depend on which one

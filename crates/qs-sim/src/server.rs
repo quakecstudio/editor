@@ -4,6 +4,7 @@
 //! What the server holds while a level runs ([`Server`]), and what the engine's own code can do
 //! with it while it runs ([`ServerCall`], in `call.rs`).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use qc_builtins::engine_state::{MapOrigin, ModelBounds, Overflow, Precache};
@@ -14,6 +15,7 @@ use qs_bsp::{Bsp, BspVersion, Submodel};
 use crate::clients::{Clients, Watched};
 use crate::collision::Collision;
 use crate::debug::{Debugger, Profile};
+use crate::fte_models::{ReadModels, Skeletons};
 use crate::messages::{FteLevel, ServerMessages, Vis};
 use crate::physics::fteqw::FteFrames;
 use crate::physics::quakeworld::QuakeWorldServer;
@@ -87,6 +89,10 @@ pub struct Server {
     pub(crate) movevars: MoveVars,
     /// What FTEQW's server keeps of the level for its clients (FTEBI-25, FTEBI-30 to FTEBI-32).
     pub(crate) fte: FteLevel,
+    /// The models that FTEQW has read for a move or for the program (FTEBI-43.5).
+    pub(crate) read_models: RefCell<ReadModels>,
+    /// The skeletons of FTEQW's program (FTEBI-44).
+    pub(crate) skeletons: Skeletons,
 }
 
 impl Server {
@@ -127,6 +133,8 @@ impl Server {
             frames: FteFrames::default(),
             movevars: MoveVars::default(),
             fte: FteLevel::default(),
+            read_models: RefCell::default(),
+            skeletons: Skeletons::default(),
         }
     }
 

@@ -1,0 +1,40 @@
+# A player of FreeCS walks, jumps, crouches and climbs a ladder (FTEBI-21). FreeCS moves its players
+# with its own QuakeC, once for each command. The game directory is that of `freecs-rules.scenario`,
+# and the map is ours (`cargo xtask scenario xtask/fixtures/scenarios/freecs-moves.scenario --map
+# xtask/fixtures/scenarios/freecs/ladder.map --game quakeworld --on fteqw -- -basedir <dir> -game
+# cstrike`; .github/workflows/ci.yml).
+map ladder
+start 100 112 60 0
+engine +set
+engine g_gametype
+engine deathmatch
+frames 40
+expect field player classname == "player_csdm"
+expect field player origin_z < 37.1
+expect field player maxs == '16 16 37'
+# It walks.
+move 0 0 0 400 0 0 0 0
+frames 36
+expect field player origin_x > 150
+expect field player origin_z < 37.1
+# It jumps, and lands.
+move 0 0 0 0 0 0 2 0
+frames 10
+expect field player origin_z > 55
+move 0 0 0 0 0 0 0 0
+frames 60
+expect field player origin_z < 37.1
+# It crouches, and stands up.
+move 0 0 0 0 0 0 128 0
+frames 30
+expect field player maxs == '16 16 19'
+expect field player origin_z < 19.1
+move 0 0 0 400 0 0 0 0
+frames 200
+expect field player maxs == '16 16 37'
+# It is at the ladder now, and climbs it as it looks up.
+expect field player origin_x > 480
+expect field player origin_z < 37.1
+move -60 0 0 400 0 0 0 0
+frames 60
+expect field player origin_z > 150

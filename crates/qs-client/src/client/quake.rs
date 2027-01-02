@@ -32,7 +32,7 @@ use crate::client::intermission::{
 use crate::client::limits::CLIENT_MAX_SCOREBOARD;
 use crate::client::player::{CLIENT_DEFAULT_VIEWHEIGHT, stat};
 use crate::client::scoreboard::Score;
-use crate::client::{CLIENT_SIGNONS, Client};
+use crate::client::{CLIENT_SIGNONS, Client, ModelIndex};
 use crate::devstats::PrecacheWarning;
 use crate::entity::{Baseline, Entity};
 use crate::message::{
@@ -484,10 +484,12 @@ impl Client {
         self.level.model_names = vec![String::new()];
         self.level.model_names.extend(model_names.iter().cloned());
         for name in &model_names {
-            let info = models
-                .describe(name)
-                .ok_or_else(|| ParseError::ModelNotFound(name.clone()))?;
-            self.level.models.push(Some(info));
+            let info = models.describe(name);
+            let model = ModelIndex::new(self.level.models.len());
+            if info.is_none() && !self.misses_model(name, model, events) {
+                return Err(ParseError::ModelNotFound(name.clone()));
+            }
+            self.level.models.push(info);
         }
         // The world is model 1; CL_EntityNum (0) holds it.
         self.entity_num(0)?;
@@ -500,6 +502,22 @@ impl Client {
             sounds: sound_names,
         });
         Ok(())
+    }
+
+    /// Whether the client goes on without a model that it cannot read, `model` of the list. Id's client stops (CLIENT-1.1). On a server of FTE's only the map does that, and the
+    /// console tells of any other (FTEMDL-16.2).
+    pub(super) fn misses_model(
+        &self,
+        name: &str,
+        model: ModelIndex,
+        events: &mut Vec<Event>,
+    ) -> bool {
+        let goes_on = self.fteqw.is_some() && model.get() > 1;
+        if goes_on {
+            let text = format!("^&C0Unable to load {name}\n");
+            events.push(Event::Print(text.into_bytes()));
+        }
+        goes_on
     }
 
     /// `CL_ParseUpdate (bits)` (CLIENT-2), with the FitzQuake lineage's lerp flags
@@ -548,7 +566,7 @@ impl Client {
         )]
         let mut forcelink = ent.msgtime != mtime[1];
         if ent.msgtime + CLIENT_LERP_RESET_GAP < mtime[0] {
-            ent.lerpflags.reset_anim = true;
+            ent.restart();
         }
         ent.msgtime = mtime[0];
         let mut modnum = if bits & U_MODEL != 0 {
@@ -656,7 +674,7 @@ impl Client {
         let model = self.level.models.get(modnum).and_then(Option::as_ref);
         if modnum != ent.model {
             ent.model = modnum;
-            ent.lerpflags.reset_anim = true;
+            ent.restart();
             match model {
                 Some(info) => {
                     ent.syncbase = if info.random_sync {

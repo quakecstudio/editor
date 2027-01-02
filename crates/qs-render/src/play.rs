@@ -24,18 +24,22 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use qc_builtins::math::q_atof;
+use qc_progs::ModelFormats;
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
     Anchor, BarLayout, ClassColors, CrossPixmap, Crosshair, DevStat, DevStats, EntAlpha,
     EntitySlot, Fade, HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, NET_GRAPH_SIZE,
     PlayerTexture, Row, Scene, SceneEntity, ScreenPic, ViewSize, Wearing,
 };
+use qs_mdl::FileKind;
+use qs_mdl::animated::{AnimatedModel, Region};
 use qs_units::{Axis, Vec3};
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
 use crate::alias::{
     AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, SHADE_SCALE, Shading, entity_light,
 };
+use crate::animated::AnimatedMesh;
 use crate::camera::Camera;
 use crate::gpu::{
     AliasDraw, Assets, EntityPass, FlatBlend, FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback,
@@ -496,6 +500,8 @@ enum Model {
     Alias(AliasModel, usize),
     /// The MD5 model that replaces an `.mdl`, and its first skin's index (REND-12.1).
     Md5(Md5Model, usize),
+    /// An IQM or a Half-Life model, and its first picture's index (FTEMDL-16).
+    Animated(AnimatedMesh, usize),
     /// A `.spr`, and the index of its first frame among the renderer's frames.
     Sprite(SpriteModel, usize),
     /// A brush model of the map, `*n`: the mesh's model `n`.
@@ -528,6 +534,8 @@ pub struct Play {
     pub water_alpha: f32,
     /// Which game's rules the models' skins are uploaded by (H2-22.7).
     pub model_game: ModelGame,
+    /// Which files of models are read.
+    pub model_formats: ModelFormats,
     /// `skyfog` (REND-8.1).
     pub skyfog: f32,
     /// The 2D layer's size, `vid.width` and `vid.height` (HUD-1).
@@ -685,6 +693,7 @@ impl Play {
             fog: FogState::new(fog_parse_worldspawn(entities)),
             water_alpha: 1.0,
             model_game: ModelGame::Quake,
+            model_formats: ModelFormats::Id,
             skyfog: sky.skyfog,
             screen: DEFAULT_SCREEN,
             zfix: ModelDepth::Behind,
@@ -756,36 +765,74 @@ impl Play {
                 self.skins.extend_from_slice(model.images());
                 self.skin_splits.resize(self.skins.len(), None);
                 Model::Md5(model, first)
-            } else if name.ends_with(".mdl") {
-                let bytes =
-                    read(name).ok_or_else(|| PlayError::Model(format!("{name}: missing")))?;
-                let model = AliasModel::read(name, &bytes, &self.palette, self.skin_upload())?;
-                let first = self.skins.len();
-                for (image, texels) in model.images().iter().zip(model.texels()) {
-                    // REND-13.24: a skin with fullbright texels glows with them when they glow.
-                    self.skins.push(image.clone());
-                    self.skin_splits.push(
-                        self.palette
-                            .fullbright_split(texels, (image.width, image.height)),
-                    );
-                }
-                Model::Alias(model, first)
-            } else if name.ends_with(".spr") {
-                let bytes =
-                    read(name).ok_or_else(|| PlayError::Model(format!("{name}: missing")))?;
-                let model = SpriteModel::read(name, &bytes, &self.palette)?;
-                let first = self.frames.len();
-                self.frames.extend_from_slice(model.images());
-                Model::Sprite(model, first)
             } else if name.ends_with(".bsp") {
                 Model::External
             } else {
-                Model::None
+                self.read_model(name, read)?
             };
             self.models.push(model);
         }
         self.load_extra_skins(read);
         Ok(())
+    }
+
+    /// Reads a model that is a file of its own and no map. FTE goes on without one that is missing
+    /// or does not read (FTEMDL-16.2), of which its client has told.
+    fn read_model(
+        &mut self,
+        name: &str,
+        read: &dyn Fn(&str) -> Option<Vec<u8>>,
+    ) -> Result<Model, PlayError> {
+        let is_known = name.ends_with(".mdl") || name.ends_with(".spr");
+        let bytes = match (self.model_formats, read(name)) {
+            (ModelFormats::Id, _) if !is_known => return Ok(Model::None),
+            (_, Some(bytes)) => bytes,
+            (ModelFormats::Id, None) => {
+                return Err(PlayError::Model(format!("{name}: missing")));
+            }
+            (ModelFormats::Fte, None) => return Ok(Model::None),
+        };
+        let rules = self.skin_upload().rules();
+        let model = match FileKind::of(name, &bytes, self.model_formats, rules) {
+            FileKind::Mdl => self.read_mdl(name, &bytes),
+            FileKind::Sprite => {
+                let sprite = SpriteModel::read(name, &bytes, &self.palette, self.model_formats);
+                sprite.map_err(PlayError::from).map(|model| {
+                    let first = self.frames.len();
+                    self.frames.extend_from_slice(model.images());
+                    Model::Sprite(model, first)
+                })
+            }
+            FileKind::Animated => match AnimatedModel::read(name, &bytes, read) {
+                Ok(loaded) => {
+                    let mesh = AnimatedMesh::new(loaded.model, read, &self.palette);
+                    let first = self.skins.len();
+                    self.skins.extend_from_slice(mesh.images());
+                    self.skin_splits.resize(self.skins.len(), None);
+                    Ok(Model::Animated(mesh, first))
+                }
+                Err(_) => Ok(Model::None),
+            },
+        };
+        match self.model_formats {
+            ModelFormats::Id => model,
+            ModelFormats::Fte => Ok(model.unwrap_or(Model::None)),
+        }
+    }
+
+    /// Reads an `.mdl`, and adds its skins.
+    fn read_mdl(&mut self, name: &str, bytes: &[u8]) -> Result<Model, PlayError> {
+        let model = AliasModel::read(name, bytes, &self.palette, self.skin_upload())?;
+        let first = self.skins.len();
+        for (image, texels) in model.images().iter().zip(model.texels()) {
+            // REND-13.24: a skin with fullbright texels glows with them when they glow.
+            self.skins.push(image.clone());
+            self.skin_splits.push(
+                self.palette
+                    .fullbright_split(texels, (image.width, image.height)),
+            );
+        }
+        Ok(Model::Alias(model, first))
     }
 
     /// Hexen II's `gl_extra_textures` (H2-22.10): each `gfx/skin%d.lmp` from 100 to 255 there
@@ -990,7 +1037,7 @@ impl Play {
         // R_DrawEntitiesOnList: the alias and brush models, then the sprites.
         for entity in scene.entities.iter().chain(&scene.statics) {
             match self.models.get(entity.model.get()) {
-                Some(drawn @ (Model::Alias(..) | Model::Md5(..))) => {
+                Some(drawn @ (Model::Alias(..) | Model::Md5(..) | Model::Animated(..))) => {
                     // REND-14.2: "if (entalpha == 0) goto cleanup".
                     let alpha = entity.alpha.decode();
                     if alpha == 0.0 {
@@ -1027,7 +1074,12 @@ impl Play {
                             (Some(_), Facing::View) => Turn::facing(eye.origin, entity.origin),
                         },
                     };
-                    drawn.draw_alias(&alias, scene.time, &mut models);
+                    drawn.draw_alias(
+                        &alias,
+                        entity.animation,
+                        (scene.time, eye.origin),
+                        &mut models,
+                    );
                     // H2-22.10: "`GL_Bind(gl_extra_textures[skinnum - 100])`".
                     let extra = alias
                         .skin
@@ -1188,7 +1240,7 @@ impl Play {
         };
         // R_DrawViewModel (REND-4.11).
         let mut weapon = ModelFrame::default();
-        if let Some(drawn @ (Model::Alias(..) | Model::Md5(..))) =
+        if let Some(drawn @ (Model::Alias(..) | Model::Md5(..) | Model::Animated(..))) =
             self.models.get(refdef.weapon.model.get())
         {
             let looks = scene.weapon_looks.map(Looks);
@@ -1226,7 +1278,8 @@ impl Play {
                 turn: looks.map_or(Turn::Quake, |_| Turn::Hexen2),
             };
             if alias.alpha != 0.0 {
-                drawn.draw_alias(&alias, scene.time, &mut weapon);
+                let at = (scene.time, eye.origin);
+                drawn.draw_alias(&alias, scene.weapon_animation, at, &mut weapon);
             }
         }
         let screen = self.screen.map(f32_of_i32);
@@ -2211,9 +2264,12 @@ impl Model {
     fn facing(&self) -> Facing {
         match self {
             Self::Alias(model, _) => model.facing(),
-            Self::Md5(..) | Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {
-                Facing::Entity
-            }
+            Self::Md5(..)
+            | Self::Animated(..)
+            | Self::Sprite(..)
+            | Self::Submodel(_)
+            | Self::External
+            | Self::None => Facing::Entity,
         }
     }
 
@@ -2221,9 +2277,12 @@ impl Model {
     fn rotation(&self) -> Rotates {
         match self {
             Self::Alias(model, _) => model.rotation(),
-            Self::Md5(..) | Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {
-                Rotates::No
-            }
+            Self::Md5(..)
+            | Self::Animated(..)
+            | Self::Sprite(..)
+            | Self::Submodel(_)
+            | Self::External
+            | Self::None => Rotates::No,
         }
     }
 
@@ -2233,6 +2292,7 @@ impl Model {
         match self {
             Self::Alias(model, _) => model.middle(),
             Self::Md5(model, _) => model.middle(),
+            Self::Animated(mesh, _) => mesh.middle(),
             Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => 0.0,
         }
     }
@@ -2243,6 +2303,7 @@ impl Model {
         match self {
             Self::Alias(model, _) => (model.top(), model.shading()),
             Self::Md5(model, _) => (model.top(), model.shading()),
+            Self::Animated(mesh, _) => (mesh.top(), Shading::Lit),
             Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {
                 (0.0, Shading::Lit)
             }
@@ -2251,7 +2312,13 @@ impl Model {
 
     /// An alias or an MD5 model's triangles for `entity` into `out`, a run for each skin
     /// (REND-4, REND-13); nothing for another model.
-    fn draw_alias(&self, entity: &AliasEntity, time: f32, out: &mut ModelFrame) {
+    fn draw_alias(
+        &self,
+        entity: &AliasEntity,
+        shown: Option<Region>,
+        (time, eye): (f32, Vec3),
+        out: &mut ModelFrame,
+    ) {
         match self {
             Self::Alias(model, first) => model.draw_skinned(*first, entity, time, out),
             Self::Md5(model, first) => {
@@ -2265,6 +2332,19 @@ impl Model {
                         blend: SkinBlend::Entity,
                     });
                     start = start.saturating_add(count);
+                }
+            }
+            Self::Animated(mesh, first) => {
+                let mut start = out.vertices.len();
+                for run in mesh.draw(entity, shown, (time, eye), &mut out.vertices) {
+                    out.draws.push(AliasDraw {
+                        skin: first.saturating_add(run.image),
+                        first: u32_of(start),
+                        count: u32_of(run.vertices),
+                        pass: EntityPass::of(entity.alpha),
+                        blend: run.blend,
+                    });
+                    start = start.saturating_add(run.vertices);
                 }
             }
             Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {}

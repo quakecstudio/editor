@@ -19,9 +19,10 @@ pub(crate) const DOC: &str = "ATTRIBUTION.md";
 const COLUMNS: [&str; 4] = ["Path", "Author", "Source", "License"];
 
 /// File types that are assets.
-const ASSET_EXTENSIONS: [&str; 26] = [
+const ASSET_EXTENSIONS: [&str; 27] = [
     "png", "jpg", "jpeg", "gif", "bmp", "tga", "pcx", "webp", "svg", "ico", "icns", "ttf", "otf",
-    "woff", "woff2", "wav", "ogg", "mp3", "flac", "mid", "sf2", "mdl", "bsp", "wad", "lmp", "spr",
+    "woff", "woff2", "wav", "ogg", "mp3", "flac", "mid", "sf2", "mdl", "iqm", "bsp", "wad", "lmp",
+    "spr",
 ];
 
 /// The licenses an asset may carry: GPL-3.0-or-later itself and licenses whose

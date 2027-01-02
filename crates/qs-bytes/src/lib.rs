@@ -5,12 +5,14 @@
 //! reading of a number from text ([`atof`], [`integer`]), which the engine's builtins and FTEQCC call,
 //! and of a saved game's text with `fscanf` and `printf`'s `%f` ([`stdio`]);
 //! and QuakeC's Latin-1 text, one character per byte ([`latin1`], [`latin1_encode`], QC-1.1);
-//! and a place in a text ([`cursor`]) and FTEQW's encodings of one ([`unicode`], FTEBI-3).
+//! and a place in a text ([`cursor`]) and FTEQW's encodings of one ([`unicode`], FTEBI-3);
+//! and JSON as FTEQW reads it ([`json`], FTEBI-17).
 
 pub mod atof;
 pub mod crc;
 pub mod cursor;
 pub mod integer;
+pub mod json;
 pub mod stdio;
 pub mod unicode;
 

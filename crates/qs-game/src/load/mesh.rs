@@ -57,6 +57,7 @@ impl GameFiles {
     ) -> Result<(), Error> {
         // H2-22.7: Hexen II's models upload their skins by their flags.
         play.model_game = ModelGame::from(client.progs_game());
+        play.model_formats = self.formats;
         play.load_models(client.model_names(), &*self.read, &*self.rank)
             .map_err(|e| Error::Load(e.to_string()))?;
         // QW-14.13: the prediction clips against the level's brush models, `*n` the map's own

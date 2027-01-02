@@ -25,6 +25,7 @@ use crate::entity::Entity;
 use crate::models::{ModelKind, Random, flags};
 use crate::particles::{Trail, TrailSpacing};
 use crate::scene::{EntitySlot, PoseBlend, SceneEntity, WHITE_LIGHT};
+use qs_mdl::animated::Region;
 
 /// `CL_LerpPoint`'s dropped-packet gap (CLIENT-5.2).
 pub const CLIENT_LERP_MAX_GAP: f32 = 0.1;
@@ -168,7 +169,7 @@ impl Client {
             if missing && !kept {
                 ent.model = 0;
                 ent.lerpflags.reset_move = true;
-                ent.lerpflags.reset_anim = true;
+                ent.restart();
                 continue;
             }
             let oldorg = ent.origin;
@@ -254,7 +255,7 @@ impl Client {
 
     /// `CL_RelinkEntities`' effects of slot `i`, which `moved` from its old origin to its
     /// new one, and its model's trail by `model_flags` (CLIENT-5.5 to CLIENT-5.8).
-    fn relink_effects(
+    pub(super) fn relink_effects(
         &mut self,
         rand: &mut dyn Random,
         i: usize,
@@ -342,7 +343,7 @@ impl Client {
 
     /// Entity slot `i` as the renderer draws it, with its lerps set up (CLIENT-7.3,
     /// CLIENT-7.4).
-    fn scene_entity(&mut self, i: usize) -> SceneEntity {
+    pub(super) fn scene_entity(&mut self, i: usize) -> SceneEntity {
         let time = self.clock.time;
         let lerp = self.settings.lerp;
         let info = self
@@ -359,6 +360,10 @@ impl Client {
             .as_ref()
             .filter(|m| matches!(m.kind, ModelKind::Alias { .. }))
             .map(|m| ent.setup_alias_frame(m, time, lerp));
+        let animation = info
+            .as_ref()
+            .filter(|m| matches!(m.kind, ModelKind::Animated { .. }))
+            .map(|_| ent.setup_animation(time, lerp));
         SceneEntity {
             entity: EntitySlot::new(i),
             model: ModelIndex::new(ent.model),
@@ -369,6 +374,7 @@ impl Client {
             skin: ent.skin,
             syncbase: ent.syncbase,
             poses,
+            animation,
             alpha: ent.alpha,
             scale: ent.scale,
             looks: self.state.entity_looks(i),
@@ -387,6 +393,15 @@ impl Client {
             self.drawn
                 .weapon
                 .setup_alias_frame(&info, self.clock.time, self.settings.lerp)
+        })
+    }
+
+    /// The weapon's animations (FTEMDL-16.1), after `cl.viewent`'s model and frame are set.
+    pub(super) fn animation_for_weapon(&mut self) -> Option<Region> {
+        let info = self.level.models.get(self.drawn.weapon.model)?.as_ref()?;
+        matches!(info.kind, ModelKind::Animated { .. }).then(|| {
+            let (time, lerp) = (self.clock.time, self.settings.lerp);
+            self.drawn.weapon.setup_animation(time, lerp)
         })
     }
 }

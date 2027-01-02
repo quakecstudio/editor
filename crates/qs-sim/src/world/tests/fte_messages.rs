@@ -639,6 +639,17 @@ fn a_style_goes_through_its_letters() {
     }
 }
 
+/// An IQM model and a Half-Life model, and another file.
+fn models_with((name, bytes): (&str, Vec<u8>)) -> Vec<(String, Vec<u8>)> {
+    let solid = include_bytes!("../../../../../docs/spec/vectors/fte-server/models/solid.iqm");
+    let life = include_bytes!("../../../../../docs/spec/vectors/fte-server/models/life.mdl");
+    vec![
+        ("models/solid.iqm".to_owned(), solid.to_vec()),
+        ("models/life.mdl".to_owned(), life.to_vec()),
+        (name.to_owned(), bytes),
+    ]
+}
+
 // spec FTEBI-31.5: the box of each kind of model
 #[test]
 fn a_model_has_a_box() {
@@ -654,9 +665,10 @@ fn a_model_has_a_box() {
         let text = Setup {
             calls: &calls,
             more: "void() worldspawn = { precache_model(\"progs/a.spr\"); \
-                   precache_model(\"maps/none.bsp\"); };",
+                   precache_model(\"maps/none.bsp\"); precache_model(\"models/solid.iqm\"); \
+                   precache_model(\"models/life.mdl\"); };",
             settings,
-            files: vec![("progs/a.spr".to_owned(), sprite_file(32, 64))],
+            files: models_with(("progs/a.spr", sprite_file(32, 64))),
             map: Some(map),
             ..Setup::default()
         }
@@ -674,6 +686,11 @@ fn a_model_has_a_box() {
     assert_eq!(box_of("*1", &[]), own);
     assert_eq!(box_of("maps/none.bsp", &[]), kept);
     let real = [("sv_gameplayfix_setmodelrealbox", "1")];
+    assert_eq!(box_of("models/solid.iqm", &[]), plain);
+    let own = [0.0, 0.0, 0.0, 8.0, 8.0, 16.0, 8.0, 8.0, 16.0];
+    assert_eq!(box_of("models/solid.iqm", &real), own);
+    // FTE has no box of a Half-Life model's own.
+    assert_eq!(box_of("models/life.mdl", &real), [0.0; 9]);
     let sprite = [-16.0, -16.0, -32.0, 16.0, 16.0, 32.0, 32.0, 32.0, 64.0];
     assert_eq!(box_of("progs/a.spr", &real), sprite);
 }
@@ -802,12 +819,11 @@ fn a_player_of_quakeworld_enters() {
 #[test]
 fn hexen2s_boxes() {
     let source = "void() ticker = { precache_model(\"models/a.spr\"); \
-        precache_model(\"models/a.mdl\"); setsize(self, '1 1 1', '2 2 2'); \
+        precache_model(\"models/a.mdl\"); precache_model(\"models/solid.iqm\"); \
+        precache_model(\"models/life.mdl\"); setsize(self, '1 1 1', '2 2 2'); \
         setmodel(self, self.netname); };\n";
-    let files = vec![
-        ("models/a.spr".to_owned(), sprite_file(32, 64)),
-        ("models/a.mdl".to_owned(), two_vertex_model()),
-    ];
+    let mut files = models_with(("models/a.spr", sprite_file(32, 64)));
+    files.push(("models/a.mdl".to_owned(), two_vertex_model()));
     let box_of = |model: &str, real: &str| {
         let options = LoadOptions {
             profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
@@ -833,6 +849,11 @@ fn hexen2s_boxes() {
     let sprite = ([-16.0, -16.0, -32.0], [16.0, 16.0, 32.0]);
     assert_eq!(box_of("models/a.spr", "0"), sprite);
     assert_eq!(box_of("models/none.mdl", "0"), ([1.0; 3], [2.0; 3]));
+    let solid = ([-10.0, -10.0, -10.0], [18.0, 18.0, 26.0]);
+    assert_eq!(box_of("models/solid.iqm", "0"), solid);
+    let solid = ([0.0, 0.0, 0.0], [8.0, 8.0, 16.0]);
+    assert_eq!(box_of("models/solid.iqm", "1"), solid);
+    assert_eq!(box_of("models/life.mdl", "0"), ([0.0; 3], [0.0; 3]));
 }
 
 // spec FTEBI-30.3, FTEBI-31.4: the model of a piece of a puzzle is given by the piece's name alone

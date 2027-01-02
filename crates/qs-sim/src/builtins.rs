@@ -31,7 +31,7 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, WatchChange};
 use qs_bsp::{Bsp, BspLoader};
 use qs_mdl::mdl::{IdLimits, MdlRules};
-use qs_mdl::{Mdl, Sprite};
+use qs_mdl::{Mdl, SpriteFile};
 use qs_units::{Axis, Vec3};
 
 use crate::clients::{ClientId, SlotKind, Watched};
@@ -453,9 +453,14 @@ impl Server {
     /// Hexen II an alias model's (H2-10.5); a model whose file is missing or unreadable keeps
     /// the bounds `qc-builtins` gives.
     fn load_bounds(&mut self, name: &str, game: Game) {
+        let formats = self.builtins.engine().profile.model_formats();
         let bounds = if name.ends_with(".spr") {
             (self.files)(name)
-                .and_then(|bytes| Sprite::read(&bytes).ok().map(|s| s.bounds()))
+                .and_then(|bytes| {
+                    SpriteFile::read(&bytes, formats)
+                        .ok()
+                        .map(|file| file.sprite.bounds())
+                })
                 .map(|(mins, maxs)| (mins.map(f32_of), maxs.map(f32_of)))
         } else if name.ends_with(".mdl") {
             match game {
@@ -648,6 +653,8 @@ impl Builtins for Server {
         };
         let taken = ServerCall::in_builtin(context, self).take_map_words();
         let answered = answered.and(taken);
+        let said = ServerCall::in_builtin(context, self).print_models();
+        let answered = answered.and(said);
         let (machine, progs) = context.program();
         self.builtins.engine_mut().follow_settings(machine, progs);
         let printed = core::mem::take(&mut self.builtins.engine_mut().console);
@@ -704,6 +711,7 @@ impl FteHost for Server {
             .or_else(|| call.info_builtin(function))
             .or_else(|| call.serving_builtin(function))
             .or_else(|| call.program_builtin(function))
+            .or_else(|| call.animation_builtin(function))
             .or_else(|| call.fte_message(function))
     }
 

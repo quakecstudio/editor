@@ -3,10 +3,11 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/com_bih.c, BIH_ClipBoxToBrush, BIH_TestBoxInBrush, BIH_RecursiveTrace, BIH_RecursiveTest, BIH_Trace, BIH_TestContents, BIH_BuildNode, BIH_Build
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/com_bih.c, BIH_ClipToTriangle, BIH_TestToTriangle, BIH_ClipBoxToBrush, BIH_TestBoxInBrush, BIH_RecursiveTrace, BIH_RecursiveTest, BIH_Trace, BIH_TestContents, BIH_BuildNode, BIH_Build, BIH_BuildAlias
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/q1bsp.c, Q1BSP_LoadBrushes
 
-//! The brushes that a map lists beside its hulls, which stop a mover of any size (FTEBI-47).
+//! The brushes that a map lists beside its hulls, and the triangles of a model that nothing moves.
+//! They stop a mover of any size (FTEBI-47).
 
 use core::ops::Range;
 use std::collections::BTreeMap;
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 use qc_builtins::fte::Axes;
 use qc_vm::convert::double_to_float;
 use qs_bsp::bspx::Bspx;
+use qs_mdl::animated::AliasModel;
 use qs_units::{Axis, Bounds, Vec3};
 
 use super::contents::{Contents, LeafContents};
@@ -23,6 +25,10 @@ use crate::HALF;
 
 /// How many solids are kept in a list, where more are divided in two.
 const MOST_IN_LIST: usize = 8;
+/// How far behind its face a triangle is solid.
+const THICKNESS: f32 = 4.0;
+/// How far around a triangle a move is looked at.
+const NEAR_TRIANGLE: f32 = 1.0 / 8.0;
 /// How far around a point's move a solid is looked for.
 const POINT_REACH: f32 = 1.0 / 32.0;
 /// The version of a list of brushes.
@@ -134,12 +140,23 @@ struct FacePlane {
     dist: f32,
 }
 
-/// One brush: what is behind all of its planes. The last six are the sides of its box.
+/// What a solid is.
+#[derive(Clone, Debug, PartialEq)]
+enum Form {
+    /// What is behind all of these planes. The last six are the sides of its box.
+    Brush(Vec<FacePlane>),
+    Triangle(Triangle),
+}
+
+/// The corners of a triangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Triangle([Vec3; 3]);
+
 #[derive(Clone, Debug, PartialEq)]
 struct Solid {
     bounds: Bounds,
     contents: Contents,
-    planes: Vec<FacePlane>,
+    form: Form,
 }
 
 /// A part of the tree.
@@ -160,6 +177,33 @@ enum Node {
 pub(crate) struct Solids {
     nodes: Vec<Node>,
     bounds: Bounds,
+}
+
+impl Triangle {
+    /// The planes that what is in it is behind: its face, 4 units below it, and its edges.
+    fn planes(self) -> [FacePlane; 5] {
+        let Self([a, b, c]) = self;
+        let (back, along) = (a - b, c - b);
+        let (normal, _) = back.cross(along).normalize();
+        let dist = a.dot(normal);
+        let edge = |out: Vec3, corner: Vec3| {
+            let (normal, _) = out.normalize();
+            FacePlane {
+                normal,
+                dist: corner.dot(normal),
+            }
+        };
+        [
+            FacePlane { normal, dist },
+            FacePlane {
+                normal: -normal,
+                dist: -dist + THICKNESS,
+            },
+            edge(back.cross(normal), b),
+            edge(normal.cross(along), c),
+            edge(normal.cross(a - c), a),
+        ]
+    }
 }
 
 impl Solid {
@@ -231,7 +275,7 @@ impl Solid {
         let solid = Self {
             bounds,
             contents: Contents::of_leaf(leaf),
-            planes: sides,
+            form: Form::Brush(sides),
         };
         Some((solid, rest))
     }
@@ -265,6 +309,27 @@ impl Solids {
         tree
     }
 
+    /// `BIH_BuildAlias`: the triangles of a model.
+    pub(crate) fn of_model(model: &AliasModel) -> Self {
+        let mut solids = Vec::new();
+        for surface in &model.surfaces {
+            let vertices = model.vertices_shown(surface, None).unwrap_or_default();
+            let contents = Contents::from_bits(surface.contents.cast_signed());
+            for corners in &surface.triangles {
+                let corners = corners.map(|corner| {
+                    let vertex = vertices.get(corner);
+                    vertex.map_or_default(|vertex| vertex.place)
+                });
+                solids.push(Solid {
+                    bounds: Bounds::around(&corners).unwrap_or_default(),
+                    contents,
+                    form: Form::Triangle(Triangle(corners)),
+                });
+            }
+        }
+        Self::new(solids, model.bounds)
+    }
+
     /// `BIH_BuildNode`: puts `solids` at place `at`, and gives the box around them.
     fn build(&mut self, at: usize, solids: &mut [Solid]) -> Bounds {
         let (node, bounds) = match solids {
@@ -282,7 +347,7 @@ impl Solids {
                 }
                 (
                     Node::List(first..self.nodes.len()),
-                    bounds.unwrap_or(Bounds::at(Vec3::ZERO)),
+                    bounds.unwrap_or_default(),
                 )
             }
             solids => {
@@ -342,10 +407,13 @@ impl Solids {
         match self.nodes.get(at) {
             Some(Node::Solid(solid)) => {
                 let is_outside = |plane: &FacePlane| point.dot(plane.normal) - plane.dist > 0.0;
-                if solid.bounds.holds(point) && !solid.planes.iter().any(is_outside) {
-                    solid.contents
-                } else {
-                    Contents::EMPTY
+                match &solid.form {
+                    Form::Brush(planes)
+                        if solid.bounds.holds(point) && !planes.iter().any(is_outside) =>
+                    {
+                        solid.contents
+                    }
+                    Form::Brush(_) | Form::Triangle(_) => Contents::EMPTY,
                 }
             }
             Some(Node::List(children)) => children.clone().fold(Contents::EMPTY, |all, child| {
@@ -431,7 +499,7 @@ impl Solids {
     fn pass(&self, at: usize, passage: &mut Passage, swept: Bounds, around: Bounds) {
         let (axis, first, reach) = match self.nodes.get(at) {
             Some(Node::Solid(solid)) => {
-                if solid.contents.meets(passage.stops) && solid.bounds.touches(swept) {
+                if passage.sees(solid, swept) {
                     passage.clip(solid);
                 }
                 return;
@@ -611,10 +679,37 @@ impl Passage {
     /// The planes of a solid, and the distance of each for what moves.
     fn planes(&self, solid: &Solid) -> impl Iterator<Item = (FacePlane, f32)> {
         let reach = self.reach;
-        (solid.planes.iter()).map(move |plane| (*plane, double_to_float(reach.distance(*plane))))
+        let (listed, mut own): (&[FacePlane], _) = match &solid.form {
+            Form::Brush(planes) => (planes, Vec::new()),
+            Form::Triangle(triangle) => (&[], triangle.planes().to_vec()),
+        };
+        match (&solid.form, reach) {
+            (Form::Brush(_), _) | (Form::Triangle(_), Reach::Point) => {}
+            // They keep a box from catching on a sharp edge.
+            (Form::Triangle(_), Reach::Box(_) | Reach::Capsule { .. }) => {
+                own.extend(FacePlane::sides_of(solid.bounds));
+            }
+        }
+        let planes = listed.iter().copied().chain(own);
+        planes.map(move |plane| (plane, double_to_float(reach.distance(plane))))
     }
 
-    /// `BIH_ClipBoxToBrush`.
+    /// Whether a solid can stop the part of the move that is in `swept`.
+    fn sees(&self, solid: &Solid, swept: Bounds) -> bool {
+        solid.contents.meets(self.stops)
+            && match &solid.form {
+                Form::Brush(_) => solid.bounds.touches(swept),
+                Form::Triangle(_) => self.is_near(solid),
+            }
+    }
+
+    /// Whether the move comes near the box of a solid.
+    fn is_near(&self, solid: &Solid) -> bool {
+        let around = self.swept.grown(Vec3::splat(NEAR_TRIANGLE));
+        around.touches(solid.bounds)
+    }
+
+    /// `BIH_ClipToTriangle` and `BIH_ClipBoxToBrush`.
     fn clip(&mut self, solid: &Solid) {
         let mut crossing = Crossing {
             line: (self.start, self.end),
@@ -646,8 +741,12 @@ impl Passage {
         }
     }
 
-    /// `BIH_TestBoxInBrush`.
+    /// `BIH_TestToTriangle` and `BIH_TestBoxInBrush`.
     fn test(&mut self, solid: &Solid) {
+        match &solid.form {
+            Form::Triangle(_) if !self.is_near(solid) => return,
+            Form::Brush(_) | Form::Triangle(_) => {}
+        }
         let start = self.start;
         let mut planes = self.planes(solid);
         if solid.contents.meets(self.stops)

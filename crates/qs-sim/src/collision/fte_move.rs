@@ -24,7 +24,7 @@ use super::fte_trace::{Hole, Impact, Movement, Obstacle, Place};
 use super::grid::{Grid, GridList};
 use super::solids::{MoverShape, Solids};
 use super::surfaces::{Shape, Surfaces};
-use super::{Body, CONTENTS_WATER, CollisionError, Host, Solid, Trace, whole};
+use super::{Body, CONTENTS_WATER, CollisionError, Host, ShownModel, Solid, Trace, whole};
 
 /// `FL_FINDABLE_NONSOLID`: what may be found though it is not solid.
 const FL_FINDABLE_NONSOLID: i32 = 1 << 14;
@@ -184,6 +184,8 @@ impl MoveFlags {
     const MISSILE: Self = Self(1 << 1);
     /// Together: only the world stops it.
     const WORLD_ONLY: Self = Self(Self::NO_MONSTERS.0 | Self::MISSILE.0);
+    /// What the box of an entity stops goes on to the entity's model (FTEBI-46.1).
+    const HIT_MODEL: Self = Self(1 << 2);
     /// Triggers that may be found stop it.
     const TRIGGERS: Self = Self(1 << 4);
     /// So does all else that may be found, linked or not.
@@ -294,26 +296,36 @@ impl Thing {
         }
     }
 
-    /// `World_ClipMoveToEntity`: the move clipped to this alone (FTEBI-21.8).
+    /// `World_ClipMoveToEntity`: the move clipped to this alone (FTEBI-21.8), and then to its model
+    /// when `flags` ask for that (FTEBI-46.1).
     fn clip<H: Host + ?Sized>(
         &self,
         host: &H,
         movement: &Movement,
+        flags: MoveFlags,
     ) -> Result<Impact, CollisionError> {
         let collision = host.collision();
-        let brushwork = match self.solid {
-            Solid::Bsp | Solid::BspTrigger | Solid::Portal => {
-                collision.brushwork(self.body.modelindex)
-            }
+        let brushwork = collision.brushwork(self.body.modelindex);
+        let has_model = match self.solid {
+            Solid::Bsp | Solid::BspTrigger | Solid::Portal => true,
             Solid::Not
             | Solid::Trigger
             | Solid::BBox
             | Solid::SlideBox
             | Solid::Corpse
             | Solid::Ladder
-            | Solid::Other(_) => None,
+            | Solid::Other(_) => false,
         };
-        let obstacle = brushwork.map_or(Obstacle::Box(self.body.bounds), Obstacle::Model);
+        let fixed = if has_model && brushwork.is_none() {
+            host.shown_model(self.number).filter(ShownModel::is_fixed)
+        } else {
+            None
+        };
+        let obstacle = match (brushwork, &fixed) {
+            (Some(brushwork), _) if has_model => Obstacle::Model(brushwork),
+            (_, Some(fixed)) => Obstacle::Shown(fixed),
+            _ => Obstacle::Box(self.body.bounds),
+        };
         let clip = |movement: &Movement| obstacle.clip(self.place(), movement);
         let world = collision.fte.as_ref();
         let filled = if self.solid == Solid::Corpse && world.is_some_and(FteWorld::has_corpses) {
@@ -346,6 +358,21 @@ impl Thing {
             }
             Some(_) => Impact::clear(movement.end),
         };
+        let is_box = match obstacle {
+            Obstacle::Box(_) => self.solid != Solid::Portal,
+            Obstacle::Model(_) | Obstacle::Shown(_) => false,
+        };
+        if flags.has(MoveFlags::HIT_MODEL) && is_box && impact.met_something() {
+            let shown = host.shown_model(self.number);
+            let model = match (&shown, brushwork) {
+                (Some(shown), _) => Some(Obstacle::Shown(shown)),
+                (None, Some(brushwork)) => Some(Obstacle::Model(brushwork)),
+                (None, None) => None,
+            };
+            if let Some(model) = model {
+                impact = model.clip(self.place(), movement)?;
+            }
+        }
         let trace = &mut impact.trace;
         if trace.fraction < 1.0 || trace.startsolid || trace.allsolid {
             trace.ent = Some(self.number);
@@ -452,7 +479,11 @@ pub(crate) fn touch_all_links<H: Host + ?Sized>(
                 hull: 0,
                 shape: MoverShape::of_entity(toucher.fte.geomtype),
             };
-            if !trigger.clip(host, &movement)?.trace.startsolid {
+            if !trigger
+                .clip(host, &movement, MoveFlags::NORMAL)?
+                .trace
+                .startsolid
+            {
                 continue;
             }
         }
@@ -511,7 +542,7 @@ pub(crate) fn world_move_past<H: Host + ?Sized>(
         0
     };
     let moved = Moved {
-        impact: thing(only)?.clip(host, &movement)?,
+        impact: thing(only)?.clip(host, &movement, flags)?,
         chained: Vec::new(),
     };
     if flags.has(MoveFlags::OTHER_ONLY) || flags.has(MoveFlags::WORLD_ONLY) {
@@ -669,7 +700,7 @@ impl<H: Host + ?Sized> MoveClip<'_, H> {
             size,
             ..self.movement
         };
-        let met = touch.clip(self.host, &movement)?;
+        let met = touch.clip(self.host, &movement, self.flags)?;
         self.join(touch.number, &met);
         Ok(())
     }

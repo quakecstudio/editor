@@ -9,9 +9,10 @@
 //! Sprites, the `.spr` explosions, flames and decals, as QuakeSpasm draws them (REND-11):
 //! each frame a quad of the frame's size facing the view by the sprite's type.
 
+use qc_progs::ModelFormats;
 use qs_mdl::spr::{
     SPR_FACING_UPRIGHT, SPR_ORIENTED, SPR_VP_PARALLEL, SPR_VP_PARALLEL_ORIENTED,
-    SPR_VP_PARALLEL_UPRIGHT, Sprite, SpriteFrame, SpriteFrameEntry,
+    SPR_VP_PARALLEL_UPRIGHT, SpriteFile, SpriteFrame, SpriteFrameEntry,
 };
 use qs_units::{Axis, Vec3};
 
@@ -147,17 +148,25 @@ pub struct SpriteModel {
 }
 
 impl SpriteModel {
-    /// The sprite `name` (such as `progs/s_explod.spr`) read from `bytes`, its frames through
-    /// `palette` with index 255 transparent.
+    /// The sprite `name` (such as `progs/s_explod.spr`) read from `bytes`, of the versions in
+    /// `formats`. A frame with no colours of its own has those of `palette`, and index 255 is
+    /// transparent.
     ///
     /// # Errors
     ///
     /// [`SpriteError::Spr`] when `bytes` is not a sprite.
-    pub fn read(name: &str, bytes: &[u8], palette: &Palette) -> Result<Self, SpriteError> {
-        let sprite = Sprite::read(bytes).map_err(|e| SpriteError::Spr(format!("{name}: {e}")))?;
+    pub fn read(
+        name: &str,
+        bytes: &[u8],
+        palette: &Palette,
+        formats: ModelFormats,
+    ) -> Result<Self, SpriteError> {
+        let file = SpriteFile::read(bytes, formats)
+            .map_err(|e| SpriteError::Spr(format!("{name}: {e}")))?;
+        let sprite = &file.sprite;
         let mut images = Vec::new();
         let mut frame = |f: &SpriteFrame<'_>| {
-            images.push(palette.sprite_image(f));
+            images.push(palette.sprite_image(&file, f));
             Frame {
                 up: f32_of_i32(f.up()),
                 down: f32_of_i32(f.down()),
@@ -295,21 +304,18 @@ impl SpriteModel {
 }
 
 impl Palette {
-    /// A sprite frame's pixels through the palette, index 255 transparent (REND-11.2).
-    fn sprite_image(&self, frame: &SpriteFrame<'_>) -> Image {
+    /// A sprite frame's pixels in their colours: the sprite's own (FTEMDL-15), or the palette's with
+    /// index 255 transparent (REND-11.2).
+    fn sprite_image(&self, file: &SpriteFile<'_>, frame: &SpriteFrame<'_>) -> Image {
         let width = u32::try_from(frame.width).unwrap_or(0).max(1);
         let height = u32::try_from(frame.height).unwrap_or(0).max(1);
-        let rgba = frame
-            .pixels
-            .iter()
-            .flat_map(|&p| {
-                if p == TRANSPARENT {
-                    [0, 0, 0, 0]
-                } else {
-                    self.rgba(p)
-                }
-            })
-            .collect();
+        let rgba = file.rgba(frame, |p| {
+            if p == TRANSPARENT {
+                [0, 0, 0, 0]
+            } else {
+                self.rgba(p)
+            }
+        });
         Image {
             width,
             height,

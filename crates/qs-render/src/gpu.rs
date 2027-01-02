@@ -52,6 +52,7 @@ struct AliasAlphaPipelines {
     entity: RenderPipeline,
     texture: RenderPipeline,
     inverted: RenderPipeline,
+    masked: RenderPipeline,
 }
 
 impl AliasAlphaPipelines {
@@ -61,6 +62,7 @@ impl AliasAlphaPipelines {
             SkinBlend::Entity => &self.entity,
             SkinBlend::Texture => &self.texture,
             SkinBlend::Inverted => &self.inverted,
+            SkinBlend::Masked => &self.masked,
         }
     }
 }
@@ -128,6 +130,7 @@ pub struct MapRenderer {
     animations: Vec<Option<Animation>>,
     /// The pipelines of alias models (REND-4), opaque and in the alpha pass (REND-14.2).
     alias_pipeline: RenderPipeline,
+    alias_masked_pipeline: RenderPipeline,
     /// The alpha pass's alias pipelines, one for each [`SkinBlend`] (REND-14.2, H2-22.7).
     alias_alpha_pipelines: AliasAlphaPipelines,
     /// Each alias skin image, bound as a surface texture, then [`PLAYER_SKINS`] player skins,
@@ -869,10 +872,12 @@ impl MapRenderer {
             Pass::Opaque,
         );
         let alias = ("alias_vertex", &alias_vertex);
+        let alias_masked_pipeline = pipeline(alias, "alias_masked_fragment", Pass::Opaque);
         let alias_alpha_pipelines = AliasAlphaPipelines {
             entity: pipeline(alias, "alias_fragment", Pass::Translucent),
             texture: pipeline(alias, "alias_texture_fragment", Pass::Blended),
             inverted: pipeline(alias, "alias_inverted_fragment", Pass::Inverted),
+            masked: pipeline(alias, "alias_masked_fragment", Pass::Translucent),
         };
         let lit_alpha_pipeline =
             pipeline(("lit_vertex", &world_vertex), "fragment", Pass::Translucent);
@@ -1145,6 +1150,7 @@ impl MapRenderer {
             batches: mesh.batches.clone(),
             animations: mesh.animations.clone(),
             alias_pipeline,
+            alias_masked_pipeline,
             alias_alpha_pipelines,
             lit_alpha_pipeline,
             skins,
@@ -1457,7 +1463,12 @@ impl MapRenderer {
         pass.set_bind_group(2, &self.model_group, &[0]);
         for draw in draws.iter().filter(|d| d.pass == entity_pass) {
             pass.set_pipeline(match entity_pass {
-                EntityPass::Opaque => &self.alias_pipeline,
+                EntityPass::Opaque => match draw.blend {
+                    SkinBlend::Masked => &self.alias_masked_pipeline,
+                    SkinBlend::Entity | SkinBlend::Texture | SkinBlend::Inverted => {
+                        &self.alias_pipeline
+                    }
+                },
                 EntityPass::Alpha => self.alias_alpha_pipelines.of(draw.blend),
             });
             if let Some(skin) = self.skins.get(draw.skin) {
@@ -3742,6 +3753,7 @@ mod tests {
                 "alias_fragment",
                 "alias_texture_fragment",
                 "alias_inverted_fragment",
+                "alias_masked_fragment",
                 "sprite_vertex",
                 "sprite_fragment",
                 "sprite_blended_fragment",

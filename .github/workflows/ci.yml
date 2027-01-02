@@ -921,7 +921,8 @@ jobs:
             "$QS_TEST_ASSETS/codebase/arcane-dimensions"
       # P9-17, FTEVM-24: FreeCS's server program and its game rules, built by our compiler, play
       # LibreQuake's start map in qs-sim as FTEQW plays them. The rule is a program that the
-      # server adds to its own, and it makes the player one of its own class.
+      # server adds to its own, and it makes the player one of its own class. P9-12, FTEBI-21: the
+      # player then walks, jumps, crouches and climbs a ladder in a map of ours.
       - name: Play FreeCS with its game rule
         if: env.CI_PATH == 'full' && github.event_name != 'push' && runner.os == 'macOS'
         env:
@@ -936,6 +937,9 @@ jobs:
           cp "$src/build/progs/"*.dat "$game/cstrike/progs/"
           cp -R xtask/fixtures/scenarios/freecs/decls "$game/cstrike/"
           cargo xtask scenario xtask/fixtures/scenarios/freecs-rules.scenario \
+            --game quakeworld --on fteqw -- -basedir "$game" -game cstrike
+          cargo xtask scenario xtask/fixtures/scenarios/freecs-moves.scenario \
+            --map xtask/fixtures/scenarios/freecs/ladder.map \
             --game quakeworld --on fteqw -- -basedir "$game" -game cstrike
       # P5-02: every map of the corpus reads and writes back byte for byte, and every BSP,
       # .lit, alias model, sprite and sound of the LibreQuake lite asset loads.

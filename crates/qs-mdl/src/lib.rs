@@ -9,12 +9,15 @@
 //! rejects malformed input with an error, never a panic. The formats are specified in
 //! `docs/spec/mdl.md` (MDL-1 to MDL-7), `docs/spec/spr.md` (SPR-1, SPR-2) and `docs/spec/md5.md` (MD5-1 to MD5-3).
 
+pub mod animated;
 mod cursor;
+mod kind;
 pub mod md5;
 pub mod mdl;
 pub mod mesh;
 pub mod spr;
 
+pub use kind::FileKind;
 pub use md5::{Md5Anim, Md5Error, Md5Mesh};
 pub use mdl::{Mdl, MdlError};
-pub use spr::{SprError, SprWriteError, Sprite};
+pub use spr::{SprError, SprWriteError, Sprite, SpriteFile};

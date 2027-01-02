@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use qs_diff::Op;
-use qs_differential::fte_server::{Oracle, Vector, map, ours};
+use qs_differential::fte_server::{Oracle, Room, Vector, ours};
 
 /// The command line.
 #[derive(clap::Parser, Debug)]
@@ -57,8 +57,8 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &Args) -> Result<bool, Box<dyn Error>> {
-    let bsp = map(&args.root)?;
-    let oracle = Oracle::new(&args.server, &args.work.join("ftes"), &bsp)?;
+    let room = Room::new(&args.root)?;
+    let oracle = Oracle::new(&args.server, &args.work.join("ftes"), &room)?;
     let work = args.work.join("ours");
     let vectors = Vector::all(&args.root)?;
     let (mut lines, mut agreed) = (0_usize, true);
@@ -75,7 +75,11 @@ fn run(args: &Args) -> Result<bool, Box<dyn Error>> {
                 .collect();
             agreed &= same(&vector.name, ("recorded", &recorded), &theirs);
         }
-        agreed &= same(&vector.name, ("ours", &ours(vector, &bsp, &work)?), &theirs);
+        agreed &= same(
+            &vector.name,
+            ("ours", &ours(vector, &room, &work)?),
+            &theirs,
+        );
         lines = lines.saturating_add(theirs.len());
     }
     if lines == 0 {

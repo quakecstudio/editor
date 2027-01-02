@@ -16,6 +16,7 @@
 const NO_GAMMA: f32 = 1.0;
 const NO_CONTRAST: f32 = 1.0;
 const CHANNEL_MAX: f32 = 1.0;
+const MASKED: f32 = 0.5;
 const TURB_AMPLITUDE: f32 = 8.0;
 // REND-2.2: `ot*0.125` and `os*0.125` in `EmitWaterPolys`: the coordinate's share of the
 // ripple's angle, in radians per texel.
@@ -403,6 +404,20 @@ fn alias_inverted_fragment(input: AliasOut) -> @location(0) vec4<f32> {
     let colour = textureSample(surface, surface_sampler, input.texture);
     let lit = clamp(colour.rgb * input.shade, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(corrected(fogged(lit, input.world)), colour.a);
+}
+
+// FTEMDL-16.7: a masked texture of a Half-Life model, "`alphaFunc GE128`".
+@fragment
+fn alias_masked_fragment(input: AliasOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
+    let colour = textureSample(surface, surface_sampler, input.texture);
+    if colour.a < MASKED {
+        discard;
+    }
+    let lit = clamp(colour.rgb * input.shade, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(corrected(fogged(lit, input.world)), input.alpha);
 }
 
 struct SpriteIn {

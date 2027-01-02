@@ -2,11 +2,13 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_parse.c, CL_EntityNum, CL_ParseBaseline, CL_ParseUpdate
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_ents.c, CL_UpdateNetFrameLerpState, CL_LerpNetFrameState
 
 //! An entity slot, `entity_t` (CLIENT-1.2, CLIENT-2): its baseline, the two latest
 //! positions from the server, where it is drawn, and the interpolation flags of CLIENT-7.
@@ -15,6 +17,7 @@ use crate::models::{FrameInfo, ModelInfo};
 use crate::scene::PoseBlend;
 use crate::view::{AXES, FULL_TURN, HALF_TURN};
 use qc_vm::convert::{double_to_float, double_to_int};
+use qs_mdl::animated::{Blend, Region};
 use qs_sim::protocol::{EntAlpha, EntScale};
 use qs_units::Vec3;
 
@@ -77,6 +80,29 @@ pub struct Lerp {
     pub previous_angles: [f32; 3],
     /// `currentangles`.
     pub current_angles: [f32; 3],
+    /// The animations of a model that has them (FTEMDL-16.1).
+    /// `None` when it starts anew.
+    pub animation: Option<AnimationLerp>,
+}
+
+/// An animation that an entity shows, and when it started.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Started {
+    /// Its number, the entity's `frame`.
+    pub frame: i32,
+    /// The client's time when it started.
+    pub at: f32,
+}
+
+/// The change from one animation to the next, of FTE's `lerpents_t`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AnimationLerp {
+    /// `newframe` and `newframestarttime`.
+    pub new: Started,
+    /// `oldframe` and `oldframestarttime`.
+    pub old: Started,
+    /// `framelerpdeltatime`: how long the change takes, in seconds.
+    pub span: f32,
 }
 
 /// One entity slot, `entity_t` (CLIENT-1.2).
@@ -130,6 +156,12 @@ impl Entity {
             },
             ..Self::default()
         }
+    }
+
+    /// Has what the entity shows start anew, as another thing is in its slot.
+    pub(crate) const fn restart(&mut self) {
+        self.lerpflags.reset_anim = true;
+        self.lerp.animation = None;
     }
 
     /// Whether the slot shows a model.
@@ -211,6 +243,47 @@ impl Entity {
         }
     }
 
+    /// `CL_UpdateNetFrameLerpState` and `CL_LerpNetFrameState` (FTEMDL-16.1): the animations that
+    /// the entity blends at `time`.
+    pub(crate) fn setup_animation(&mut self, time: f32, lerp: LerpSettings) -> Region {
+        let started = Started {
+            frame: self.frame,
+            at: time,
+        };
+        let change = self.lerp.animation.get_or_insert(AnimationLerp {
+            new: started,
+            old: started,
+            span: 0.0,
+        });
+        if change.new.frame != self.frame {
+            let span = match self.lerpflags.finish {
+                Some(finish) => finish - time,
+                None => time - change.new.at,
+            };
+            *change = AnimationLerp {
+                new: started,
+                old: change.new,
+                span: span.clamp(0.0, CL_LERP_MAXINTERVAL),
+            };
+        }
+        let (new, old) = (change.new, change.old);
+        let weight = if lerp.models && change.span > 0.0 {
+            ((time - new.at) / change.span).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let shown = |started: Started, weight: f32| Blend {
+            animation: started.frame,
+            time: time - started.at,
+            weight,
+        };
+        let mut region = Region::default();
+        let [first, second, ..] = &mut region.blends;
+        *first = shown(new, weight);
+        *second = shown(old, 1.0 - weight);
+        region
+    }
+
     /// `R_SetupEntityTransform` (CLIENT-7.4): where the entity is drawn this frame, `lerp.moves`
     /// its `r_lerpmove`.
     pub(crate) fn setup_transform(&mut self, time: f32, lerp: LerpSettings) -> (Vec3, [f32; 3]) {
@@ -278,6 +351,10 @@ pub const CLIENT_LERP_SINGLE_POSE: f32 = 0.1;
 /// A step's move lerp time (CLIENT-7.4).
 pub const CLIENT_LERP_MOVE_TIME: f32 = 0.1;
 
+/// What FTE's setting `cl_lerp_maxinterval` starts at: the longest change from one animation to
+/// the next, in seconds (FTEMDL-16.1).
+const CL_LERP_MAXINTERVAL: f32 = 0.3;
+
 /// Whether the client interpolates animation and stepping moves (CLIENT-7): the FitzQuake
 /// lineage's `r_lerpmodels` and `r_lerpmove`, on by default under ADR-0012.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,3 +382,6 @@ pub(crate) fn finished_blend(elapsed: f64, span: f64) -> f32 {
     }
     double_to_float((elapsed / span).clamp(0.0, 1.0))
 }
+
+#[cfg(test)]
+mod tests;
