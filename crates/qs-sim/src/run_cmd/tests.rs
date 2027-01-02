@@ -2,7 +2,9 @@
 
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "test code: the expected angle is a double stored as a float, as id's C stores it"
+    clippy::unwrap_used,
+    reason = "test code: the expected angle is a double stored as a float, as id's C stores it, \
+              and a failed unwrap is a failed test"
 )]
 
 use qc_progs::{Game, Progs, ReadOptions};

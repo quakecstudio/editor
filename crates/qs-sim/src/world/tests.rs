@@ -3149,6 +3149,7 @@ mod fte_clients;
 mod fte_commands;
 mod fte_effects;
 mod fte_entities;
+mod fte_frame_players;
 mod fte_infos;
 mod fte_map;
 mod fte_messages;
