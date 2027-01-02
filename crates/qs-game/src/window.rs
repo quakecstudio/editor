@@ -383,6 +383,7 @@ impl Viewer {
         // bridge sends.
         self.answer_play();
         self.read_seats(frametime, client_seconds);
+        self.show_pictures();
         if let Some(benchmark) = &mut self.benchmark {
             // A slow turn, so the whole view around the start is drawn.
             self.level
@@ -540,6 +541,7 @@ impl Viewer {
                         self.change_level(loaded);
                         // AGPLAY-3.3: the frame that loaded a level is checked as it ends.
                         self.answer_play();
+                        self.show_pictures();
                         if to_game {
                             self.dest = KeyDest::Game;
                         }
@@ -569,13 +571,7 @@ impl Viewer {
             ),
         };
         if let Some(events) = events {
-            // QW-14.2: a QuakeWorld client's models arrive after its level loaded, and FTE's
-            // server names more while it goes on (FTEBI-30.3).
-            if events
-                .iter()
-                .any(|event| matches!(event, Event::NewMap { .. } | Event::PrecacheModel))
-            {
-                self.level.load_models();
+            if self.level.load_named(&events) {
                 self.install_renderer();
             }
             // QW-24.6: a new game directory's `Host_WriteConfiguration`.
@@ -600,6 +596,21 @@ impl Viewer {
                 (&mut self.level.files, &mut self.level.rand),
                 realtime,
             );
+        }
+    }
+
+    /// Reads the pictures on the players' screens, and draws with them. One may be for one player
+    /// alone (FTEBI-29.2).
+    fn show_pictures(&mut self) {
+        let mut is_stale = self.level.load_pictures();
+        for view in &self.seats {
+            let level = &mut self.level;
+            is_stale |= level
+                .files
+                .load_pictures(&mut level.play, view.seat().client());
+        }
+        if is_stale {
+            self.install_renderer();
         }
     }
 

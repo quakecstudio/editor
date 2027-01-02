@@ -6,7 +6,9 @@
 //! first player's; a key here runs its binding as this player's console line (NET-7.12).
 
 use eframe::egui;
-use qs_client::{Client, Console, ConsoleFont, Event, KeyDest, Models, Random, Scores};
+use qs_client::{
+    Client, Console, ConsoleFont, EffectSettings, Event, KeyDest, Models, Random, Scores,
+};
 use qs_render::{MapMesh, Play};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
@@ -412,6 +414,11 @@ impl SeatView {
         client.set_teamplay(read.teamplay);
         client.set_screen_settings(read.screen);
         client.set_bar_settings(read.bar);
+        let world = shared.game.world();
+        client.set_effect_settings(EffectSettings::read(
+            |name| world.setting_of(loopback.id(), name),
+            |name| world.setting_text_of(loopback.id(), name),
+        ));
         client.set_layout(shared.mesh.look.layout());
         let mut scene = client.scene();
         shared.bsp.measure_light_level(client, &scene);

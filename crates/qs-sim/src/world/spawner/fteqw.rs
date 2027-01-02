@@ -68,7 +68,8 @@ impl Spawner<'_, '_> {
     ) -> Result<LoadedEntity, LoadError> {
         let rest = parser.rest();
         // A text that ends too soon still gives the entity that it breaks off in.
-        let length = self.read_entity(edict, rest).unwrap_or(rest.len());
+        let length = self.read_entity(edict, rest).map_err(LoadError::Run)?;
+        let length = length.unwrap_or(rest.len());
         parser.skip(length);
         let classname = self.class(edict);
         let before = SpawnCounts::now(self);
@@ -89,13 +90,13 @@ impl Spawner<'_, '_> {
         &mut self,
         edict: EdictNumber,
         text: &[u8],
-    ) -> Option<usize> {
+    ) -> Result<Option<usize>, RunError> {
         let world = &mut *self.world;
         let engine = world.server.builtins.engine_mut();
         let length = engine.read_entity(&mut world.machine, self.progs, edict, text);
-        world.server.take_map_music();
+        let taken = world.call(self.progs).take_map_words();
         world.print_engine_text();
-        length
+        taken.map(|()| length)
     }
 
     /// `PR_DoSpawnInitialEntity`: `edict`, which `text` gave its fields, enters the level or does

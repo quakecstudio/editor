@@ -332,6 +332,27 @@ fn a_wrong_value_does_not_end_the_level() {
     );
 }
 
+// spec FTEBI-49.5: the effects of an entity, by their names
+#[test]
+fn an_entity_names_its_effects() {
+    let named = thing(1, "\"traileffect\" \"smoke\"\n\"emiteffect\" \"fire\"\n");
+    let entities = [named.as_str(), "{\n\"classname\" \"teller\"\n}\n"].concat();
+    let printed = Level {
+        entities: &entities,
+        source: ".float traileffectnum; .float emiteffectnum;\n\
+            entity(entity e, .string f, string s) find = #18;\n\
+            float(string name) particleeffectnum = #0;\n\
+            void() teller = { entity e = find(world, classname, \"thing\"); \
+            print(\"effects \", ftos(e.traileffectnum), \
+            ftos(e.emiteffectnum), ftos(particleeffectnum(\"fire\")), \"\\n\"); };\n",
+        settings: &[("developer", "1")],
+        ..Level::default()
+    }
+    .says();
+    assert!(printed.contains("effects 122\n"), "{printed}");
+    assert!(!printed.contains("is not a field"), "{printed}");
+}
+
 // spec FTEBI-49.5: the names that the server reads itself
 #[test]
 fn some_names_are_the_servers() {

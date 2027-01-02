@@ -95,7 +95,7 @@ impl Multicast {
 
 impl ServerCall<'_, '_, '_> {
     /// `pr_global_struct->dimension_send`.
-    fn sent_dimensions(&self) -> i32 {
+    pub(super) fn sent_dimensions(&self) -> i32 {
         match float_to_int(self.named_global("dimension_send").as_f32()) {
             0 => FIRST_DIMENSIONS,
             sent => sent,
@@ -178,7 +178,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `message` to the clients that `audience` is.
-    fn send_to(&mut self, audience: &Audience, message: &[u8]) -> Result<(), RunError> {
+    pub(super) fn send_to(&mut self, audience: &Audience, message: &[u8]) -> Result<(), RunError> {
         for id in self.clients_of(audience) {
             self.send(id, audience.delivery, message)?;
         }
@@ -222,7 +222,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// What the program has written for `multicast`, which is empty after it.
-    fn take_multicast(&mut self) -> Vec<u8> {
+    pub(super) fn take_multicast(&mut self) -> Vec<u8> {
         self.server.builtins.engine_mut().buffers.multicast = 0;
         let messages = &mut self.server.messages;
         match self.vm.machine_view().edicts().layout().game() {

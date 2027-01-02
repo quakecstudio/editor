@@ -270,6 +270,43 @@ fn lmp_pictures_centre_when_asked() {
     );
 }
 
+// spec FTEBI-29.3: the picture of a name, in any of the usual formats
+#[test]
+fn a_picture_that_a_program_shows() {
+    let mut lmp = 3_i32.to_le_bytes().to_vec();
+    lmp.extend(2_i32.to_le_bytes());
+    lmp.extend([2_u8; 6]);
+    let read = |name: &str| (name == "gfx/late.lmp").then(|| lmp.clone());
+    let mut play = play();
+    let shown = |path: &str| {
+        let picture = HudItem::Picture {
+            path: path.to_owned(),
+            x: -1,
+            y: 8,
+        };
+        hud(Anchor::Screen, vec![picture])
+    };
+    for path in ["gfx/late.lmp", "gfx/late", "gfx/late.TGA"] {
+        assert!(layer(&mut play, &shown(path)).is_empty(), "{path}");
+        assert!(play.add_picture(path, &read), "{path}");
+        let out = layer(&mut play, &shown(path));
+        assert_eq!(out[0].1, [([-1.0, 8.0], [3.0, 2.0])], "{path}");
+        // One that is there is not read again.
+        assert!(!play.add_picture(path, &read), "{path}");
+    }
+    let looked = core::cell::Cell::new(0);
+    let counted = |name: &str| {
+        looked.update(|times| times + 1);
+        read(name)
+    };
+    assert!(!play.add_picture("gfx/none.lmp", &counted));
+    let once = looked.take();
+    assert!(once > 0);
+    assert!(!play.add_picture("gfx/none.lmp", &counted));
+    assert_eq!(looked.take(), 0);
+    assert!(!play.add_picture("gfx/late.v2", &read));
+}
+
 // spec H2-27.2: a lowered title is drawn `(int)(height * down - height)` from the top, its rows above
 // the top cut off, and not at all when none is shown
 #[test]

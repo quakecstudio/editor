@@ -52,7 +52,7 @@ const NETQUAKE_DATAGRAM: u16 = 1024;
 const DEVELOPER: [(&str, &str); 1] = [("developer", "1")];
 
 /// The coordinates of a message: eighths, in two bytes each.
-fn at(place: [i16; 3]) -> Vec<u8> {
+pub(super) fn at(place: [i16; 3]) -> Vec<u8> {
     let part = |part: i16| (part * 8).to_le_bytes();
     place.into_iter().flat_map(part).collect()
 }
@@ -312,7 +312,7 @@ fn is_heard(mut run: Running) -> bool {
     holds(&sent, &[6, 0, low, high, 1])
 }
 
-fn played_by(profile: GameProfile) -> LoadOptions {
+pub(super) fn played_by(profile: GameProfile) -> LoadOptions {
     LoadOptions {
         profile,
         ..LoadOptions::default()
@@ -423,7 +423,7 @@ fn a_quiet_sound_of_hexen2() {
 
 /// What a player of a QuakeWorld game and a spectator are sent by `call`, where the spectator
 /// says `watching` first. The program has `more`.
-fn sent_in_quake_world(more: &str, call: &str, watching: &str) -> [Vec<u8>; 2] {
+pub(super) fn sent_in_quake_world(more: &str, call: &str, watching: &str) -> [Vec<u8>; 2] {
     let more = format!(
         "{more}string(string s) precache_sound = #19;\nentity(entity e) nextent = #47;\n\
          void() StartFrame = {{ local entity e; e = nextent(world); if (!e.frags) return; \

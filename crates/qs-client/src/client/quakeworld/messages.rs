@@ -353,7 +353,7 @@ impl Client {
                     events.push(Event::Pause(self.level.paused));
                 }
                 // Nothing of this game's holds a model's number that may move.
-                other => drop(self.read_fteqw(i32::from(other), &mut r, models, events)?),
+                other => drop(self.read_fteqw(i32::from(other), &mut r, (models, rand), events)?),
             }
         }
         if r.bad() {

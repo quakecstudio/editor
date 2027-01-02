@@ -1903,13 +1903,26 @@ fn upload_levels(device: &Device, queue: &Queue, levels: &[Image]) -> wgpu::Text
         .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-/// The mip levels `levels`, largest first, as one texture used as `usage` says.
+/// The mip levels `levels`, largest first, as one texture used as `usage` says. An image with no
+/// texels, or larger than the device holds, as a file of the game may be, is one clear texel.
 fn upload_texture(
     device: &Device,
     queue: &Queue,
     levels: &[Image],
     usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
+    let held = 1..=device.limits().max_texture_dimension_2d;
+    let is_held = |image: &Image| held.contains(&image.width) && held.contains(&image.height);
+    let clear = Image {
+        width: 1,
+        height: 1,
+        rgba: vec![0; RGBA_BYTES],
+    };
+    let levels = if levels.first().is_some_and(is_held) {
+        levels
+    } else {
+        core::slice::from_ref(&clear)
+    };
     let first = levels.first();
     let data: Vec<u8> = levels.iter().flat_map(|l| l.rgba.iter().copied()).collect();
     device.create_texture_with_data(
@@ -2531,6 +2544,29 @@ mod tests {
     /// `v` as a byte, rounded.
     fn byte(v: f32) -> u8 {
         u8::try_from(v.round() as i32).unwrap()
+    }
+
+    // spec FTEBI-29.3: a picture of a game may have any size
+    #[test]
+    fn a_picture_that_the_device_does_not_hold_is_left_out() {
+        let (state, _, _) = bright();
+        let most = state.device.limits().max_texture_dimension_2d;
+        let pics = [[0, 1], [1, 0], [most + 1, 1], [1, most + 1], [2, 1]].map(|[width, height]| {
+            let texels = usize::try_from(width * height).unwrap();
+            Image {
+                width,
+                height,
+                rgba: vec![u8::MAX; texels * crate::RGBA_BYTES],
+            }
+        });
+        let assets = Assets {
+            pics: &pics,
+            ..Assets::default()
+        };
+        // The device stops the program when it is given one of them.
+        let (state, renderer, _) = renderer_of(&seen_from_above(), &[255], &assets);
+        let image = render(&state, renderer, &frame(), BLACK);
+        assert!(image.iter().any(|&value| value > 0));
     }
 
     // spec REND-1.7: the face is drawn where the view sees it, its texture times its light

@@ -14,6 +14,7 @@ use crate::client::{Client, Event, GameState, ParseError};
 use crate::message::Reader;
 use crate::models::Random;
 use crate::view::AXES;
+use qc_progs::Game;
 use qs_sim::angle_vectors;
 use qs_sim::protocol::quakeworld::{
     MAX_CLIENTS, TE_BLOOD, TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNINGBLOOD,
@@ -45,6 +46,9 @@ impl Client {
         rand: &mut dyn Random,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
+        if self.fteqw.is_some() {
+            return self.read_temp_entity(Game::QuakeWorld, r, rand, events);
+        }
         let kind = r.byte();
         let time = self.clock.time;
         match u8::try_from(kind) {

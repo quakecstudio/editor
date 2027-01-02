@@ -250,6 +250,22 @@ fn hexen2_reads_ftes_sound() {
     assert_eq!(heard, Some((5, 9, Vec3::new(1.0, 2.0, 3.0))));
 }
 
+// spec FTENET-7.4: FTE's temporary entities and effects in a Hexen II game
+#[test]
+fn hexen2_shows_ftes_effects() {
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent).on_fteqw_server();
+    read(&mut c, serverinfo(19, 2, 0, None)).unwrap();
+    let place = [8, 0, 16, 0, 24, 0];
+    // A gunshot of 7 bytes, in Quake's form.
+    let gunshot = [&[91, 7, 0x80, 2][..], &place].concat();
+    // An effect that has no name here.
+    let effect = [&[82, 5, 0][..], &place].concat();
+    for (message, particles) in [(gunshot, 20), (effect, 20 + 15)] {
+        read(&mut c, one(|m| m.write_bytes(&message))).unwrap();
+        assert_eq!(c.scene().particles.len(), particles);
+    }
+}
+
 // spec H2-18.2: the serverinfo reads the king of the hill after a deathmatch's game type
 // under a protocol above 18, sets the clients and loads the precaches
 #[test]

@@ -47,6 +47,7 @@ mod view;
 
 pub use self::error::ParseError;
 pub use self::event::{Event, SoundRef, SoundStart};
+pub use self::fteqw::{EffectSettings, ExplosionSprite};
 pub use self::game_state::{GameState, GameStateError, GameStateMut};
 #[cfg(test)]
 pub(crate) use self::heard::HeardLines;
@@ -330,6 +331,8 @@ impl Client {
             self.count_frame(tempents);
         }
         self.finish_quakeworld();
+        self.show_staying_effects(rand);
+        self.draw_model_effects();
         self.lights.decay(&self.clock);
         self.update_particles(rand)?;
         self.update_palette();
@@ -352,6 +355,9 @@ impl Client {
             GameState::Hexen2(h2) => {
                 let level = &self.level;
                 h2.particles.update(rand, step, &|p| level.leaf_contents(p));
+                // The ones of FTE's effects are Quake's.
+                let (time, frametime, gravity) = step;
+                self.particles.update(time, frametime, gravity);
                 // H2-21.4: `CL_UpdateEffects` after `R_UpdateParticles`.
                 self.update_effects_hexen2(rand)
             }

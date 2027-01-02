@@ -398,7 +398,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Parameter `n`, which a call may leave out.
-    fn parm_given(&self, n: u16) -> Option<f32> {
+    pub(super) fn parm_given(&self, n: u16) -> Option<f32> {
         (self.argc() > usize::from(n)).then(|| self.vm.parm_float(n))
     }
 

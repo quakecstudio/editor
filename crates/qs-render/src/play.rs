@@ -20,6 +20,7 @@
 //! `R_RenderView` and the 2D layer over it (REND-4.11, REND-7, REND-10, REND-11, PART-3.2,
 //! VIEW-4.6, HUD-1 to HUD-3).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use qc_builtins::math::q_atof;
@@ -49,6 +50,7 @@ use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
 use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
 use crate::particles::ParticleFrame;
+use crate::picture::PictureFormat;
 use crate::skybox::{SkyKeys, Skybox, sky_parse_worldspawn};
 use crate::sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, angle_vectors};
 use crate::styles::{LightStyles, StyleLerp};
@@ -509,6 +511,8 @@ enum Model {
 pub struct Play {
     palette: Palette,
     pics: Pics,
+    /// The names of pictures that have no file, or one that does not read.
+    missing: BTreeSet<String>,
     /// Each precached model, by the client's index.
     models: Vec<Model>,
     skins: Vec<Image>,
@@ -672,6 +676,7 @@ impl Play {
         Self {
             palette,
             pics,
+            missing: BTreeSet::new(),
             models: Vec::new(),
             skins: Vec::new(),
             skin_splits: Vec::new(),
@@ -848,6 +853,26 @@ impl Play {
         }
         let bytes = read(&md5)?;
         Some((md5, bytes))
+    }
+
+    /// `R2D_SafeCachePic`: adds the picture `path`, as the files that `read` reads have it in one
+    /// of the usual formats, unless it is there. One that has no file is not looked for again.
+    /// Whether it was added, and the map needs a new renderer.
+    pub fn add_picture(&mut self, path: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> bool {
+        if self.pics.get(path).is_some() || self.missing.contains(path) {
+            return false;
+        }
+        let known = PictureFormat::of_extension;
+        let stem = path
+            .rsplit_once('.')
+            .filter(|(_, ext)| ext.eq_ignore_ascii_case("lmp") || known(ext).is_some())
+            .map_or(path, |(stem, _)| stem);
+        let Some(image) = self.palette.load_image(stem, read) else {
+            self.missing.insert(path.to_owned());
+            return false;
+        };
+        self.pics.add(path, image);
+        true
     }
 
     /// The palette its skins and pictures are read through.
@@ -1947,6 +1972,19 @@ impl Play {
                         Some(pic),
                         FlatBlend::AlphaTest,
                         at,
+                        size,
+                        [[0.0, 0.0], [1.0, 1.0]],
+                        WHITE,
+                    );
+                }
+            }
+            HudItem::Picture { path, x, y } => {
+                if let Some((pic, image)) = self.pics.get(path) {
+                    let size = [f32_of_u32(image.width), f32_of_u32(image.height)];
+                    flat.quad(
+                        Some(pic),
+                        FlatBlend::Blended,
+                        [*x, *y].map(f32_of_i32),
                         size,
                         [[0.0, 0.0], [1.0, 1.0]],
                         WHITE,

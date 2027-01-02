@@ -3,10 +3,14 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/protocol.h, svcfte_soundextended, svcfte_soundlistshort, svcfte_lightstylecol, svcfte_modellistshort, svcfte_precache, svcfte_cgamepacket, svcfte_cgamepacket_sized, svcfte_temp_entity_sized, svcfte_spawnstaticsound2, FTESND_MOREFLAGS, FTESND_TIMEOFS, FTESND_PITCHADJ, FTESND_VELOCITY
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/protocol.h, svcfte_soundextended, svcfte_soundlistshort, svcfte_lightstylecol, svcfte_modellistshort, svcfte_precache, svcfte_cgamepacket, svcfte_cgamepacket_sized, svcfte_temp_entity_sized, svcfte_spawnstaticsound2, svcfte_particle2, svcfte_particle3, svcfte_particle4, svcfte_customtempent, svcfte_showpic, svcfte_hidepic, svcfte_movepic, svcfte_updatepic, svcfte_effect, svcfte_effect2, svcfte_trailparticles, svcfte_pointparticles, svcfte_pointparticles1, CTE_CUSTOMCOUNT, CTE_ISBEAM, FTESND_MOREFLAGS, FTESND_TIMEOFS, FTESND_PITCHADJ, FTESND_VELOCITY
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/sound.h, CF_SV_RELIABLE, CF_FORCELOOP, CF_NOSPACIALISE, CF_NOREVERB, CF_FOLLOW, CF_NOREPLACE, CF_SV_UNICAST, CF_SV_SENDVELOCITY, CF_NETWORKED
 
 //! The messages that FTE's server adds to each game's own, from `engine/common/protocol.h`.
+
+mod temp_entities;
+
+pub use temp_entities::TempEntity;
 
 /// `svcfte_soundextended`: a sound that QuakeWorld's own message has no room for (FTEBI-26.4).
 pub const SVC_SOUND_EXTENDED: u8 = 55;
@@ -16,6 +20,32 @@ pub const SVC_SOUNDLIST_SHORT: u8 = 56;
 pub const SVC_MODELLIST_SHORT: u8 = 60;
 /// `svcfte_lightstylecol`: a light style with its colour (FTEBI-32.2).
 pub const SVC_LIGHTSTYLECOL: i32 = 57;
+/// `svcfte_particle2`: Hexen II's particles, whose speeds are in a box (FTEBI-27.9).
+pub const SVC_PARTICLE2: i32 = 63;
+/// `svcfte_particle3`: the same, which start in a box.
+pub const SVC_PARTICLE3: i32 = 64;
+/// `svcfte_particle4`: the same, which start in a ball.
+pub const SVC_PARTICLE4: i32 = 65;
+/// `svcfte_customtempent`: an effect that the program has made (FTEBI-28).
+pub const SVC_CUSTOM_EFFECT: i32 = 67;
+/// `svcfte_showpic`: a picture on the screen (FTEBI-29.1).
+pub const SVC_SHOWPIC: i32 = 69;
+/// `svcfte_hidepic`.
+pub const SVC_HIDEPIC: i32 = 70;
+/// `svcfte_movepic`.
+pub const SVC_MOVEPIC: i32 = 71;
+/// `svcfte_updatepic`.
+pub const SVC_UPDATEPIC: i32 = 72;
+/// `svcfte_effect`: a sprite's frames at a place (FTEBI-27.8).
+pub const SVC_EFFECT: i32 = 74;
+/// `svcfte_effect2`: the same with two bytes for the model and for the first frame.
+pub const SVC_EFFECT2: i32 = 75;
+/// `svcfte_trailparticles`: an effect along a line, by its number (FTEBI-27.10).
+pub const SVC_TRAILPARTICLES: i32 = 80;
+/// `svcfte_pointparticles`: an effect at a place.
+pub const SVC_POINTPARTICLES: i32 = 81;
+/// `svcfte_pointparticles1`: the same, one and without a velocity.
+pub const SVC_POINTPARTICLES1: i32 = 82;
 /// `svcfte_precache`: a name added to a list after the level's start (FTEBI-30.3).
 pub const SVC_PRECACHE: i32 = 77;
 /// `svcfte_cgamepacket`: a message for the client program, and the same with its length.
@@ -70,3 +100,40 @@ pub const STYLE_TINT_SCALE: f32 = 1024.0;
 pub const PRECACHE_SOUND: usize = 0x8000;
 /// `PC_PARTICLE`: the number is a particle effect's.
 pub const PRECACHE_EFFECT: usize = 0x4000;
+
+/// The bit of the length in [`SVC_TEMP_ENTITY_SIZED`] that says that the numbers are Quake's.
+pub const QUAKE_FORM: i32 = 0x8000;
+
+/// The number in [`SVC_CUSTOM_EFFECT`] that says how another effect looks.
+pub const EFFECT_LOOKS: i32 = 255;
+/// The bit of the entity in [`SVC_CUSTOM_EFFECT`] that takes the effect away.
+pub const EFFECT_GONE: i32 = 0x8000;
+
+/// `CTE_*`: what an effect that a program has made has beside its place (FTEBI-28.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EffectStyle(i32);
+
+impl EffectStyle {
+    pub const COUNT: Self = Self(1);
+    pub const DIRECTION: Self = Self(1 << 1);
+    pub const STAINS: Self = Self(1 << 2);
+    pub const GLOWS: Self = Self(1 << 3);
+    pub const FADES: Self = Self(1 << 4);
+    pub const VELOCITY: Self = Self(1 << 5);
+    pub const PERSISTS: Self = Self(1 << 6);
+    pub const BEAM: Self = Self(1 << 7);
+
+    #[must_use]
+    pub const fn from_bits(bits: i32) -> Self {
+        Self(bits)
+    }
+
+    pub(crate) const fn bits(self) -> i32 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn has(self, part: Self) -> bool {
+        self.0 & part.0 != 0
+    }
+}

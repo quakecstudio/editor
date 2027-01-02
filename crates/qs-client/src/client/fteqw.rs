@@ -9,7 +9,11 @@
 //! What FTE's server tells a client besides its game's own messages: names added to the lists
 //! after the level's start (FTEBI-30.3), the colours of light styles (FTEBI-32.2), and sounds.
 
+mod custom_effects;
+mod effects;
+mod pictures;
 mod sounds;
+mod temp_entities;
 
 use std::collections::BTreeMap;
 
@@ -21,10 +25,19 @@ use qs_sim::protocol::fteqw::{
 };
 use qs_units::Vec3;
 
+use self::custom_effects::CustomEffects;
+use self::effects::LiveModel;
+pub use self::effects::{EffectSettings, ExplosionSprite};
+use self::pictures::Picture;
 use super::game_state::GameState;
-use super::{CLIENT_MAX_LIGHTSTYLES, Client, ClientLimits, Event, ModelIndex, Models, ParseError};
+use super::quakeworld::EXPLOSION_SPRITE;
+use super::{
+    CLIENT_BEAM_MODELS, CLIENT_MAX_LIGHTSTYLES, Client, ClientLimits, Event, ModelIndex, Models,
+    ParseError, Random,
+};
 use crate::message::{Reader, SVC_LIGHTSTYLE};
-use crate::scene::StyleRates;
+use crate::particles::classic::Classic;
+use crate::scene::{EntitySlot, StyleRates};
 
 /// `MAX_STYLESTRING`, the NUL included.
 const STYLE_TEXT: usize = 64;
@@ -32,6 +45,8 @@ const STYLE_TEXT: usize = 64;
 const MAX_MODELS: usize = 16384;
 /// `MAX_PRECACHE_SOUNDS`.
 const MAX_SOUNDS: usize = 4096;
+/// `MAX_SSPARTICLESPRE`.
+const MAX_EFFECTS: usize = 1024;
 const WHITE: Vec3 = Vec3::splat(1.0);
 const BYTE_BITS: u32 = 8;
 const SHORT_BITS: i32 = 0xffff;
@@ -43,6 +58,15 @@ pub(super) struct Told {
     colors: BTreeMap<usize, Vec3>,
     /// The last message of each thing told of, which a demo started later begins with.
     messages: BTreeMap<Subject, Vec<u8>>,
+    /// The effects that the client has of those with a number.
+    effects: BTreeMap<usize, Classic>,
+    custom: CustomEffects,
+    /// The way that the last trail of each entity left without a particle.
+    leftovers: BTreeMap<EntitySlot, f32>,
+    live_models: Vec<LiveModel>,
+    /// The pictures on the screen, in the order in which their slots were named.
+    pictures: Vec<Picture>,
+    no_picture: Picture,
 }
 
 /// A model of the client's own whose place the server gave another.
@@ -59,11 +83,28 @@ enum Subject {
     Style(usize),
     /// The number of a name, with the bits that say which list it is in.
     Name(usize),
+    /// How an effect of the program's own looks.
+    CustomEffect(u8),
+    /// One of the effects that stay at an entity.
+    Staying(EntitySlot, usize),
+    /// One of the pictures, by their order.
+    Picture(usize),
 }
 
 impl Told {
     pub(super) fn messages(&self) -> impl Iterator<Item = &[u8]> {
         self.messages.values().map(Vec::as_slice)
+    }
+
+    /// Keeps message `cmd` as the last one about `subject`.
+    fn keep(&mut self, subject: Subject, cmd: i32, body: &[u8]) {
+        let head = [u8::try_from(cmd).unwrap_or(0)];
+        self.messages.insert(subject, [&head, body].concat());
+    }
+
+    /// Forgets the messages about each subject that `is_over`.
+    fn forget(&mut self, is_over: impl Fn(&Subject) -> bool) {
+        self.messages.retain(|subject, _| !is_over(subject));
     }
 }
 
@@ -100,7 +141,7 @@ impl Client {
         &mut self,
         cmd: i32,
         r: &mut Reader<'_>,
-        models: &mut dyn Models,
+        (models, rand): (&mut dyn Models, &mut dyn Random),
         events: &mut Vec<Event>,
     ) -> Result<Option<MovedModel>, ParseError> {
         if self.fteqw.is_none() {
@@ -128,6 +169,12 @@ impl Client {
             }
             _ => {}
         }
+        if let Some(read) = self.read_effect(cmd, r, rand, events) {
+            return read.map(|()| None);
+        }
+        if self.read_picture(cmd, r).is_some() {
+            return Ok(None);
+        }
         let body = r.rest();
         let (subject, moved) = match cmd {
             SVC_LIGHTSTYLECOL => (Subject::Style(self.read_colored_style(r)?), None),
@@ -138,9 +185,7 @@ impl Client {
             _ => return Err(ParseError::Illegible(cmd)),
         };
         if let Some(told) = &mut self.fteqw {
-            let mut message = vec![u8::try_from(cmd).unwrap_or(0)];
-            message.extend_from_slice(r.read_since(body));
-            told.messages.insert(subject, message);
+            told.keep(subject, cmd, r.read_since(body));
         }
         Ok(moved)
     }
@@ -203,9 +248,8 @@ impl Client {
             // The demo writes id's own styles itself.
             told.messages.remove(&Subject::Style(style));
             if style >= CLIENT_MAX_LIGHTSTYLES {
-                let head = [SVC_LIGHTSTYLE, number].map(|part| u8::try_from(part).unwrap_or(0));
-                let message = [head.as_slice(), &text, &[0]].concat();
-                told.messages.insert(Subject::Style(style), message);
+                let body = [&[u8::try_from(number).unwrap_or(0)], text.as_slice(), &[0]].concat();
+                told.keep(Subject::Style(style), SVC_LIGHTSTYLE, &body);
             }
             if style >= styles.len() {
                 styles.resize_with(style.saturating_add(1), Vec::new);
@@ -251,6 +295,15 @@ impl Client {
                 events.push(Event::PrecacheSound { index, name });
             }
             PRECACHE_SOUND => events.push(complaint("sound", most_sounds)),
+            PRECACHE_EFFECT if (1..MAX_EFFECTS).contains(&index) => {
+                let effects = self.fteqw.as_mut().map(|told| &mut told.effects);
+                match (effects, Classic::named(name.as_bytes())) {
+                    (Some(effects), Some(effect)) => drop(effects.insert(index, effect)),
+                    (Some(effects), None) => drop(effects.remove(&index)),
+                    (None, _) => {}
+                }
+            }
+            PRECACHE_EFFECT => events.push(complaint("particle", MAX_EFFECTS)),
             _ => {}
         }
         (code, moved)
@@ -292,6 +345,15 @@ impl Client {
             from: ModelIndex::new(index),
             to,
         })
+    }
+
+    /// The models of FTE's own effects, after the server's. One that the game does not have is not
+    /// shown.
+    pub(super) fn load_effect_models(&mut self, models: &mut dyn Models) {
+        if self.fteqw.is_some() {
+            let names = CLIENT_BEAM_MODELS.into_iter().chain([EXPLOSION_SPRITE]);
+            self.load_client_models(names, models);
+        }
     }
 
     /// How its light styles run.

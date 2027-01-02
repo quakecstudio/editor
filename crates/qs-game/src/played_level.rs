@@ -6,7 +6,8 @@
 
 use qs_bsp::Submodel;
 use qs_client::{
-    Client, DemoFrameError, Event, GameState, KeyDest, QuakeWorld, Scores, SoundEntity,
+    Client, DemoFrameError, EffectSettings, Event, GameState, KeyDest, QuakeWorld, Scores,
+    SoundEntity,
 };
 use qs_render::{Camera, MapMesh, Play, SurfaceSettings};
 use qs_sim::ClientCommand;
@@ -256,6 +257,11 @@ impl PlayedLevel {
         self.client.set_teamplay(read.teamplay);
         self.client.set_screen_settings(read.screen);
         self.client.set_bar_settings(read.bar);
+        let world = self.game.world();
+        self.client.set_effect_settings(EffectSettings::read(
+            |name| world.setting(name),
+            |name| world.setting_text(name),
+        ));
         self.client.set_layout(self.mesh.look.layout());
         read.apply(&mut self.play);
         self.audio.follow_settings(self.game.world());
@@ -308,6 +314,26 @@ impl PlayedLevel {
         self.mesh.set_surfaces(surfaces);
         self.bsp = bsp;
         true
+    }
+
+    /// Reads the models that the server names in `events`; whether the map needs a new renderer.
+    pub(crate) fn load_named(&mut self, events: &[Event]) -> bool {
+        // QW-14.2: a QuakeWorld client's models arrive after its level loaded, and FTE's server
+        // names more while it goes on (FTEBI-30.3).
+        let has_models = events
+            .iter()
+            .any(|event| matches!(event, Event::NewMap { .. } | Event::PrecacheModel));
+        if has_models {
+            self.load_models();
+        }
+        has_models
+    }
+
+    /// Reads the pictures on the player's screen that the play has not; whether the map needs a new
+    /// renderer. What the client shows decides, and not the message that came: a level's first
+    /// messages come before its play is there, and a checkpoint brings back an earlier client.
+    pub(crate) fn load_pictures(&mut self) -> bool {
+        self.files.load_pictures(&mut self.play, &self.client)
     }
 
     /// Reads the models the client precached into the play, as a QuakeWorld client's list

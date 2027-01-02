@@ -578,7 +578,7 @@ type Settings = &'static [(&'static str, &'static str)];
 /// The settings that FTE's host has whatever the game, each with FTE's first value (FTEBI-2.1,
 /// FTEBI-2.7). Its console, its choice of a program (FTEBI-53.2, FTEBI-53.6) and its builtins
 /// read some of them, and a program can ask for any.
-const FTE_SETTINGS: [(&str, &str); 127] = [
+const FTE_SETTINGS: [(&str, &str); 133] = [
     ("_pext_infoblobs", "0"),
     ("_pext_vrinputs", "0"),
     ("addon0", ""),
@@ -597,6 +597,9 @@ const FTE_SETTINGS: [(&str, &str); 127] = [
     ("addon13", ""),
     ("addon14", ""),
     ("addon15", ""),
+    ("cl_expsprite", "1"),
+    ("cl_part_density_fade", "1024"),
+    ("cl_part_density_fade_start", "1024"),
     ("cl_rollangle", "2.0"),
     ("cl_rollspeed", "200"),
     ("cl_staticsounds", "1"),
@@ -648,6 +651,9 @@ const FTE_SETTINGS: [(&str, &str); 127] = [
     ("pr_overridebuiltins", "1"),
     ("pr_sourcedir", "src"),
     ("pr_tempstringsize", "4096"),
+    ("r_explosionlight", "1"),
+    ("r_explosionlight_colour", "4.0 2.0 0.5"),
+    ("r_explosionlight_fade", "0.784 0.92 0.48"),
     ("r_meshpitch", "-1"),
     ("r_meshroll", "1"),
     ("s_doppler", "0"),
@@ -712,10 +718,14 @@ const FTE_SETTINGS: [(&str, &str); 127] = [
 
 /// The settings of FTE's server that it declares `CVAR_ARCHIVE` (FTEBI-8.4). It declares `sv_progs`
 /// so too. Ours is left out, because a game that the IDE starts is told its program each time.
-const FTE_SAVED: [&str; 14] = [
+const FTE_SAVED: [&str; 18] = [
+    "cl_expsprite",
     "cl_staticsounds",
     "mastervolume",
     "pr_ext_dp_qc_getsurface",
+    "r_explosionlight",
+    "r_explosionlight_colour",
+    "r_explosionlight_fade",
     "s_doppler",
     "s_doppler_max",
     "s_doppler_min",

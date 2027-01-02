@@ -7,6 +7,7 @@
 //! Temporary entities, `cl_tent.c`: the server's one-off effects and the beams (CLIENT-6).
 
 use qc_edict::SoundEntity;
+use qc_progs::Game;
 use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
 use qs_sim::protocol::{EntAlpha, EntScale};
 use qs_sound::Playing;
@@ -52,14 +53,14 @@ pub(super) const EXPLOSION_SOUND: &str = "weapons/r_exp3.wav";
 
 /// The beam models `CL_ParseBeam` is given for `TE_LIGHTNING1` to `TE_LIGHTNING3` and
 /// `TE_BEAM`: [`CLIENT_BEAM_MODELS`] indices plus 1.
-const LIGHTNING1_MODEL: usize = 1;
+pub(super) const LIGHTNING1_MODEL: usize = 1;
 /// See [`LIGHTNING1_MODEL`].
-const LIGHTNING2_MODEL: usize = 2;
+pub(super) const LIGHTNING2_MODEL: usize = 2;
 
 /// See [`LIGHTNING1_MODEL`].
-const LIGHTNING3_MODEL: usize = 3;
+pub(super) const LIGHTNING3_MODEL: usize = 3;
 /// See [`LIGHTNING1_MODEL`].
-const BEAM_MODEL: usize = 4;
+pub(super) const BEAM_MODEL: usize = 4;
 
 /// A beam's segment pitch straight up and straight down (`CL_UpdateTEnts`).
 pub(super) const PITCH_UP: f32 = 90.0;
@@ -127,6 +128,9 @@ impl Client {
         rand: &mut dyn Random,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
+        if self.fteqw.is_some() {
+            return self.read_temp_entity(Game::Quake, r, rand, events);
+        }
         let kind = r.byte();
         self.temp_entity(kind, r, rand, events)
     }
@@ -240,8 +244,12 @@ impl Client {
     /// `CL_ParseBeam (m)` (CLIENT-6.2).
     fn parse_beam(&mut self, r: &mut Reader<'_>, model: usize) {
         let ent = r.short();
-        let start = r.coords();
-        let end = r.coords();
+        self.show_beam(ent, model, (r.coords(), r.coords()));
+    }
+
+    /// `CL_NewBeam`'s slot for a beam of `ent`: its last one, else one that is over. FTE has room
+    /// for every beam, and the world, 0, may have many (FTENET-11.3).
+    pub(super) fn show_beam(&mut self, ent: i32, model: usize, (start, end): (Vec3, Vec3)) {
         let time = self.clock.time;
         let set = |b: &mut Beam| {
             b.entity = ent;
@@ -250,7 +258,9 @@ impl Client {
             b.start = start;
             b.end = end;
         };
-        if let Some(b) = self.beams.iter_mut().find(|b| b.entity == ent) {
+        let takes_last = self.fteqw.is_none() || ent != 0;
+        let mut beams = self.beams.iter_mut();
+        if let Some(b) = beams.find(|b| takes_last && b.entity == ent) {
             set(b);
             return;
         }
@@ -260,6 +270,10 @@ impl Client {
             .find(|b| b.model == 0 || b.endtime < time)
         {
             set(b);
+        } else if self.fteqw.is_some() {
+            let mut beam = Beam::default();
+            set(&mut beam);
+            self.beams.push(beam);
         }
         // Else: `beam list overflow!`, a console message.
     }

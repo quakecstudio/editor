@@ -62,7 +62,7 @@ impl Reader<'_> {
     }
 
     /// `MSG_ReadBigEntity`: two bytes, or three for a number from 32768 up.
-    fn entity(&mut self) -> i32 {
+    pub(super) fn entity(&mut self) -> i32 {
         let number = self.short() & SHORT_BITS;
         if number & MORE_ENTITY == 0 {
             number

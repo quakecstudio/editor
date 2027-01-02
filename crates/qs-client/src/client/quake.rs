@@ -288,26 +288,7 @@ impl Client {
                     let colors = r.byte();
                     self.score_mut(i)?.colors = colors;
                 }
-                SVC_PARTICLE => {
-                    let org = r.coords();
-                    let dir = [r.char(), r.char(), r.char()]
-                        .map(|c| double_to_float(f64::from(c) * PARTICLE_DIRECTION_STEP));
-                    let msgcount = r.byte();
-                    let color = r.byte();
-                    let count = if msgcount == PARTICLE_EXPLOSION_MARKER {
-                        EXPLOSION_PARTICLES
-                    } else {
-                        msgcount
-                    };
-                    self.particles.run_effect(
-                        rand,
-                        self.clock.time,
-                        org,
-                        Vec3::from(dir),
-                        color,
-                        count,
-                    );
-                }
+                SVC_PARTICLE => self.read_particle(&mut r, rand),
                 SVC_SPAWNBASELINE | SVC_SPAWNBASELINE2 => {
                     let i = r.short();
                     let n = self.entity_num(i)?;
@@ -404,7 +385,7 @@ impl Client {
                     events.push(Event::LocalSound(sound));
                 }
                 // Nothing of this game's holds a model's number that may move.
-                other => drop(self.read_fteqw(other, &mut r, models, events)?),
+                other => drop(self.read_fteqw(other, &mut r, (models, rand), events)?),
             }
         }
     }
@@ -455,7 +436,26 @@ impl Client {
                 PrecacheWarning::Developer(text) => self.counts.warnings.push(text),
             }
         }
-        self.load_precaches(models, model_names, sound_names, events)
+        self.load_precaches(models, model_names, sound_names, events)?;
+        self.load_effect_models(models);
+        Ok(())
+    }
+
+    /// `R_ParseParticleEffect` (PART-2.4).
+    pub(super) fn read_particle(&mut self, r: &mut Reader<'_>, rand: &mut dyn Random) {
+        let org = r.coords();
+        let dir = [r.char(), r.char(), r.char()]
+            .map(|c| double_to_float(f64::from(c) * PARTICLE_DIRECTION_STEP));
+        let msgcount = r.byte();
+        let color = r.byte();
+        let count = if msgcount == PARTICLE_EXPLOSION_MARKER {
+            EXPLOSION_PARTICLES
+        } else {
+            msgcount
+        };
+        let time = self.clock.time;
+        self.particles
+            .run_effect(rand, time, org, Vec3::from(dir), color, count);
     }
 
     /// CLIENT-1.7: "separate the printfs so the server message can have a color": the divider,

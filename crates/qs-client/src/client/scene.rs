@@ -113,20 +113,17 @@ impl Client {
         }
     }
 
-    /// The particles alive: Hexen II keeps its own.
+    /// The particles alive: Hexen II has its own too.
     fn scene_particles(&self) -> Vec<SceneParticle> {
+        let quake = self.particles.active().iter().map(|p| SceneParticle {
+            origin: p.origin,
+            color: u8::try_from(p.color & PALETTE_MASK).unwrap_or(0),
+            ..SceneParticle::default()
+        });
         match &self.state {
-            GameState::Hexen2(h2) => h2.scene_particles(),
-            GameState::Quake | GameState::QuakeWorld(_) => self
-                .particles
-                .active()
-                .iter()
-                .map(|p| SceneParticle {
-                    origin: p.origin,
-                    color: u8::try_from(p.color & PALETTE_MASK).unwrap_or(0),
-                    ..SceneParticle::default()
-                })
-                .collect(),
+            // The ones of FTE's effects are Quake's.
+            GameState::Hexen2(h2) => h2.scene_particles().into_iter().chain(quake).collect(),
+            GameState::Quake | GameState::QuakeWorld(_) => quake.collect(),
         }
     }
 }

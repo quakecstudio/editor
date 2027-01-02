@@ -14,7 +14,7 @@ use super::spawner::Spawning;
 use super::{CLIENT_EDICT, SpawnWatch, Spawner, World};
 use crate::clients::ClientId;
 use crate::collision::{MoveKind, test_entity_position};
-use crate::spawn::{EdictPlace, SpawnError, SpawnHost, apply_key};
+use crate::spawn::{EdictPlace, LoadError, SpawnHost, apply_key};
 use crate::world::QcValue;
 
 use crate::POINT;
@@ -425,21 +425,20 @@ impl World {
 
 impl Spawner<'_, '_> {
     /// Applies `pairs` to edict `n`, as the engine reads them at a level's load.
-    fn apply_pairs(
-        &mut self,
-        n: EdictNumber,
-        pairs: &[(String, String)],
-    ) -> Result<(), SpawnError> {
+    fn apply_pairs(&mut self, n: EdictNumber, pairs: &[(String, String)]) -> Result<(), LoadError> {
         // An entity of no pairs is a free one to FTE, and an edit frees nothing.
         if pairs.is_empty() {
             return Ok(());
         }
         if self.world.profile().runs_fte_vm() {
-            let _length = self.read_entity(n, pairs_text(pairs).as_bytes());
+            let text = pairs_text(pairs);
+            let _length = self
+                .read_entity(n, text.as_bytes())
+                .map_err(LoadError::Run)?;
             return Ok(());
         }
         for (key, value) in pairs {
-            apply_key(self, n, key.as_bytes(), value.as_bytes())?;
+            apply_key(self, n, key.as_bytes(), value.as_bytes()).map_err(LoadError::Spawn)?;
         }
         Ok(())
     }

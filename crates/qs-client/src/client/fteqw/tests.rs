@@ -11,20 +11,20 @@ use qs_units::Vec3;
 use crate::fitz_tests::{NoRandom, TestModels, msg, serverinfo};
 use crate::{Client, Event, MissionPacks, ParseError, StyleRates};
 
-const QUAKE: Protocol = Protocol::NETQUAKE;
+pub(super) const QUAKE: Protocol = Protocol::NETQUAKE;
 const LIGHT_STYLE: i32 = 12;
 const COLORED_STYLE: i32 = 57;
 const LATE_NAME: i32 = 77;
 const SOUND: i32 = 6;
 
 /// A client in a level of FTE's server, whose models are 1 to 3 and sounds 1 and 2.
-fn in_a_level() -> Client {
+pub(super) fn in_a_level() -> Client {
     let mut client = Client::new(MissionPacks::Standard).on_fteqw_server();
     hear(&mut client, serverinfo(QUAKE)).unwrap();
     client
 }
 
-fn hear(client: &mut Client, packet: Vec<u8>) -> Result<Vec<Event>, ParseError> {
+pub(super) fn hear(client: &mut Client, packet: Vec<u8>) -> Result<Vec<Event>, ParseError> {
     client.frame(0.0, &[packet], &mut TestModels, &mut NoRandom)
 }
 
@@ -38,7 +38,7 @@ fn message(bytes: &[i32], text: &[u8]) -> Vec<u8> {
     message.take()
 }
 
-fn late_name(code: i32, name: &str) -> Vec<u8> {
+pub(super) fn late_name(code: i32, name: &str) -> Vec<u8> {
     let mut message = msg(QUAKE);
     message.write_byte(LATE_NAME);
     message.write_short(code);

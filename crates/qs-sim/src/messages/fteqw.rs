@@ -8,12 +8,16 @@
 //! What FTEQW's server tells its clients that id's does not, and its builtins that do it: names
 //! added to the lists late ([`names`]), coloured light styles ([`lights`]), texts and prompts
 //! ([`texts`]), the boxes of models ([`models`]), messages that the program writes itself
-//! ([`writing`], [`sending`]), and sounds ([`sounds`]).
+//! ([`writing`], [`sending`]), sounds ([`sounds`]), effects ([`effects`], [`custom_effects`]), and
+//! pictures on the screen ([`pictures`]).
 
+mod custom_effects;
+mod effects;
 mod format;
 mod lights;
 mod models;
 mod names;
+mod pictures;
 mod saved;
 mod sending;
 mod sounds;
@@ -31,6 +35,7 @@ use qc_progs::Game;
 use qc_vm::{ErrorKind, RunError};
 use qs_units::Vec3;
 
+use self::custom_effects::CustomEffect;
 use self::models::ModelsGiven;
 use self::texts::{LastMove, Prompt};
 use self::waiting::Subject;
@@ -52,6 +57,8 @@ pub(crate) struct FteLevel {
     weapon_models: Vec<Vec<u8>>,
     /// `particle_precache`, whose first is number 1 (FTEBI-30.7).
     effects: Vec<Vec<u8>>,
+    /// `sv.customtents` (FTEBI-28.1).
+    custom_effects: Vec<CustomEffect>,
     models: ModelsGiven,
     /// `sv.skipbprintclient`: the client whose `ClientConnect` runs (FTEBI-25.2).
     connecting: Option<ClientId>,
@@ -80,6 +87,9 @@ impl ServerCall<'_, '_, '_> {
             .or_else(|| self.model_builtin(function))
             .or_else(|| self.write_builtin(function))
             .or_else(|| self.sound_builtin(function))
+            .or_else(|| self.effect_builtin(function))
+            .or_else(|| self.custom_effect_builtin(function))
+            .or_else(|| self.picture_builtin(function))
     }
 
     /// Runs `function`, which the program has for client `id` as it comes in. While that is

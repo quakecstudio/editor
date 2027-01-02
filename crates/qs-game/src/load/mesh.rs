@@ -77,6 +77,16 @@ impl GameFiles {
         Ok(())
     }
 
+    /// Reads the pictures that `client`'s server has put on its screen into `play`; whether any was
+    /// added, and the map needs a new renderer.
+    pub(crate) fn load_pictures(&self, play: &mut Play, client: &Client) -> bool {
+        let mut is_added = false;
+        for path in client.picture_files() {
+            is_added |= play.add_picture(&path, &*self.read);
+        }
+        is_added
+    }
+
     /// The mesh of the map `map`'s `bsp`, read through `palette` in `look`: the world, then every
     /// brush submodel `*n` at the origin, so the mesh's model `n` is the submodel `n`; then each of
     /// `world`'s entities showing a BSP of its own, such as a health box, with each such entity and

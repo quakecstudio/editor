@@ -129,7 +129,7 @@ impl Args {
                     world.level.input = old.level.input;
                     world.level.demos = old.level.demos;
                     // AGPLAY-3.3: the frame that loaded a level is checked as it ends.
-                    world.answer_play();
+                    world.answer_play(offscreen.as_ref());
                     return Pass::Ran;
                 }
                 Outcome::Quit => return Pass::Quit,
@@ -140,7 +140,7 @@ impl Args {
         world.read_messages(if ran { FRAME } else { 0.0 }, realtime, offscreen.as_ref());
         // AGPLAY-2.1, AGPLAY-3.2: once the client has read the frame, the advance's conditions
         // are checked, the copies made and the digests answered.
-        world.answer_play();
+        world.answer_play(offscreen.as_ref());
         // QW-18.4: a `snap` reads the frame drawn offscreen, as `screenshot` does.
         if world.level.remote_shot.is_asked() {
             world.remote_screenshot(offscreen.as_mut());
@@ -311,8 +311,8 @@ impl PlayerSide for Side<'_> {
 
 impl Headless {
     /// What an agent's play does once the player's client has read the frame (AGPLAY-2.1,
-    /// AGPLAY-3.2, AGPLAY-3.7).
-    fn answer_play(&mut self) {
+    /// AGPLAY-3.2, AGPLAY-3.7). A client put back may show a picture that the play has not.
+    fn answer_play(&mut self, drawer: Option<&Drawer>) {
         let mut side = Side {
             client: &mut self.level.client,
             input: &mut self.level.input,
@@ -321,6 +321,16 @@ impl Headless {
             demo: self.level.demos.playing(),
         };
         self.level.game.answer_play(&mut side);
+        self.show_pictures(drawer);
+    }
+
+    /// Reads the pictures on the player's screen, and draws with them.
+    fn show_pictures(&mut self, drawer: Option<&Drawer>) {
+        if self.level.load_pictures()
+            && let Some(drawer) = drawer
+        {
+            self.give_renderer(drawer);
+        }
     }
 
     /// The game of `loaded`, its map's renderer given to `drawer`'s device when there is one.
@@ -493,22 +503,17 @@ impl Headless {
         self.level.game.take_printed();
         let seconds = frametime_f32(frametime);
         if let Some(events) = self.level.read_server(frametime, frametime, realtime) {
-            // QW-14.2: a QuakeWorld client's models arrive after its level loaded, and FTE's
-            // server names more while it goes on (FTEBI-30.3).
-            if events
-                .iter()
-                .any(|event| matches!(event, Event::NewMap { .. } | Event::PrecacheModel))
+            if self.level.load_named(&events)
+                && let Some(drawer) = drawer
             {
-                self.level.load_models();
-                if let Some(drawer) = drawer {
-                    self.give_renderer(drawer);
-                }
+                self.give_renderer(drawer);
             }
             // The sound is mixed only when it is kept, for `--view-script`.
             if self.level.audio.captures() {
                 self.level.audio.handle(&events, &mut self.level.rand);
             }
         }
+        self.show_pictures(drawer);
         for seat in &mut self.seats {
             if let Err(error) = seat.read(
                 self.level.game.world_mut(),
