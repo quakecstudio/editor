@@ -195,11 +195,19 @@ fn a_demo_has_the_effects_that_stay() {
         added(&mut player, &[2.0])
     };
     assert_eq!(demo(&client), [60]);
+    // And a third.
+    play(&mut client, 1.0, |message| {
+        write_showing(message, 7, &[], &[5, 0]);
+        write_place(message, END);
+    })
+    .unwrap();
+    assert_eq!(demo(&client), [80]);
     play(&mut client, 1.0, |message| {
         write_showing(message, 7, &[], &[5, 128]);
     })
     .unwrap();
     assert_eq!(demo(&client), [20]);
+    assert_eq!(added(&mut client, &[2.0]), [20]);
 }
 
 /// `rand ()` that is always this.

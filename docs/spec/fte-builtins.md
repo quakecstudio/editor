@@ -935,6 +935,7 @@ has clients of the game's own kind only, so it writes a message once.
   - `particleexplosion` is a ball that explodes.
   - `rain_go` is rain that falls from the top of a box, at 256 to 956 units a second.
   - `dowhiteflash` is the command `wf` for every client.
+  - `updatesoundpos` does nothing. FTE says so on a developer's console.
 
   A Hexen II game sends Hexen II's own messages for the particles, the explosion and the rain (H2-19), which its client
   draws. Any other game sends FTE's, and FTE's classic particles show nothing for those (FTENET-11.6).
