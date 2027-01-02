@@ -23,29 +23,29 @@ const TIC: f64 = 0.05;
 
 /// How the player of a test enters and what its program does.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Spec<'a> {
+pub(crate) struct Spec<'a> {
     /// What `PutClientInServer` does after it has made an ordinary player.
-    pub(super) put: &'a str,
+    pub(crate) put: &'a str,
     /// What `PlayerPreThink` does.
-    pub(super) pre: &'a str,
+    pub(crate) pre: &'a str,
     /// The rest of the program.
-    pub(super) more: &'a str,
-    pub(super) settings: &'a [(&'a str, &'a str)],
+    pub(crate) more: &'a str,
+    pub(crate) settings: &'a [(&'a str, &'a str)],
 }
 
 impl Spec<'_> {
-    pub(super) fn on(self, map: &MapSpec) -> Running {
+    pub(crate) fn on(self, map: &MapSpec) -> Running {
         self.with(map, LoadOptions::default())
     }
 
-    pub(super) fn with(self, map: &MapSpec, options: LoadOptions) -> Running {
+    pub(crate) fn with(self, map: &MapSpec, options: LoadOptions) -> Running {
         let mut run = self.loaded(map, options);
         run.connect();
         run
     }
 
     /// The world of the program, with no player yet.
-    pub(super) fn loaded(self, map: &MapSpec, options: LoadOptions) -> Running {
+    pub(crate) fn loaded(self, map: &MapSpec, options: LoadOptions) -> Running {
         let Self {
             put,
             pre,
@@ -70,7 +70,7 @@ impl Spec<'_> {
 }
 
 /// Moves of a client's commands and not of the frames.
-const BY_COMMANDS: [(&str, &str); 1] = [("sv_nqplayerphysics", "0")];
+pub(crate) const BY_COMMANDS: [(&str, &str); 1] = [("sv_nqplayerphysics", "0")];
 
 fn ahead(speed: f32) -> UserCmd {
     UserCmd {

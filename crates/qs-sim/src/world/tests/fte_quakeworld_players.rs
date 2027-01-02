@@ -21,7 +21,7 @@ fn says(world: &mut World, progs: &Progs<'_>, text: &str) -> String {
 }
 
 /// A settled QuakeWorld world of `progs` under FTEQW, for one player.
-fn world_of(progs: &Progs<'_>, settings: &[(&str, &str)]) -> World {
+pub(crate) fn world_of(progs: &Progs<'_>, settings: &[(&str, &str)]) -> World {
     let settings = settings
         .iter()
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
@@ -34,7 +34,7 @@ fn world_of(progs: &Progs<'_>, settings: &[(&str, &str)]) -> World {
 }
 
 /// A program whose player is an ordinary one with `more` functions.
-fn program(more: &str) -> Vec<u8> {
+pub(crate) fn program(more: &str) -> Vec<u8> {
     quake_world_progs_with(
         "",
         &format!(

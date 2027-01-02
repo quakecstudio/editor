@@ -798,7 +798,8 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
 - **FTEBI-21.55** The ground is what faces up by 0.7 within a unit below the player. A `movetype` of 31 stands on what
   is nearest below it, in front of it, or round the edge, whichever way that faces.
 - **FTEBI-21.56** The model of a player that stands on a wall stands on the wall too, and leans towards where the player
-  looks.
+  looks. Any other player that walks looks no further up and down than `minpitch` and `maxpitch`, which are -70 and 80
+  when they are not set.
 
 ### Entering, and the level
 
