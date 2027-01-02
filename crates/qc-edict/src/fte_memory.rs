@@ -290,6 +290,16 @@ mod tests {
         assert_eq!(memory.place(first + 420), FtePlace::Between);
     }
 
+    // spec FTEVM-2.6: the entities start below the heap, however many fields a program adds
+    #[test]
+    fn added_fields_end_below_the_heap() {
+        let memory = memory(1);
+        let before_entities = memory.fields(EdictNumber::WORLD).unwrap() + 4;
+        let most = usize::try_from((0x4000_0000 - before_entities).div_euclid(4)).unwrap();
+        assert!(memory.with_fields(most - 1).is_some());
+        assert_eq!(memory.with_fields(most), None);
+    }
+
     // spec FTEVM-2.5: the memory in use ends after the last entity's block
     // spec FTEVM-2.6: a program too large to fit is refused
     // spec FTEVM-2.8: the entities end where allocated memory starts

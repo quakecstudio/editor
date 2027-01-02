@@ -247,18 +247,13 @@ impl EdictLayout {
     pub(crate) fn with_fields(self, entityfields: usize) -> Result<Self, LayoutError> {
         let globals = SystemDefs::of(self.definitions).globals_end();
         let grown = Self::new(entityfields, globals, self.definitions)?;
-        let Some(memory) = self.fte else {
-            return Ok(Self {
-                profile: self.profile,
-                ..grown
-            });
-        };
-        let memory = memory
-            .with_fields(entityfields)
-            .ok_or(LayoutError::MemoryTooLarge)?;
+        let memory = self.fte.map(|memory| {
+            let memory = memory.with_fields(entityfields);
+            memory.ok_or(LayoutError::MemoryTooLarge)
+        });
         Ok(Self {
             entity_step: self.entity_step,
-            fte: Some(memory),
+            fte: memory.transpose()?,
             profile: self.profile,
             ..grown
         })

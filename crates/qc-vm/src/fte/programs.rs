@@ -220,13 +220,6 @@ pub struct Added {
     pub warnings: Vec<Vec<u8>>,
 }
 
-/// One of the globals that the programs have in common, `sharedvar_t`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Share {
-    first: u32,
-    slots: u32,
-}
-
 /// An added program where the machine keeps it, `progstate_t`.
 #[derive(Clone, Debug)]
 struct AddedProgram {
@@ -378,36 +371,21 @@ pub(super) enum AddedPlace {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AddedPrograms {
     programs: Vec<AddedProgram>,
-    /// `prinst.shares`.
-    shares: Vec<Share>,
+    /// `prinst.shares`, by slot.
+    shares: BTreeSet<u32>,
     /// The fields that they gave the entities, by name.
     fields: Vec<(Vec<u8>, Def)>,
 }
 
 impl AddedPrograms {
-    /// Registers the globals of `progs` that it shares with the others by their type.
+    /// `QC_AddSharedVar`: the globals of `progs` that it shares with the others by their type.
     pub(super) fn share(&mut self, progs: &Progs<'_>) {
         for def in progs.global_defs().iter() {
             if def.type_bits & DEF_SHARED == 0 {
                 continue;
             }
             let slots = def_type(&def).etype().map_or(1, Etype::slot_count);
-            self.add_shared(def.ofs, u32::try_from(slots).unwrap_or(1));
-        }
-    }
-
-    /// `QC_AddSharedVar`.
-    fn add_shared(&mut self, first: u32, slots: u32) {
-        let known = self
-            .shares
-            .iter_mut()
-            .find(|share| share.first == first || share.end() == first);
-        match known {
-            Some(share) if share.end() == first => {
-                share.slots = share.slots.saturating_add(slots);
-            }
-            Some(_) => {}
-            None => self.shares.push(Share { first, slots }),
+            self.shares.extend((def.ofs..).take(slots));
         }
     }
 
@@ -466,12 +444,6 @@ impl AddedPrograms {
     /// One past the last address of the added programs; `None` when there are none.
     pub(super) fn end(&self) -> Option<u32> {
         self.programs.last()?.end()
-    }
-}
-
-impl Share {
-    const fn end(self) -> u32 {
-        self.first.saturating_add(self.slots)
     }
 }
 
@@ -766,8 +738,7 @@ impl Machine {
             .programs
             .shares
             .iter()
-            .flat_map(|share| share.first..share.end())
-            .filter_map(|slot| i32::try_from(slot).ok())
+            .filter_map(|slot| i32::try_from(*slot).ok())
             // A program with fewer globals does not have them all.
             .filter(|slot| (OWN_SLOTS..common).contains(slot))
             .filter_map(|slot| Some((moved(slot, new), self.global(moved(slot, old)).ok()?)))
@@ -782,7 +753,7 @@ impl Machine {
     /// it (FTEVM-24.6).
     pub fn share_global(&mut self, def: &Def) {
         if let Some(fte) = self.fte.as_deref_mut() {
-            fte.programs.add_shared(def.ofs, 1);
+            fte.programs.shares.insert(def.ofs);
         }
     }
 
@@ -970,10 +941,15 @@ impl Machine {
                     Format::V6 | Format::Fte16 => missing.push(name.to_vec()),
                 }
             }
-            let slot = i32::try_from(def.ofs).map_or(-1, |slot| program.slot(slot));
             // The loader checks where a global is.
-            let _written = self.set_global(slot, Slot::from_i32(found.unwrap_or(0)));
+            if let Ok(slot) = i32::try_from(def.ofs) {
+                let _written =
+                    self.set_global(program.slot(slot), Slot::from_i32(found.unwrap_or(0)));
+            }
         }
         Ok(missing)
     }
 }
+
+#[cfg(test)]
+mod tests;

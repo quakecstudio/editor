@@ -228,18 +228,11 @@ impl Fields {
         if kind != VECTOR {
             return slot;
         }
-        let mut first = slot;
         for (part, suffix) in (0..).zip(PARTS) {
-            let part_slot = self.register(
-                FLOAT,
-                &[name, suffix].concat(),
-                in_program.saturating_add(part),
-            );
-            if part == 0 {
-                first = part_slot;
-            }
+            let name = [name, suffix].concat();
+            self.register(FLOAT, &name, in_program.saturating_add(part));
         }
-        first
+        slot
     }
 
     /// The slot that the program's field `in_program` has already, as another field or as a part of a

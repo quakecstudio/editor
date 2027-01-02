@@ -354,11 +354,13 @@ impl Fixture {
     fn new(number: u32, argc: u16, strings: &[&str], maxclients: usize) -> Self {
         let mut table = vec![0_u8];
         let mut offsets = Vec::new();
-        for text in strings {
+        for text in strings.iter().chain(&["caller", "file.hc"]) {
             offsets.push(i32::try_from(table.len()).unwrap());
             table.extend_from_slice(text.as_bytes());
             table.push(0);
         }
+        let s_file = offsets.pop().unwrap();
+        let s_name = offsets.pop().unwrap();
         while !table.len().is_multiple_of(4) {
             table.push(0);
         }
@@ -382,7 +384,11 @@ impl Fixture {
         ];
         let functions = vec![
             Function::default(),
-            Function::default(),
+            Function {
+                s_name,
+                s_file,
+                ..Function::default()
+            },
             Function {
                 first_statement: i32::try_from(number).unwrap().checked_neg().unwrap(),
                 ..Function::default()
@@ -1954,6 +1960,9 @@ fn remove_tells_a_developer_what_it_refused() {
         f.engine().cvars.set("developer", "1");
         f.run(ServerState::Active).unwrap();
         let printed = String::from_utf8_lossy(&f.engine().console).into_owned();
-        assert_eq!(printed, format!("Tried to remove {refused} at  in !\n"));
+        assert_eq!(
+            printed,
+            format!("Tried to remove {refused} at caller in file.hc!\n")
+        );
     }
 }

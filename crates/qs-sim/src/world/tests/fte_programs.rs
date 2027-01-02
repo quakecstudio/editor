@@ -718,3 +718,69 @@ fn a_text_that_is_not_there_is_told() {
     let warning = "PR_LoadProgs: invalid string value (1000000 >= ";
     assert!(console(&run).contains(warning), "{}", console(&run));
 }
+
+// spec FTEBI-19.1: program -2 is the first that has the function and -3 the last
+#[test]
+fn a_function_may_be_in_any_program() {
+    let added = |name: &str| addon(&format!("void() told = {{ say(\"+{name}\"); }};\n"));
+    let run = level(
+        "void() ticker = { externcall(-2, \"told\"); externcall(-3, \"told\"); };\n",
+        &[("one.dat", &added("one")), ("two.dat", &added("two"))],
+        &[("addon0", "one.dat"), ("addon1", "two.dat")],
+    );
+    assert_eq!(said(&run), ["one", "two"]);
+}
+
+// spec FTEBI-19.1: a number past 64 is told
+#[test]
+fn a_program_past_the_last_is_told() {
+    let run = level(
+        "void() ticker = { externcall(64, \"none\"); externcall(65, \"none\"); };\n",
+        &[],
+        &[],
+    );
+    let told = console(&run);
+    assert!(!told.contains("Progsnum 64 "), "{told}");
+    assert!(told.contains("Progsnum 65 out of bounds\n"), "{told}");
+}
+
+// spec FTEBI-16.8: a function whose number is past the first program's last is shown as bad
+#[test]
+fn a_core_measures_functions_by_the_first_program() {
+    use core::fmt::Write as _;
+
+    let mut source = "void() coredump = #0:coredump;\n".to_owned();
+    for number in 0..100 {
+        writeln!(source, "void() unused{number} = {{}};").unwrap();
+    }
+    source.push_str("void() inner = { local void() held = unused99; coredump(); held(); };\n");
+    let added = addon(&source);
+    let files: [(&str, &[u8]); 1] = [("more.dat", &added)];
+    let kept = Rc::new(MemorySystem::new(b"mod", &files));
+    let options = LoadOptions {
+        system: Some(Host::Given(kept.clone())),
+        ..options(&files, &[])
+    };
+    level_with(
+        "void() ticker = { externcall(addprogs(\"more.dat\"), \"inner\"); };\n",
+        &files,
+        options,
+    );
+    let core = String::from_utf8(kept.read(b"core.txt").unwrap()).unwrap();
+    assert!(core.contains("\t\t\"held\"\t\"bad function 1:"), "{core}");
+}
+
+// spec FTEBI-13.4: bytes that are not all in memory give an empty text
+#[test]
+fn bytes_that_are_not_there_encode_to_nothing() {
+    let run = level(
+        "string(const void *data, int size) base64encode = #0:base64encode;\n\
+         void(int size) encoded = {\n\
+           say(strcat(\"+\", base64encode((void *)strcat(\"f\", \"oo\"), size), \".\"));\n\
+         };\n\
+         void() ticker = { encoded(2i); encoded(3i); encoded(4i); };\n",
+        &[],
+        &[],
+    );
+    assert_eq!(said(&run), ["Zm8=.", ".", "."]);
+}

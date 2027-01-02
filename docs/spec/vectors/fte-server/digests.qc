@@ -13,6 +13,7 @@ void*(int size) memalloc = #0;
 void(string text, ...) print = #0;
 float(string s, float at) str2chr = #0;
 float(string text, ...) strhash = #0;
+string(string text, ...) strcat = #0;
 float(string s) strlen = #0;
 string(string in) uri_escape = #0;
 string(string in) uri_unescape = #0;
@@ -45,7 +46,7 @@ void() digests =
 	memory = memalloc(16);
 	*memory = 0x00636261i;
 	quoted(digest_ptr("MD5", memory, 3)); quoted(digest_ptr("MD5", memory, 4)); quoted(digest_ptr("MD5", memory, 0));
-	quoted(digest_ptr("nothing", memory, 3));
+	quoted(digest_ptr("nothing", memory, 3)); quoted(digest_ptr("MD5", memory, 2, 1i));
 };
 
 void(string s) decoded =
@@ -62,6 +63,7 @@ void() encodings =
 	// spec FTEBI-13.4
 	quoted(base64encode((void *)"f", 1)); quoted(base64encode((void *)"fo", 2)); quoted(base64encode((void *)"foo", 3));
 	quoted(base64encode((void *)"foo", 0)); quoted(base64encode((void *)"\xff\xfe\xfd??>", 6));
+	quoted(base64encode((void *)strcat("f", "oo"), 2));
 	decoded("Zm9v"); decoded("Zm8="); decoded("Zg=="); decoded("Zg"); decoded("Z"); decoded("");
 	decoded("Zm9vZg==Zm9v"); decoded("\n Zm9v"); decoded("\nZ\nm9v\nZm9v"); decoded("Pz8-Pz8_"); decoded("Zm9v!!!!");
 	// spec FTEBI-13.5

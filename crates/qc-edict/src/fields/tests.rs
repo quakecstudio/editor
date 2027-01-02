@@ -209,6 +209,87 @@ fn a_field_of_another_type_is_a_new_one() {
     );
 }
 
+// spec FTEVM-24.9: a field of a type of 64 bits takes two slots, and one of any other type that the
+// format does not name takes one
+#[test]
+fn a_wide_field_takes_two_slots() {
+    for (kind, slots) in [(8, 1), (9, 1), (10, 2), (12, 2), (13, 1)] {
+        let spec = Spec {
+            fields: &[("wide", DefType::Unknown(kind), 1), ("next", FLOAT, 9)],
+            ..Spec::default()
+        };
+        let fitted = spec.added();
+        assert_eq!(fitted.slot("wide"), SLOTS, "{kind}");
+        assert_eq!(fitted.slot("next"), SLOTS + slots, "{kind}");
+    }
+}
+
+// spec FTEVM-24.9: only a `message` that was a string and is a float says nothing
+#[test]
+fn a_message_of_another_type_is_told() {
+    let spec = |fields| Spec {
+        fields,
+        ..Spec::default()
+    };
+    let told = spec(&[("message", ENTITY, 1)]).added().warnings;
+    assert_eq!(told, ["Field type mismatch on \"message\". 1 != 4\n"]);
+    let names: [(&str, DefType, u32); 1] = [("title", STRING, 1)];
+    let first = spec(&names).bytes();
+    let second = spec(&[("title", FLOAT, 1)]).bytes();
+    let mut fields = Fields::of_program(&Progs::read(&first).unwrap(), []);
+    fields.fit(&Progs::read(&second).unwrap(), &mut []).unwrap();
+    let told = fields.take_warnings();
+    assert_eq!(told, [b"Field type mismatch on \"title\". 1 != 2\n"]);
+}
+
+// spec FTEVM-24.10: a global that holds 0 holds no field yet, also in a program with no fields
+#[test]
+fn a_global_may_hold_no_field_yet() {
+    let none = ProgsFile {
+        format: Format::Fte32,
+        strings: b"\0held\0".to_vec(),
+        globals: vec![Slot::ZERO; FIRST + 1],
+        global_defs: vec![Def {
+            type_bits: u32::from(FIELD.number()),
+            ofs: number(FIRST),
+            s_name: 1,
+        }],
+        ..ProgsFile::default()
+    };
+    let bytes = write(&none).unwrap();
+    let mut globals = vec![Slot::ZERO; FIRST + 1];
+    let fitted = Fields::default().fit(&Progs::read(&bytes).unwrap(), &mut globals);
+    assert_eq!(fitted, Ok(()));
+    assert_eq!(globals, vec![Slot::ZERO; FIRST + 1]);
+}
+
+// spec FTEVM-24.10: a number means the field that this program has there, not one of the program
+// before it
+#[test]
+fn each_program_numbers_its_own_fields() {
+    let first = Spec {
+        fields: &[("first", FLOAT, 1)],
+        ..Spec::default()
+    };
+    let second = Spec {
+        fields: &[("second", FLOAT, 1)],
+        globals: &[("held", FIELD, 1)],
+        ..Spec::default()
+    };
+    let (first, second) = (first.bytes(), second.bytes());
+    let mut fields = Fields::default();
+    fields.fit(&Progs::read(&first).unwrap(), &mut []).unwrap();
+    let second = Progs::read(&second).unwrap();
+    let mut globals: Vec<Slot> = second.globals().iter().collect();
+    fields.fit(&second, &mut globals).unwrap();
+    let slots: Vec<(Vec<u8>, u32)> = fields
+        .iter()
+        .map(|(name, _, slot)| (name.to_vec(), slot))
+        .collect();
+    let named = slots.iter().find(|(name, _)| name == b"second").unwrap();
+    assert_eq!(globals.last().unwrap().bits(), named.1);
+}
+
 // spec FTEVM-24.10: a global that holds the number of no field keeps it in id's format, and stops a
 // program of FTE's format
 #[test]
