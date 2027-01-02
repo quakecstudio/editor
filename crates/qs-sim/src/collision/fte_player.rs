@@ -9,6 +9,8 @@
 //! What a player that a command moves can meet, as FTE has it: the map and the entities near the
 //! player (FTEBI-21.47 and FTEBI-21.48).
 
+use std::rc::Rc;
+
 use qc_vm::convert::float_to_int;
 use qs_units::{Bounds, Vec3};
 
@@ -16,7 +18,7 @@ use super::contents::{Contents, LeafContents};
 use super::fte_move::Thing;
 use super::fte_trace::{Hole, Impact, Movement, Obstacle, Place};
 use super::solids::MoverShape;
-use super::{Brushwork, Collision, CollisionError, Host, Solid, Trace};
+use super::{Collision, CollisionError, Host, ShownModel, Solid, Trace};
 use crate::pmove::Fit;
 
 /// `MAX_PHYSENTS`.
@@ -32,8 +34,16 @@ enum Density {
     Passable,
 }
 
+/// What an entity is to a player that meets it, when it is not a box.
+#[derive(Clone, Debug)]
+enum PhysModel {
+    /// A brush model, by its index.
+    Brush(f32),
+    Shown(Rc<ShownModel>),
+}
+
 /// `physent_t`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct FtePhysEnt {
     /// `info`: the entity that it is.
     pub(crate) info: usize,
@@ -41,8 +51,8 @@ pub(crate) struct FtePhysEnt {
     pub(crate) touches: bool,
     solid: Solid,
     place: Place,
-    /// Its brush model's index; `None` for one that is a box.
-    model: Option<f32>,
+    /// `None` for one that is a box.
+    model: Option<PhysModel>,
     bounds: Bounds,
     density: Density,
     /// `forcecontentsmask`: what it is filled with, whatever its model has.
@@ -72,7 +82,7 @@ impl FtePhysEnt {
             touches: true,
             solid: Solid::Bsp,
             place: Place::default(),
-            model: Some(1.0),
+            model: Some(PhysModel::Brush(1.0)),
             bounds: Bounds::at(Vec3::ZERO),
             density: Density::Solid,
             filled: Contents::EMPTY,
@@ -80,7 +90,7 @@ impl FtePhysEnt {
     }
 
     /// `AddEntityToPmove`: `check` as `player` meets it, when it does.
-    fn of(collision: &Collision, player: &Thing, check: usize, thing: &Thing) -> Option<Self> {
+    fn of<H: Host + ?Sized>(host: &H, player: &Thing, check: usize, thing: &Thing) -> Option<Self> {
         let can_be_met = match thing.solid {
             Solid::Trigger => thing.fte.skin < 0.0,
             Solid::Bsp | Solid::Portal | Solid::BBox | Solid::SlideBox | Solid::Ladder => true,
@@ -121,6 +131,14 @@ impl FtePhysEnt {
         } else {
             Vec3::ZERO.get()
         };
+        let model = if !has_model {
+            None
+        } else if host.collision().brushwork(index).is_some() {
+            Some(PhysModel::Brush(index))
+        } else {
+            let shown = host.model_for_player(check);
+            shown.map(|shown| PhysModel::Shown(Rc::new(shown)))
+        };
         Some(Self {
             info: check,
             touches: player.fte.dimension_solid & thing.fte.dimension_hit != 0,
@@ -129,7 +147,7 @@ impl FtePhysEnt {
                 angles,
                 ..thing.place()
             },
-            model: (has_model && collision.brushwork(index).is_some()).then_some(index),
+            model,
             bounds: thing.body.bounds,
             density,
             filled: Contents::forced(leaf),
@@ -146,8 +164,14 @@ impl FtePhysEnt {
         self.solid == Solid::Portal
     }
 
-    fn brushwork<'c>(&self, collision: &'c Collision) -> Option<Brushwork<'c>> {
-        collision.brushwork(self.model?)
+    /// What a player's move is clipped against.
+    fn obstacle<'c>(&'c self, collision: &'c Collision) -> Obstacle<'c> {
+        let model = match &self.model {
+            Some(PhysModel::Brush(index)) => collision.brushwork(*index).map(Obstacle::Model),
+            Some(PhysModel::Shown(shown)) => Some(Obstacle::Shown(shown)),
+            None => None,
+        };
+        model.unwrap_or(Obstacle::Box(self.bounds))
     }
 
     /// `PM_TransformedHullCheck`: a move clipped to this alone; `None` when it goes past the box of
@@ -157,14 +181,15 @@ impl FtePhysEnt {
         collision: &Collision,
         movement: &Movement,
     ) -> Result<Option<Impact>, CollisionError> {
-        let Some(brushwork) = self.brushwork(collision) else {
-            return Obstacle::Box(self.bounds)
-                .clip(self.place, movement)
-                .map(Some);
+        let obstacle = self.obstacle(collision);
+        let bounds = match obstacle {
+            Obstacle::Model(brushwork) => Some(brushwork.model.bounds),
+            Obstacle::Shown(shown) => shown.bounds(),
+            Obstacle::Box(_) => None,
         };
         let is_upright = self.place.angles.iter().all(|angle| *angle == 0.0);
-        if is_upright {
-            let bounds = brushwork.model.bounds.moved(self.place.origin);
+        if let Some(bounds) = bounds.filter(|_| is_upright) {
+            let bounds = bounds.moved(self.place.origin);
             let swept = |at: Vec3| movement.size.moved(at);
             let (from, to) = (swept(movement.start), swept(movement.end));
             if !Bounds::between(from.mins(), to.mins())
@@ -174,9 +199,7 @@ impl FtePhysEnt {
                 return Ok(None);
             }
         }
-        Obstacle::Model(brushwork)
-            .clip(self.place, movement)
-            .map(Some)
+        obstacle.clip(self.place, movement).map(Some)
     }
 }
 
@@ -202,7 +225,7 @@ impl FtePhysEnts {
                 if is_own {
                     return None;
                 }
-                FtePhysEnt::of(collision, &player, check, &thing)
+                FtePhysEnt::of(host, &player, check, &thing)
             });
             list.extend(met.take(MAX_PHYSENTS.saturating_sub(1)));
         }
@@ -329,11 +352,16 @@ impl FtePhysEnts {
     ) -> Result<Contents, CollisionError> {
         let mut contents = collision.map_contents(point)?;
         for pe in self.list.iter().skip(1) {
-            let Some(brushwork) = pe.brushwork(collision) else {
-                if pe.bounds.moved(pe.place.origin).holds(point) {
-                    contents |= pe.filled;
+            let brushwork = match pe.obstacle(collision) {
+                Obstacle::Model(brushwork) => brushwork,
+                // It has no insides.
+                Obstacle::Shown(_) => continue,
+                Obstacle::Box(bounds) => {
+                    if bounds.moved(pe.place.origin).holds(point) {
+                        contents |= pe.filled;
+                    }
+                    continue;
                 }
-                continue;
             };
             let is_filled = pe.filled != Contents::EMPTY;
             let bounds = brushwork.model.bounds.moved(pe.place.origin);

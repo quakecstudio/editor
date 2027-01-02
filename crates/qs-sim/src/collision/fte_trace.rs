@@ -17,6 +17,7 @@ use qs_units::{Bounds, Vec3};
 use super::CollisionError;
 use super::contents::{Contents, LeafContents};
 use super::hull::{BoxHull, BrushModel, Hull, HullSet};
+use super::model_hits::{ShownModel, Struck};
 use super::solids::{MoverShape, Solids};
 use super::trace::{DIST_EPSILON, Trace, TracePlane};
 
@@ -46,6 +47,8 @@ pub(crate) struct Impact {
     pub(crate) trace: Trace,
     /// `contents`: what the move ended in.
     pub(crate) contents: Contents,
+    /// Which part of a thing stopped it.
+    pub(crate) struck: Struck,
 }
 
 impl Impact {
@@ -54,6 +57,7 @@ impl Impact {
         Self {
             trace: Trace::new(end),
             contents: Contents::EMPTY,
+            struck: Struck::Unknown,
         }
     }
 
@@ -67,7 +71,14 @@ impl Impact {
         Self {
             trace,
             contents: Contents::EMPTY,
+            struck: Struck::Unknown,
         }
+    }
+
+    /// Whether the move met something, or started in it.
+    #[expect(clippy::float_cmp, reason = "spec FTEBI-46.1: FTE tests fraction != 1")]
+    pub(super) fn met_something(&self) -> bool {
+        self.trace.fraction != 1.0 || self.trace.startsolid
     }
 
     /// A branch of the hull ends in `contents`.
@@ -236,16 +247,18 @@ impl Brushwork<'_> {
 #[derive(Clone, Copy)]
 pub(super) enum Obstacle<'a> {
     Model(Brushwork<'a>),
+    /// A model that is no part of a map (FTEBI-46).
+    Shown(&'a ShownModel),
     /// A box about its origin.
     Box(Bounds),
 }
 
 impl Obstacle<'_> {
-    /// `World_HullForBox`: this for a mover of `size` that is moved as a point. A model has hulls
-    /// for that.
+    /// `World_HullForBox`: this for a mover of `size` that is moved as a point. A map's model has
+    /// hulls for that, and another is met by the whole of the mover.
     pub(super) fn grown(self, size: Bounds) -> Self {
         match self {
-            Self::Model(_) => self,
+            Self::Model(_) | Self::Shown(_) => self,
             Self::Box(bounds) => Self::Box(Bounds::new(
                 bounds.mins() - size.maxs(),
                 bounds.maxs() - size.mins(),
@@ -263,15 +276,14 @@ impl Obstacle<'_> {
         }
         let start_l = movement.start - place.origin;
         let end_l = end - place.origin;
+        let local = Movement {
+            start: start_l,
+            end: end_l,
+            ..*movement
+        };
         match self.grown(movement.size) {
-            Self::Model(brushwork) => {
-                let local = Movement {
-                    start: start_l,
-                    end: end_l,
-                    ..*movement
-                };
-                impact = local.through(&brushwork, place.axes())?;
-            }
+            Self::Model(brushwork) => impact = local.through(&brushwork, place.axes())?,
+            Self::Shown(shown) => impact = shown.stop(&local),
             Self::Box(bounds) => {
                 if !movement.stops.meets(Contents::BODY) {
                     return Ok(impact);

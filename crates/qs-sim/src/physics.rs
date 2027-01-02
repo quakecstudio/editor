@@ -22,7 +22,6 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
 use qs_units::{Axis, Vec3};
 
-use crate::collision::contents::Contents;
 use crate::collision::{
     CONTENTS_EMPTY, CONTENTS_WATER, FL_MONSTER, Impact, MoveKind, Solid, Trace,
 };
@@ -553,7 +552,7 @@ impl ServerCall<'_, '_, '_> {
                 Ok(Met {
                     impact: Impact {
                         trace: self.trace(line, kind, ent)?,
-                        contents: Contents::EMPTY,
+                        ..Impact::unmoved(end)
                     },
                     end,
                     portal: None,

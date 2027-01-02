@@ -648,6 +648,8 @@ impl Builtins for Server {
         };
         let taken = ServerCall::in_builtin(context, self).take_map_words();
         let answered = answered.and(taken);
+        let said = ServerCall::in_builtin(context, self).print_models();
+        let answered = answered.and(said);
         let (machine, progs) = context.program();
         self.builtins.engine_mut().follow_settings(machine, progs);
         let printed = core::mem::take(&mut self.builtins.engine_mut().console);
@@ -704,6 +706,7 @@ impl FteHost for Server {
             .or_else(|| call.info_builtin(function))
             .or_else(|| call.serving_builtin(function))
             .or_else(|| call.program_builtin(function))
+            .or_else(|| call.animation_builtin(function))
             .or_else(|| call.fte_message(function))
     }
 

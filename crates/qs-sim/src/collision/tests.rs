@@ -17,8 +17,9 @@ use crate::fixtures::{MapSpec, bsp, node, plane};
 
 use super::{
     Body, BoxHull, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, CollisionError,
-    FL_ITEM, FL_MONSTER, FteBody, Host, LeafTree, MoveKind, Mover, Solid, Trace, box_on_plane_side,
-    hull_for_entity, link_edict, recursive_hull_check, sv_move, test_entity_position,
+    FL_ITEM, FL_MONSTER, FteBody, Host, LeafTree, MoveKind, Mover, ShownModel, Solid, Trace,
+    box_on_plane_side, hull_for_entity, link_edict, recursive_hull_check, sv_move,
+    test_entity_position,
 };
 
 fn body() -> Body {
@@ -104,6 +105,14 @@ impl Host for TestHost {
 
     fn fte_body(&self, n: usize) -> FteBody {
         self.fte.get(&n).copied().unwrap_or_default()
+    }
+
+    fn shown_model(&self, _: usize) -> Option<ShownModel> {
+        None
+    }
+
+    fn model_for_player(&self, _: usize) -> Option<ShownModel> {
+        None
     }
 
     fn other(&self) -> usize {

@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Moves that meet a model itself under FTEQW (FTEBI-46), where FTE's dedicated server cannot say
+//! what is right. What the two servers do alike is in `docs/spec/vectors/fte-server/hits.qc`.
+
+use qc_progs::Engine;
+
+use super::{P, PLAYER_SIZE, Running, compile_for_fteqw, ledge, moved, quake_on, running_from};
+use crate::{LoadOptions, UserCmd};
+
+const TIC: f64 = 0.05;
+
+/// `shoot` prints a move in words that [`Shot::read`] understands. It is told from the entity
+/// `stood`, and turned with it when `turned` is 1.
+const BUILTINS: &str = "void(string s, ...) print = #339;\n\
+    string(float n) ftos = #26;\n\
+    string(string name) precache_model = #20;\n\
+    void(vector angles) makevectors = #1;\n\
+    void(string name, string value) cvar_set = #72;\n\
+    void(entity e, string name) setmodel = #3;\n\
+    void(vector a, vector b, float flags, entity e) traceline = #16;\n\
+    int trace_bone_id; int trace_triangle_id; int trace_brush_id;\n\
+    entity stood; float turned;\n\
+    vector(vector p) placed = { if (!turned) return p + stood.origin;\n\
+    makevectors(stood.angles);\n\
+    return stood.origin + v_forward * p_x - v_right * p_y + v_up * p_z; };\n\
+    void(vector from, vector to) shoot = {\n\
+    traceline(placed(from), placed(to), 4, world);\n\
+    print(ftos(trace_fraction), \" \", ftos(trace_bone_id), \" \", ftos(trace_triangle_id), \" \",\n\
+    ftos(trace_brush_id), \"\\n\"); };\n\
+    void() around = {\n\
+    shoot('60 1.5 3', '-60 1.7 3.2'); shoot('-60 1.5 3', '60 1.7 3.2');\n\
+    shoot('1.5 60 3', '1.7 -60 3.2'); shoot('1.5 -60 3', '1.7 60 3.2');\n\
+    shoot('1.5 1.2 60', '1.7 1.4 -60'); shoot('1.5 1.2 -60', '1.7 1.4 60'); };\n";
+
+fn options() -> LoadOptions {
+    LoadOptions {
+        profile: quake_on(Engine::Fteqw),
+        ..LoadOptions::default()
+    }
+}
+
+/// The models of the vectors.
+fn files() -> Vec<(String, Vec<u8>)> {
+    macro_rules! files {
+        ($($name:literal),*) => {
+            vec![$((
+                concat!("models/", $name).to_owned(),
+                include_bytes!(concat!("../../../../../docs/spec/vectors/fte-server/models/", $name))
+                    .to_vec(),
+            )),*]
+        };
+    }
+    files!["bones.iqm", "life.mdl", "quake.mdl", "solid.iqm"]
+}
+
+/// What a move met.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shot {
+    fraction: f32,
+    /// The numbers of the bone, the triangle and the box, 0 for none.
+    parts: [i32; 3],
+}
+
+impl Shot {
+    fn read(line: &str) -> Self {
+        let (fraction, parts) = line.split_once(' ').unwrap();
+        let parts: Vec<i32> = parts.split(' ').map(|word| word.parse().unwrap()).collect();
+        let fraction = fraction.parse().unwrap();
+        let parts = parts.try_into().unwrap();
+        Self { fraction, parts }
+    }
+
+    fn is_near(&self, other: &Self) -> bool {
+        (self.fraction - other.fraction).abs() < 0.001 && self.parts == other.parts
+    }
+}
+
+/// What a program prints that does `calls` to `stood`, which shows `model`, as the level starts.
+fn printed(model: &str, calls: &str) -> String {
+    let source = format!(
+        "{BUILTINS}void() worldspawn = {{ precache_model(\"{model}\"); stood = spawn(); \
+         stood.solid = 2; setmodel(stood, \"{model}\"); \
+         setsize(stood, '-40 -40 -40', '40 40 40'); setorigin(stood, '0 0 200'); {calls} }};\n"
+    );
+    let mut run = running_from(&ledge(), compile_for_fteqw(&source), "", files(), options());
+    String::from_utf8(std::mem::take(&mut run.world.server.console_out)).unwrap()
+}
+
+fn shots(model: &str, calls: &str) -> Vec<Shot> {
+    let printed = printed(model, calls);
+    let lines = printed.lines().filter(|line| line.starts_with(['0', '1']));
+    let shots: Vec<_> = lines.map(Shot::read).collect();
+    assert!(!shots.is_empty(), "{model}: {printed}");
+    shots
+}
+
+fn assert_alike(name: &str, found: &[Shot], expected: &[Shot]) {
+    assert_eq!(found.len(), expected.len(), "{name}");
+    for (found, expected) in found.iter().zip(expected) {
+        assert!(
+            found.is_near(expected),
+            "{name}: {found:?} is not {expected:?}"
+        );
+    }
+}
+
+// spec FTEBI-46.7, FTEBI-46.3: what is around a thing turns with it, so a move that turns too
+// meets the same
+#[test]
+fn a_turned_model_is_hit_as_one_that_is_not() {
+    for (name, turn) in [
+        ("models/life.mdl", "'25 40 10'"),
+        ("models/life.mdl", "'0 90 0'"),
+        ("models/bones.iqm", "'0 40 0'"),
+        ("models/solid.iqm", "'0 -110 0'"),
+    ] {
+        let still = shots(name, "around();");
+        assert!(still.iter().any(|shot| shot.fraction < 1.0), "{name}");
+        let calls = format!("stood.angles = {turn}; turned = 1; around();");
+        assert_alike(name, &shots(name, &calls), &still);
+    }
+}
+
+// spec FTEBI-46.3: `r_meshpitch` says which way a pitch turns a model
+#[test]
+fn a_models_pitch_is_the_other_way() {
+    let still = shots("models/bones.iqm", "around();");
+    let calls = "stood.angles = '-25 0 0'; turned = 1; around();";
+    let as_told = shots("models/bones.iqm", calls);
+    assert!(
+        !still.iter().zip(&as_told).all(|(a, b)| a.is_near(b)),
+        "a pitch is not turned by as it is"
+    );
+    let calls = "cvar_set(\"r_meshpitch\", \"1\"); stood.angles = '-25 0 0'; turned = 1; around();";
+    assert_alike("as it is", &shots("models/bones.iqm", calls), &still);
+}
+
+/// How far a player gets that a command moves along x at `model`, which stands as `stood` in its way.
+fn walked(model: &str, stood: &str) -> f32 {
+    let source = format!(
+        "{BUILTINS}void() worldspawn = {{ precache_model(\"{model}\"); stood = spawn(); \
+         setmodel(stood, \"{model}\"); setsize(stood, '-16 -16 -16', '16 16 16'); \
+         stood.solid = 4; stood.movetype = 7; setorigin(stood, '0 0 20'); {stood} }};\n\
+         void() PutClientInServer = {{ self.health = 100; self.solid = 3; self.movetype = 3; \
+         {PLAYER_SIZE} setorigin(self, '-60 2 24.1'); }};\n"
+    );
+    let options = LoadOptions {
+        settings: vec![("sv_nqplayerphysics".to_owned(), "0".to_owned())],
+        ..options()
+    };
+    let mut run: Running = running_from(&ledge(), compile_for_fteqw(&source), "", files(), options);
+    run.connect();
+    let ahead = UserCmd {
+        forward: 320.0,
+        ..UserCmd::default()
+    };
+    moved(&mut run, ahead, 12, TIC).vector(P, "origin")[0]
+}
+
+// spec FTEBI-46.6: a player is stopped by the triangles of a model that stands as a part of the
+// map does, but never by a Half-Life model
+#[test]
+fn a_player_meets_the_triangles() {
+    let free = walked("models/solid.iqm", "stood.solid = 0;");
+    assert!(free > 20.0, "nothing is in the way: {free}");
+    for name in ["models/solid.iqm", "models/bones.iqm", "models/quake.mdl"] {
+        let end = walked(name, "");
+        assert!(end < free - 8.0, "{name} stops a player, who is at {end}");
+        // The entity's box would stop the player's at -32.
+        assert!(end > -31.0, "{name} is met by its box: {end}");
+    }
+    assert!((walked("models/life.mdl", "") - free).abs() < 0.1);
+}

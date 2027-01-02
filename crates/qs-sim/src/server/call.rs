@@ -9,6 +9,7 @@
 //! globals, a builtin's parameters and return value, and the moves through the world that both
 //! the frame and the builtins make.
 
+use qc_builtins::fte::Axes;
 use qc_builtins::math::q_atof;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
@@ -16,14 +17,16 @@ use qc_progs::{Game, Progs};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Context, ErrorKind, FieldRoom, Machine, RunError, ServerState};
+use qs_mdl::animated::AnimatedModel;
 use qs_units::{Bounds, Vec3};
 
 use super::Server;
 use crate::collision::{
-    Body, Collision, CollisionError, FteBody, Host, MoveKind, Outline, Solid, Trace, link_edict,
-    sv_move,
+    Body, Collision, CollisionError, FteBody, Host, MoveKind, Outline, ShownModel, Solid, Trace,
+    link_edict, sv_move,
 };
 use crate::debug::Watch;
+use crate::fte_models::ModelFile;
 use crate::physics::MoveType;
 use crate::settings::Setting;
 
@@ -739,6 +742,37 @@ impl Host for ServerCall<'_, '_, '_> {
             geomtype: float("geomtype"),
             impulse: self.float(n, "impulse"),
         }
+    }
+
+    fn shown_model(&self, n: usize) -> Option<ShownModel> {
+        let mut found = self.model_for_player(n)?;
+        found.shown = Some(self.frame_state(n));
+        match &*found.model {
+            // FTEBI-46.3: the map and Half-Life have a pitch the other way round.
+            AnimatedModel::Alias(_) if found.turn.is_some() => {
+                let signs = self.server.builtins.engine().mesh_signs();
+                let angles = self.angles(n, "angles");
+                found.turn = Some(Axes::of_mesh_angles(angles, signs));
+            }
+            AnimatedModel::Alias(_) | AnimatedModel::HalfLife(_) => {}
+        }
+        Some(found)
+    }
+
+    fn model_for_player(&self, n: usize) -> Option<ShownModel> {
+        let number = self.number_of_model(n);
+        let Some(ModelFile::Animated(model, solids)) = self.model_file(number) else {
+            return None;
+        };
+        let angles = self.angles(n, "angles");
+        let is_turned = angles.iter().any(|angle| *angle != 0.0);
+        Some(ShownModel {
+            number,
+            model,
+            solids,
+            shown: None,
+            turn: is_turned.then(|| Axes::of_angles(angles)),
+        })
     }
 
     fn other(&self) -> usize {

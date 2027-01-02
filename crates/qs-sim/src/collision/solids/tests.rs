@@ -224,6 +224,40 @@ fn a_move_can_start_in_a_solid() {
     assert!(is_near(impact.trace.fraction, 1.0), "water stops nothing");
 }
 
+// spec FTEBI-47.4: a triangle is solid behind its face and nowhere for a point; the sides of its box
+// stop a box at its sharp edge
+#[test]
+fn a_triangle_is_solid_behind_its_face() {
+    let corners = [[0.0, 0.0, 0.0], [16.0, 0.0, 0.0], [0.0, 16.0, 0.0]].map(Vec3::from);
+    let triangle = Triangle(corners);
+    let bounds = Bounds::around(&corners).unwrap();
+    let solid = Solid {
+        bounds,
+        contents: Contents::SOLID,
+        form: Form::Triangle(triangle),
+    };
+    let up = triangle.planes()[0].normal.z();
+    let solids = Solids::new(vec![solid], bounds);
+    let is_in = |depth: f32| {
+        let place = [4.0, 4.0, -up * depth];
+        let impact = solids.stop(&moving(place, place, point()), None);
+        impact.trace.startsolid
+    };
+    assert_eq!([is_in(-0.5), is_in(0.5), is_in(4.5)], [false, true, false]);
+    let behind = Vec3::new(4.0, 4.0, -up);
+    assert_eq!(solids.contents_at(behind), Contents::EMPTY);
+
+    // Along the diagonal at the corner on the x axis, whose planes meet far outside of its box.
+    let small = Bounds::new(Vec3::splat(-4.0), Vec3::splat(4.0));
+    let height = -up * 2.0;
+    let impact = solids.stop(
+        &moving([60.0, -3.0, height], [0.0, -3.0, height], small),
+        None,
+    );
+    let end = impact.trace.endpos.x();
+    assert!(is_near(end, 20.0 + 1.0 / 32.0), "{end}");
+}
+
 /// A box of 8 at each of `places`.
 fn boxes(places: &[[f32; 3]]) -> Vec<Listed> {
     let brush = |low: &[f32; 3]| Listed {

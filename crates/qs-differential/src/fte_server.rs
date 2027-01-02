@@ -34,6 +34,9 @@ const GAME_FOLDER: &str = "vectors";
 /// Quake's own folder, which has the map.
 const BASE_FOLDER: &str = "id1";
 
+/// The folder of the vectors' models, and the folder of the game that they are in.
+const MODELS: &str = "models";
+
 /// The file of the program that both servers run.
 const PROGRAM: &str = "progs.dat";
 
@@ -209,17 +212,30 @@ fn compile(source: &str, last: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(qc_progs::write(&compiled.progs)?)
 }
 
-/// The vectors' map, compiled.
-///
-/// # Errors
-///
-/// When the map cannot be read or does not compile.
-pub fn map(root: &Path) -> Result<Vec<u8>, Box<dyn Error>> {
-    let text = std::fs::read(root.join(VECTORS).join(format!("{MAP}.map")))?;
-    let compiled = qs_map_bsp::Compiler::default()
-        .compile(&text, None)
-        .map_err(|error| format!("{error:?}"))?;
-    Ok(compiled.bsp)
+/// What every vector plays in: the map, compiled, and the folder of the models.
+#[derive(Clone, Debug)]
+pub struct Room {
+    bsp: Vec<u8>,
+    models: PathBuf,
+}
+
+impl Room {
+    /// The room of the vectors of the repository `root`.
+    ///
+    /// # Errors
+    ///
+    /// When the map cannot be read or does not compile.
+    pub fn new(root: &Path) -> Result<Self, Box<dyn Error>> {
+        let vectors = root.join(VECTORS);
+        let text = std::fs::read(vectors.join(format!("{MAP}.map")))?;
+        let compiled = qs_map_bsp::Compiler::default()
+            .compile(&text, None)
+            .map_err(|error| format!("{error:?}"))?;
+        Ok(Self {
+            bsp: compiled.bsp,
+            models: vectors.join(MODELS),
+        })
+    }
 }
 
 /// The lines `printed` has between [`BEGIN`] and [`END`], or to its end when `test` did not
@@ -299,12 +315,17 @@ struct Folders {
 }
 
 impl Folders {
-    /// The game in the folder `base`, with the map `bsp`.
-    fn new(base: &Path, bsp: &[u8]) -> Result<Self, Box<dyn Error>> {
+    /// The game in the folder `base`, with the map and the models of `room`.
+    fn new(base: &Path, room: &Room) -> Result<Self, Box<dyn Error>> {
         let maps = base.join(BASE_FOLDER).join("maps");
         std::fs::create_dir_all(&maps)?;
-        std::fs::write(maps.join(format!("{MAP}.bsp")), bsp)?;
-        std::fs::create_dir_all(base.join(GAME_FOLDER))?;
+        std::fs::write(maps.join(format!("{MAP}.bsp")), &room.bsp)?;
+        let models = base.join(GAME_FOLDER).join(MODELS);
+        std::fs::create_dir_all(&models)?;
+        for file in std::fs::read_dir(&room.models)? {
+            let file = file?;
+            std::fs::copy(file.path(), models.join(file.file_name()))?;
+        }
         // FTE knows a folder is Quake's by `id1/pak0.pak` or this file, which it runs at the start.
         std::fs::write(base.join(BASE_FOLDER).join("quake.rc"), "")?;
         Ok(Self {
@@ -341,14 +362,14 @@ impl Folders {
     }
 }
 
-/// What our server prints while `vector`'s `test` runs on the map `bsp`, in a game that is laid out
-/// in the folder `work`.
+/// What our server prints while `vector`'s `test` runs in `room`, in a game that is laid out in the
+/// folder `work`.
 ///
 /// # Errors
 ///
 /// When the folder cannot be written, or the map does not load.
-pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box<dyn Error>> {
-    let folders = Folders::new(work, bsp)?;
+pub fn ours(vector: &Vector, room: &Room, work: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    let folders = Folders::new(work, room)?;
     folders.set_out(vector)?;
     let files = folders.files();
     let mut settings = FteStart::new(&files, &[]).settings();
@@ -359,7 +380,7 @@ pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box
         ("developer", "1"),
     ];
     settings.extend(set.map(|(name, text)| (name.to_owned(), text.to_owned())));
-    let bsp = Bsp::read(bsp, BspLoader::default())?;
+    let bsp = Bsp::read(&room.bsp, BspLoader::default())?;
     let profile = GameProfile::new(Game::Quake, Engine::Fteqw)?;
     let program = add_engine_fields(vector.progs.clone(), profile);
     let progs = Progs::read_with(&program, ReadOptions::UNCHECKED)?;
@@ -369,16 +390,11 @@ pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box
         profile,
         maxplayers: MaxPlayers::new(MOST_CLIENTS),
         settings,
-        system: Some(Host::Given(Rc::new(GameFolder::new(files)))),
+        system: Some(Host::Given(Rc::new(GameFolder::new(Rc::clone(&files))))),
         ..LoadOptions::default()
     };
-    let added = Rc::clone(&vector.added);
-    let added = move |name: &str| {
-        let mut all = added.iter();
-        let (_, progs) = all.find(|(file, _)| file == name)?;
-        Some(progs.clone())
-    };
-    let mut world = World::load(&progs, MAP, &bsp, Rc::new(added), options)
+    let read = move |name: &str| Some(files.load(name.as_bytes()).ok()??.into_bytes());
+    let mut world = World::load(&progs, MAP, &bsp, Rc::new(read), options)
         .map_err(|error| error.to_string())?;
     let mut printed: Vec<Vec<u8>> = Vec::new();
     for frame in 0..MOST_FRAMES {
@@ -440,15 +456,15 @@ pub struct Oracle {
 }
 
 impl Oracle {
-    /// The server program `server`, given `bsp` in the folders of a game under `work`.
+    /// The server program `server`, given `room` in the folders of a game under `work`.
     ///
     /// # Errors
     ///
     /// When the folder cannot be written.
-    pub fn new(server: &Path, work: &Path, bsp: &[u8]) -> Result<Self, Box<dyn Error>> {
+    pub fn new(server: &Path, work: &Path, room: &Room) -> Result<Self, Box<dyn Error>> {
         Ok(Self {
             server: std::fs::canonicalize(server)?,
-            folders: Folders::new(work, bsp)?,
+            folders: Folders::new(work, room)?,
         })
     }
 
@@ -540,14 +556,14 @@ mod tests {
     /// Our server prints what FTE's printed for the program `name`.
     fn prints_what_ftes_printed(name: &str) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let bsp = map(&root).unwrap();
+        let room = Room::new(&root).unwrap();
         let mut vectors = Vector::all(&root).unwrap().into_iter();
         let vector = vectors.find(|vector| vector.name == name).unwrap();
         let recorded = std::fs::read_to_string(vector.recording(&root)).unwrap();
         let recorded: Vec<&str> = recorded.lines().collect();
         let work = format!("qs-fte-server-{name}-{}", std::process::id());
         let work = std::env::temp_dir().join(work);
-        let printed = ours(&vector, &bsp, &work).unwrap();
+        let printed = ours(&vector, &room, &work).unwrap();
         std::fs::remove_dir_all(&work).unwrap();
         assert_eq!(printed, recorded, "{name}");
     }
@@ -569,8 +585,10 @@ mod tests {
                 "entities",
                 "extensions",
                 "files",
+                "hits",
                 "lists",
                 "memory",
+                "models",
                 "moves",
                 "numbers",
                 "physics",
@@ -578,6 +596,7 @@ mod tests {
                 "programs",
                 "server",
                 "settings",
+                "skeletons",
                 "slots",
                 "sounds",
                 "spawning",
@@ -925,6 +944,38 @@ mod tests {
     #[test]
     fn a_program_chooses_its_entities() {
         prints_what_ftes_printed("checking");
+    }
+
+    // spec FTEBI-46.1: when the model decides, and when the box of the entity does
+    // spec FTEBI-46.2: a model of triangles
+    // spec FTEBI-46.3: the pose, the turns and the bones that a model is met in
+    // spec FTEBI-46.5: a model that nothing can move, as the shape of an entity
+    // spec FTEBI-46.7: the boxes around the bones of a Half-Life model
+    #[test]
+    fn models_are_hit_as_ftes_are() {
+        prints_what_ftes_printed("hits");
+    }
+
+    // spec FTEMDL-2.1, FTEMDL-3.5, FTEMDL-3.6: places between two poses, and rounds
+    // spec FTEMDL-5.1, FTEMDL-5.2, FTEMDL-5.4, FTEMDL-5.5: the files beside a model
+    // spec FTEMDL-6.2, FTEMDL-6.3: the animations of a Quake model
+    // spec FTEMDL-14.2, FTEMDL-14.3, FTEMDL-14.4, FTEMDL-14.6: a Half-Life model
+    // spec FTEBI-43.1, FTEBI-43.2, FTEBI-43.3, FTEBI-43.4: what the animations and skins are
+    // spec FTEBI-43.5: what the console says of a model that is not there
+    // spec FTEBI-43.6, FTEBI-43.7, FTEBI-43.8: the events of an animation
+    #[test]
+    fn animations_are_what_ftes_are() {
+        prints_what_ftes_printed("models");
+    }
+
+    // spec FTEBI-44.1, FTEBI-44.2: a skeleton is made and ended
+    // spec FTEBI-44.3, FTEBI-44.4, FTEBI-44.5: what an entity or a list shows is blended
+    // spec FTEBI-44.6, FTEBI-44.7, FTEBI-44.8: bones are told, set, turned and copied
+    // spec FTEBI-44.9, FTEBI-44.10, FTEBI-44.11: places in the map, and entities that are held
+    // spec FTEBI-44.12, FTEBI-44.13: the matrices, and the names and carriers of bones
+    #[test]
+    fn skeletons_are_what_ftes_are() {
+        prints_what_ftes_printed("skeletons");
     }
 
     // spec FTEBI-20.1: the corners of a face

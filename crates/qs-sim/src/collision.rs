@@ -22,6 +22,7 @@ mod fte_player;
 mod fte_trace;
 mod grid;
 mod hull;
+mod model_hits;
 mod solids;
 pub(crate) mod surfaces;
 mod trace;
@@ -48,6 +49,8 @@ pub use hull::{
     CONTENTS_WATER, ClipNode, EntityHull, HULL1, HULL2, Hull, HullSet, Mover, Plane,
     hull_for_entity,
 };
+pub(crate) use model_hits::{ShownModel, Struck};
+pub(crate) use solids::Solids;
 pub use trace::{DIST_EPSILON, Trace, TracePlane, recursive_hull_check};
 
 use contents::{Contents, LeafContents};
@@ -264,6 +267,10 @@ pub trait Host {
     fn touch(&mut self, trigger: usize, other: usize) -> Result<(), CollisionError>;
     /// What FTE's world reads of entity `n` beside its body.
     fn fte_body(&self, n: usize) -> FteBody;
+    /// The model of entity `n` as it shows it, when it has animations.
+    fn shown_model(&self, n: usize) -> Option<ShownModel>;
+    /// The same as a player meets it (FTEBI-46.6).
+    fn model_for_player(&self, n: usize) -> Option<ShownModel>;
     /// The entity that `other` names, the one that a move with FTE's `MOVE_OTHERONLY` is for.
     fn other(&self) -> usize;
     /// FTE's `sv_gameplayfix_nolinknonsolid`: whether what is not solid is linked too

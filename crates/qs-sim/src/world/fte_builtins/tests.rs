@@ -114,17 +114,14 @@ fn a_number_with_no_builtin_lists_the_ones_that_ask_for_it() {
 #[test]
 fn a_builtin_not_ported_yet_is_named() {
     let source = each_frame(
-        "float(float model) skel_create = #263;\n",
-        "skel_create(1);",
+        "int(float model, int brush) brush_delete = #0;\n",
+        "brush_delete(1, 1);",
     );
     let error = level(Engine::Fteqw, &source, &[], &[])
         .frames(1, 0.1)
         .unwrap_err()
         .to_string();
-    assert!(
-        error.contains("builtin 263, skel_create, is one of FTEQW's"),
-        "{error}"
-    );
+    assert!(error.contains("brush_delete, is one of FTEQW's"), "{error}");
 }
 
 // Not a statement: the re-release's builtins do what they do on QuakeSpasm (RRE-4.2), and
