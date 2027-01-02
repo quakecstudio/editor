@@ -12,6 +12,7 @@
 
 use crate::client::quakeworld::entities::{Entities, PlayerState};
 use qc_builtins::math::anglemod;
+use qs_bsp::{Bsp, ClipNode};
 use qs_sim::protocol::quakeworld::{
     CLC_DELTA, CLC_MOVE, CLC_UPLOAD, PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM,
     PF_VELOCITY1, PF_WEAPONFRAME, PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_CHOKECOUNT,
@@ -21,7 +22,7 @@ use qs_sim::protocol::quakeworld::{
     TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNING2, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3,
     U_COLORMAP, U_MODEL, U_MOREBITS, U_ORIGIN1, U_REMOVE,
 };
-use qs_sim::quakeworld_client::{Kind, MoveCmd, MoveRules, NetAdr, Show, Shown};
+use qs_sim::quakeworld_client::{Collision, Kind, MoveCmd, MoveRules, NetAdr, Show, Shown};
 use qs_units::{Axis, Vec3};
 
 use super::predict::PlayerPrediction;
@@ -36,7 +37,8 @@ use crate::console::KeyDest;
 use crate::hud::{Anchor, HudItem, LmpX, Placed, Sbar};
 use crate::models::{ModelInfo, ModelKind, Models, Random, flags};
 use crate::screen::ScreenSettings;
-use crate::view::{Body, Contents};
+use crate::tests::devstats::halves;
+use crate::view::{Body, Contents, Footing};
 
 /// The map's `checksum2` the tests' clients play.
 pub(super) const MAP_CHECK: u32 = 0xdead_beef;
@@ -1173,6 +1175,38 @@ fn no_prediction_puts_the_view_where_the_server_last_had_it() {
     assert_eq!(qw(&client).prediction.simorg, Vec3::new(8.0, 16.0, 24.0));
     assert_eq!(qw(&client).prediction.simvel, Vec3::new(100.0, 0.0, 0.0));
     assert_eq!(client.own_velocity(), Vec3::new(100.0, 0.0, 0.0));
+}
+
+// spec VIEW-5.3: the view is that of a player on the ground when its last predicted move ended
+// there
+#[test]
+fn the_view_knows_where_the_player_stands() {
+    let mut client = signed_on();
+    let floor = ClipNode {
+        planenum: 0,
+        children: [-1, -2],
+    };
+    client.set_collision(Collision::new(&Bsp {
+        clipnodes: vec![floor],
+        ..halves()
+    }));
+    let mut footing = |height| {
+        let from = PlayerState {
+            origin: Vec3::new(0.0, 0.0, height),
+            ..PlayerState::default()
+        };
+        let cmd = MoveCmd {
+            msec: 10,
+            ..MoveCmd::default()
+        };
+        let qw = client.qw_mut().unwrap();
+        let world = qw.prediction.physents.clone();
+        qw.predict_usercmd(&from, cmd, Kind::Normal, &world)
+            .unwrap();
+        client.quakeworld_view().unwrap().view.moved
+    };
+    assert_eq!(footing(100.0), Footing::InAir);
+    assert_eq!(footing(0.0), Footing::OnGround);
 }
 
 // spec VIEW-5.1: QuakeWorld's eye is `cl.simorg` even when the own player has no model, as a
