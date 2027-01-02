@@ -576,8 +576,11 @@ fn a_setting_is_kept_and_told() {
     assert!(!is_told(&mut run, "^2mine "));
     console(&mut run, "setfl mine 7 s\n");
     assert!(is_told(&mut run, "^2mine                ^77\n"));
+    let sets = |run: &Running| run.world.server.builtins.engine().cvars.sets("mine");
+    let before = sets(&run).unwrap();
     console(&mut run, "setfl mine 8 s\n");
     assert!(is_told(&mut run, "^2mine                ^78\n"));
+    assert_eq!(sets(&run), Some(before + 1), "it is told of already");
     console(&mut run, "setfl mine 9 x\n");
     assert_eq!(console(&mut run, "mine\n"), "\"mine\" is \"8\"\n");
 }
