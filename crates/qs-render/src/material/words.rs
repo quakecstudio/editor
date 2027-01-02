@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2002-2003 Victor Luchits
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_shader.c, COM_ParseExt, Shader_ParseString, Shader_ParseSensString, Shader_ParseExactString, Shader_Skip, Shader_ParseBody
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_shader.c, COM_ParseExt, Shader_ParseString, Shader_ParseSensString, Shader_ParseExactString, Shader_Skip, Shader_ParseBody, Shader_ParseVector
 
 //! The words of a script of materials (FTEMAT-1).
 
 use qs_bytes::cursor::Cursor;
+use qs_units::Vec3;
+
+use super::number;
 
 /// Where the next word may be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +136,51 @@ impl<'a> Words<'a> {
             self.text.skip(1);
         }
         self.word().to_ascii_lowercase()
+    }
+
+    /// `Shader_ParseVector` behind the setting's name: three numbers, with or without brackets, or
+    /// a colour as `0xRRGGBB`. A number that is not there is `otherwise`, or the one before it when
+    /// that is no number.
+    pub(super) fn vector(&mut self, otherwise: f32) -> Vec3 {
+        const HEX: u32 = 16;
+        let mut word = self.key();
+        let mut in_brackets = false;
+        if let Some(rest) = word.strip_prefix('(') {
+            in_brackets = true;
+            word = if rest.is_empty() {
+                self.key()
+            } else {
+                rest.to_owned()
+            };
+        }
+        if let Some(digits) = word.strip_prefix("0x") {
+            let color = u32::from_str_radix(digits, HEX).unwrap_or(0);
+            let [_, red, green, blue] = color.to_be_bytes();
+            let part = |byte: u8| f32::from(byte) / f32::from(crate::CHANNEL_MAX);
+            return Vec3::new(part(red), part(green), part(blue));
+        }
+        let first = number(&word);
+        let mut next = |before: f32| {
+            let word = self.key();
+            if word.is_empty() {
+                return if otherwise.is_nan() {
+                    before
+                } else {
+                    otherwise
+                };
+            }
+            // `atof` reads as far as a `)` behind the number.
+            if word.ends_with(')') {
+                in_brackets = false;
+            }
+            number(&word)
+        };
+        let second = next(first);
+        let third = next(second);
+        if in_brackets {
+            self.key();
+        }
+        Vec3::new(first, second, third)
     }
 
     /// Goes past a comma, when one is next.

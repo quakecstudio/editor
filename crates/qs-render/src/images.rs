@@ -7,6 +7,8 @@
 
 //! The images of a game of FTEQW's engine, found by their names (FTEMAT-7).
 
+mod ktx;
+
 use qs_wad::QPic;
 
 use crate::material::{Alpha, Filter, ImageUse, ReadFile, Wrap, without_extension};
@@ -270,7 +272,7 @@ impl Image {
         if let Some(image) = marked.and_then(|(_, format)| decode(bytes, *format)) {
             return Some(image);
         }
-        if let Some(blocks) = dds_of_ktx(bytes) {
+        if let Some(blocks) = ktx::as_dds(bytes) {
             return decode(&blocks, Format::Dds);
         }
         if is_targa(bytes)
@@ -319,63 +321,6 @@ fn is_targa(bytes: &[u8]) -> bool {
         && field(1) <= 1
         && KINDS.contains(&field(KIND))
         && DEPTHS.contains(&field(DEPTH))
-}
-
-/// `Image_ReadKTXFile`: the blocks of the first image in a `.ktx` file as a `.dds` file has them,
-/// whose header is of the same numbers. `None` for a file of another kind, or whose image is no
-/// blocks of S3's.
-fn dds_of_ktx(bytes: &[u8]) -> Option<Vec<u8>> {
-    const MARK: &[u8] = b"\xabKTX 11\xbb\r\n\x1a\n";
-    /// The numbers of the header after the mark.
-    const NUMBERS: usize = 13;
-    const IN_ORDER: u32 = 0x0403_0201;
-    const KINDS: [(u32, [u8; 4]); 4] = [
-        (0x83f0, *b"DXT1"),
-        (0x83f1, *b"DXT1"),
-        (0x83f2, *b"DXT3"),
-        (0x83f3, *b"DXT5"),
-    ];
-    const DDS_NUMBERS: usize = 31;
-    let rest = bytes.strip_prefix(MARK)?;
-    let words = rest.as_chunks::<{ size_of::<u32>() }>().0;
-    let number = |at: usize| words.get(at).copied().map(u32::from_le_bytes);
-    let [
-        Some(order),
-        Some(kind),
-        Some(width),
-        Some(height),
-        Some(faces),
-        Some(keys),
-    ] = [0, 4, 6, 7, 10, 12].map(number)
-    else {
-        return None;
-    };
-    let (_, name) = KINDS.iter().find(|(known, _)| *known == kind)?;
-    if order != IN_ORDER || faces != 1 {
-        return None;
-    }
-    // The size of the largest image is before it.
-    let start = NUMBERS
-        .checked_add(1)?
-        .checked_mul(size_of::<u32>())?
-        .checked_add(usize::try_from(keys).ok()?)?;
-    let mut header = [0; DDS_NUMBERS];
-    for (at, value) in [
-        (0, 124),
-        (1, 0x1007),
-        (2, height),
-        (3, width),
-        (18, 32),
-        (19, 4),
-        (20, u32::from_le_bytes(*name)),
-        (26, 0x1000),
-    ] {
-        *header.get_mut(at)? = value;
-    }
-    let mut dds = b"DDS ".to_vec();
-    dds.extend(header.into_iter().flat_map(u32::to_le_bytes));
-    dds.extend(rest.get(start..)?);
-    Some(dds)
 }
 
 #[cfg(test)]

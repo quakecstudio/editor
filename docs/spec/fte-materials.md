@@ -132,7 +132,7 @@ them.
 ## FTEMAT-7 The images
 
 **Source:** `gl/gl_shader.c`, `R_BuildDefaultTexnums`, `Shader_FindImage`; `client/image.c`,
-`Image_LocateHighResTexture`, `ReadRawImageFile`, `Image_ReadKTXFile`; `gl/gl_backend.c`,
+`Image_LocateHighResTexture`, `ReadRawImageFile`, `Image_ReadKTX1File`; `gl/gl_backend.c`,
 `Shader_BindTextureForPass`.
 
 - **FTEMAT-7.1** An image is read once for a model, and once more for each other way that it is

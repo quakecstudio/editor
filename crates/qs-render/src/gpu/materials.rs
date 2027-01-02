@@ -92,11 +92,15 @@ impl MaterialPipelines {
 impl AlphaTest {
     /// `material_test` of `shader.wgsl`.
     const fn in_shader(self) -> f64 {
+        const NONE: f64 = 0.0;
+        const NOT_CLEAR: f64 = 1.0;
+        const BELOW_HALF: f64 = 2.0;
+        const FROM_HALF: f64 = 3.0;
         match self {
-            Self::All => 0.0,
-            Self::Above0 => 1.0,
-            Self::Below128 => 2.0,
-            Self::From128 => 3.0,
+            Self::All => NONE,
+            Self::Above0 => NOT_CLEAR,
+            Self::Below128 => BELOW_HALF,
+            Self::From128 => FROM_HALF,
         }
     }
 }
