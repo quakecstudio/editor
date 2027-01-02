@@ -229,10 +229,10 @@ impl Movement {
             if !contents.meets(self.stops) {
                 continue;
             }
-            let Some(places) = model.places_shown(surface, state) else {
+            let Some(vertices) = model.vertices_shown(surface, state) else {
                 continue;
             };
-            let place = |corner: usize| places.get(corner).copied();
+            let place = |corner: usize| vertices.get(corner).map(|vertex| vertex.place);
             for (triangle, corners) in surface.triangles.iter().enumerate() {
                 let [Some(a), Some(b), Some(c)] = corners.map(place) else {
                     continue;

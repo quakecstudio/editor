@@ -7,15 +7,16 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use qc_lno::LnoFile;
-use qc_progs::{Game, Progs};
+use qc_progs::{Game, GameProfile, ModelFormats, Progs};
 use qs_bsp::{
     BSP_ENT_EXTENSION, Bsp, BspFormat, BspLoader, ConsolePrint, PathId, VisFile, VisMiss,
     companion_name, ent_file_names,
 };
 use qs_bytes::crc::crc_block;
 use qs_client::{ModelInfo, Models};
+use qs_mdl::animated::AnimatedModel;
 use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
-use qs_mdl::spr::Sprite;
+use qs_mdl::{FileKind, SpriteFile};
 use qs_render::{Liquids, Look};
 use qs_sim::HostState;
 use qs_sim::collision::LeafTree;
@@ -75,6 +76,8 @@ pub(crate) struct GameFiles {
     pub(super) path_ids: Vec<PathId>,
     /// Whose loader reads the alias models: Hexen II's reads Raven's format too (H2-10.6).
     pub(super) rules: MdlRules,
+    /// Which files of models the engine reads.
+    pub(super) formats: ModelFormats,
     /// How the game's maps are laid out: Hexen II's have eight hulls in each model (H2-10.1).
     pub(super) format: BspFormat,
     /// Which liquids the game blends at `r_wateralpha` (REND-9.1, H2-22.14).
@@ -102,8 +105,9 @@ pub(super) fn statement_lines(search_path: &Vfs<StdFs>, progs: &Progs<'_>) -> Ve
 }
 
 impl GameFiles {
-    /// The files `search_path` finds, for `game`.
-    pub(super) fn new(search_path: &Rc<Vfs<StdFs>>, game: Game) -> Self {
+    /// The files `search_path` finds, for the game and engine of `profile`.
+    pub(super) fn new(search_path: &Rc<Vfs<StdFs>>, profile: GameProfile) -> Self {
+        let game = profile.game();
         let read = Rc::clone(search_path);
         let rank = Rc::clone(search_path);
         Self {
@@ -116,6 +120,7 @@ impl GameFiles {
             rank: Rc::new(move |name: &str| rank.find(name.as_bytes()).map(|file| file.element())),
             path_ids: search_path.path_ids(),
             rules: MdlRules::from(game),
+            formats: profile.model_formats(),
             format: BspFormat::from(game),
             liquids: Liquids::from(game),
         }
@@ -230,8 +235,16 @@ impl Models for GameFiles {
             return Some(ModelInfo::brush());
         }
         let bytes = (self.read)(name)?;
-        if name.ends_with(".spr") {
-            return Some(ModelInfo::sprite(&Sprite::read(&bytes).ok()?));
+        match FileKind::of(name, &bytes, self.formats, self.rules) {
+            FileKind::Sprite => {
+                let file = SpriteFile::read(&bytes, self.formats).ok()?;
+                return Some(ModelInfo::sprite(&file.sprite));
+            }
+            FileKind::Animated => {
+                let read = AnimatedModel::read(name, &bytes, &*self.read).ok()?;
+                return Some(ModelInfo::animated(&read.model));
+            }
+            FileKind::Mdl => {}
         }
         let mdl = Mdl::read_for(&bytes, IdLimits::Checked, self.rules).ok()?;
         let mut info = ModelInfo::alias(&mdl);

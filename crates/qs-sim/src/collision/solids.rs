@@ -313,10 +313,13 @@ impl Solids {
     pub(crate) fn of_model(model: &AliasModel) -> Self {
         let mut solids = Vec::new();
         for surface in &model.surfaces {
-            let places = model.places_shown(surface, None).unwrap_or_default();
+            let vertices = model.vertices_shown(surface, None).unwrap_or_default();
             let contents = Contents::from_bits(surface.contents.cast_signed());
             for corners in &surface.triangles {
-                let corners = corners.map(|corner| places.get(corner).copied().unwrap_or_default());
+                let corners = corners.map(|corner| {
+                    let vertex = vertices.get(corner);
+                    vertex.map_or_default(|vertex| vertex.place)
+                });
                 solids.push(Solid {
                     bounds: Bounds::around(&corners).unwrap_or_default(),
                     contents,

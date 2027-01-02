@@ -1166,6 +1166,8 @@ groups:
           - `crates/qs-render/src/painter/waves.rs`
           - `crates/qs-render/src/painter/pixels.rs`
 
+          **Models.** A surface of an IQM model is drawn with its material, where P9-12 looks for an image file with the material's name (FTEMDL-16.6). A Half-Life texture whose name starts with `DM_Base` gets the colours that the player chose: `Mod_LoadHLModel` in `gl/gl_hlmdl.c`.
+
           **The spec.** FTEMAT-1 to FTEMAT-6 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
@@ -1576,13 +1578,13 @@ groups:
 
           - `crates/qs-mdl/src/animated/`
 
-          **The spec.** FTEMDL-6 to FTEMDL-14 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEMDL-7 to FTEMDL-10, FTEMDL-12 and FTEMDL-13 on the same branch, and what P9-12 left out of two others: FTEMDL-3.2 and FTEMDL-4.3, and the rows of these formats in the table of FTEMDL-4.1. A file that starts with `MD16` also gets its picture. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends: []
         deliverable:
           - 'crates/qs-mdl/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEMDL-6 to FTEMDL-14'
+          - 'docs/spec/fte-models.md: FTEMDL-3.2, FTEMDL-4.3, FTEMDL-7 to FTEMDL-10, FTEMDL-12 and FTEMDL-13'
         acceptance:
           - A model of each format loads and is drawn, and a damaged file of each gives an error and never a panic
           - Each statement of the spec has a test that cites it

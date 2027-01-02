@@ -28,6 +28,9 @@ those lines by hand.
 | [`digests.qc`](digests.qc) | Digests of texts and of memory, and bytes written as text |
 | [`checking.qc`](checking.qc) | A program that chooses itself what is done with each entity |
 | [`surfaces.qc`](surfaces.qc) | The faces of brush models, what can be seen from a place, and names of the console |
+| [`models.qc`](models.qc) | What a program asks about a model: its animations, events, surfaces and skins |
+| [`skeletons.qc`](skeletons.qc) | Skeletons that a program makes, builds and moves |
+| [`hits.qc`](hits.qc) | Traces that strike the surfaces and the boxes of a model |
 | [`lists.qc`](lists.qc) | The lists of models and sounds, the boxes of models, and light styles |
 | [`slots.qc`](slots.qc) | The clients' slots, their info strings and the server's own work |
 | [`sounds.qc`](sounds.qc) | What the console says of sounds and of the messages that a program writes |

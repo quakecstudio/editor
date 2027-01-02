@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use qc_builtins::INLINE_MODEL_PREFIX;
 use qc_builtins::engine_state::Precache;
 use qc_builtins::fte::{FteError, Function};
-use qc_progs::Game;
+use qc_progs::{Game, ModelFormats};
 use qc_vm::RunError;
 use qc_vm::convert::int_to_float;
 use qs_mdl::mdl::{IdLimits, MdlRules};
-use qs_mdl::{Mdl, Sprite};
+use qs_mdl::{Mdl, SpriteFile};
 use qs_units::{Bounds, Vec3};
 
 use super::names::puzzle_model;
@@ -164,7 +164,7 @@ impl ServerCall<'_, '_, '_> {
     /// Every pose of an alias model, or a sprite's size.
     fn read_box(&self, name: &str) -> Option<Bounds> {
         let bytes = (self.server.files)(name)?;
-        if let Ok(sprite) = Sprite::read(&bytes) {
+        if let Ok(SpriteFile { sprite, .. }) = SpriteFile::read(&bytes, ModelFormats::Fte) {
             let (mins, maxs) = sprite.bounds();
             let corner = |corner: [i32; 3]| Vec3::from(corner.map(int_to_float));
             return Some(Bounds::new(corner(mins), corner(maxs)));

@@ -452,6 +452,7 @@ impl AliasModel {
         match self.blend {
             SkinBlend::Entity => (entity.skin_blend, EntityPass::of(entity.alpha)),
             own @ (SkinBlend::Texture | SkinBlend::Inverted) => (own, EntityPass::Alpha),
+            SkinBlend::Masked => (SkinBlend::Masked, EntityPass::of(entity.alpha)),
         }
     }
 

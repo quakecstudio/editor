@@ -82,7 +82,13 @@ fn a_sprite_made_from_pictures_is_drawn_with_its_clear_pixels_left_out() {
     assert!(info.random_sync, "sprgen's default sync");
     let lmp = palette();
     let palette = Palette::from(&WadPalette::from_lmp(&lmp).unwrap());
-    let model = SpriteModel::read("progs/flame.spr", &bytes, &palette).unwrap();
+    let model = SpriteModel::read(
+        "progs/flame.spr",
+        &bytes,
+        &palette,
+        qc_progs::ModelFormats::Id,
+    )
+    .unwrap();
     let images = model.images();
     assert_eq!(images.len(), 2);
     let clear = [0, 0, 0, 0];

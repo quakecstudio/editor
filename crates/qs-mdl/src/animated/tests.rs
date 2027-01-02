@@ -55,7 +55,8 @@ fn alias(name: &str) -> AliasModel {
 
 /// Where the vertices of a model's first surface are in its first pose.
 fn places(model: &AliasModel) -> Vec<Vec3> {
-    model.places_shown(&model.surfaces[0], None).unwrap()
+    let vertices = model.vertices_shown(&model.surfaces[0], None).unwrap();
+    vertices.into_iter().map(|vertex| vertex.place).collect()
 }
 
 /// The state of an entity that shows an animation at a time.
@@ -117,7 +118,8 @@ fn the_base_pose_has_the_solid() {
     for name in ["bones.iqm", "solid.iqm"] {
         let model = alias(name);
         let surface = &model.surfaces[0];
-        let places = model.places_shown(surface, None).unwrap();
+        let vertices = model.vertices_shown(surface, None).unwrap();
+        let places: Vec<_> = vertices.iter().map(|vertex| vertex.place).collect();
         assert_eq!(places.len(), PLACES.len(), "{name}");
         for (place, wanted) in places.iter().zip(PLACES) {
             let apart = (*place - Vec3::from(wanted)).length();
@@ -144,7 +146,8 @@ fn only_a_model_without_bones_is_fixed() {
 fn a_model_shows_a_pose() {
     let quake = alias("quake.mdl");
     let surface = &quake.surfaces[0];
-    let first = |state: Option<&FrameState<'_>>| quake.places_shown(surface, state).unwrap()[0];
+    let first =
+        |state: Option<&FrameState<'_>>| quake.vertices_shown(surface, state).unwrap()[0].place;
     let Vertices::Posed(poses) = &surface.vertices else {
         panic!("it has no bones");
     };
@@ -155,7 +158,7 @@ fn a_model_shows_a_pose() {
     assert_eq!(first(Some(&showing(3, 1.1 / rate))), poses[4][0].place);
     let bones = alias("bones.iqm");
     let places = |state: Option<&FrameState<'_>>| {
-        let places = bones.places_shown(&bones.surfaces[0], state);
+        let places = bones.vertices_shown(&bones.surfaces[0], state);
         places.unwrap()
     };
     assert_ne!(places(Some(&showing(1, 0.0))), places(None));

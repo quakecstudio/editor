@@ -16,10 +16,11 @@ use std::rc::Rc;
 
 use qc_builtins::engine_state::Precache;
 use qc_builtins::fte::Function;
+use qc_progs::ModelFormats;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
-use qs_mdl::Sprite;
+use qs_mdl::SpriteFile;
 use qs_mdl::animated::{AnimatedModel, BoneMatrix, Build, FrameState, ModelEvent};
 
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4};
@@ -196,7 +197,7 @@ impl ServerCall<'_, '_, '_> {
         const MISSING: &str = "^&C0Unable to load";
         let files = &self.server.files;
         let read = files(name).map(|bytes| {
-            if let Ok(sprite) = Sprite::read(&bytes) {
+            if let Ok(SpriteFile { sprite, .. }) = SpriteFile::read(&bytes, ModelFormats::Fte) {
                 return Ok((ModelFile::Sprite(sprite.frames.len()), Vec::new()));
             }
             let read = AnimatedModel::read(name, &bytes, &|name| files(name));

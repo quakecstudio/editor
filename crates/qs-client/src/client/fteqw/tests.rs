@@ -9,7 +9,7 @@ use qs_sim::protocol::Protocol;
 use qs_units::Vec3;
 
 use crate::fitz_tests::{NoRandom, TestModels, msg, serverinfo};
-use crate::{Client, Event, MissionPacks, ParseError, StyleRates};
+use crate::{Client, Event, MissionPacks, ModelInfo, Models, ParseError, StyleRates};
 
 pub(super) const QUAKE: Protocol = Protocol::NETQUAKE;
 const LIGHT_STYLE: i32 = 12;
@@ -219,4 +219,40 @@ fn a_client_reads_the_state_of_a_portal() {
         hear(&mut client, message(&bytes, b"abc")).unwrap();
         assert_eq!(client.lightstyles().get(3).unwrap(), b"abc", "{state:?}");
     }
+}
+
+/// The models of [`TestModels`] without the one named.
+struct Without(&'static str);
+
+impl Models for Without {
+    fn describe(&mut self, name: &str) -> Option<ModelInfo> {
+        (name != self.0).then(|| TestModels.describe(name))?
+    }
+
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        TestModels.load(name)
+    }
+}
+
+// spec FTEMDL-16.2: a client of FTE's tells of a model that is missing and goes on, and one that
+// plays id's stops; no client goes on without the map
+#[test]
+fn a_model_that_is_missing() {
+    let join = |client: Client, missing| {
+        let mut client = client;
+        client.frame(
+            0.0,
+            &[serverinfo(QUAKE)],
+            &mut Without(missing),
+            &mut NoRandom,
+        )
+    };
+    let fteqw = || Client::new(MissionPacks::Standard).on_fteqw_server();
+    let events = join(fteqw(), "progs/t.mdl").unwrap();
+    let told = b"^&C0Unable to load progs/t.mdl\n".to_vec();
+    assert!(events.contains(&Event::Print(told)), "{events:?}");
+    let missing = |name: &str| Err(ParseError::ModelNotFound(name.to_owned()));
+    assert_eq!(join(fteqw(), "maps/test.bsp"), missing("maps/test.bsp"));
+    let quake = Client::new(MissionPacks::Standard);
+    assert_eq!(join(quake, "progs/t.mdl"), missing("progs/t.mdl"));
 }

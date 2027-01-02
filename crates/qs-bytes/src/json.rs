@@ -34,7 +34,7 @@ const FIRST_PAIRED: u32 = 0x10000;
 /// How many second codes there are.
 const PAIRED_CODES: u32 = 0x400;
 
-/// What a value is, `json_type_string` and the ones after it.
+/// What a value is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JsonType {
     String,
@@ -44,28 +44,6 @@ pub enum JsonType {
     True,
     False,
     Null,
-}
-
-impl JsonType {
-    const ALL: [Self; 7] = [
-        Self::String,
-        Self::Number,
-        Self::Object,
-        Self::Array,
-        Self::True,
-        Self::False,
-        Self::Null,
-    ];
-
-    #[must_use]
-    pub const fn number(self) -> i32 {
-        self as i32
-    }
-
-    #[must_use]
-    pub fn from_number(number: i32) -> Option<Self> {
-        Self::ALL.get(usize::try_from(number).ok()?).copied()
-    }
 }
 
 /// A value and its name: the key in an object, the place in an array.
@@ -89,14 +67,6 @@ impl Json {
         let value = text.json_value(Vec::new(), 0);
         text.skip_blanks();
         value.filter(|_| text.at == text.text.len())
-    }
-
-    /// How many values there are in this one, itself with them.
-    #[must_use]
-    pub fn count(&self) -> usize {
-        self.children
-            .iter()
-            .fold(1, |sum, child| sum.saturating_add(child.count()))
     }
 
     /// What a number is read from.
@@ -380,10 +350,10 @@ mod tests {
     fn a_value_too_deep_is_refused() {
         let nested = |depth: usize| {
             let text = ["[".repeat(depth), "]".repeat(depth)].concat();
-            Json::parse(text.as_bytes()).map(|json| json.count())
+            Json::parse(text.as_bytes()).is_some()
         };
-        assert_eq!(nested(MOST_NESTED), Some(MOST_NESTED));
-        assert_eq!(nested(MOST_NESTED + 1), None);
+        assert!(nested(MOST_NESTED));
+        assert!(!nested(MOST_NESTED + 1));
     }
 
     // spec FTEBI-17.1: what is broken inside a list is no value of it
@@ -405,14 +375,24 @@ mod tests {
         assert_eq!(children.get(5).and_then(Json::unsigned), Some(u64::MAX));
     }
 
-    // spec FTEBI-17.3: the numbers of the types
+    // spec FTEBI-17.1: where a text may differ from the standard, and where it may not
     #[test]
-    fn each_type_has_its_number() {
-        for (number, kind) in (0..).zip(JsonType::ALL) {
-            assert_eq!(kind.number(), number);
-            assert_eq!(JsonType::from_number(number), Some(kind));
-        }
-        assert_eq!(JsonType::from_number(7), None);
-        assert_eq!(JsonType::from_number(-1), None);
+    fn texts_that_are_not_quite_json() {
+        let values = |text: &str| Json::parse(text.as_bytes()).map(|json| json.children.len());
+        assert_eq!(values("\u{feff}/* a */ [1, // one\n 2,] "), Some(2));
+        assert_eq!(values("[1 ,2]"), None);
+        assert_eq!(values("[1] 2"), None);
+        assert_eq!(values(""), None);
+        assert_eq!(values(r#"{"a", "b":1 , "c":2,}"#), Some(2));
+        assert_eq!(values(r#"{"a":1,"b":}"#), Some(1));
+        let words = Json::parse(b"[TRUE,False,nULL,word]").map_or_default(|json| json.children);
+        let kinds: Vec<_> = words.iter().map(|word| word.kind).collect();
+        let wanted = [
+            JsonType::True,
+            JsonType::False,
+            JsonType::Null,
+            JsonType::Number,
+        ];
+        assert_eq!(kinds, wanted);
     }
 }

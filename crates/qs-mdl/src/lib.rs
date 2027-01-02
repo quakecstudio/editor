@@ -11,11 +11,13 @@
 
 pub mod animated;
 mod cursor;
+mod kind;
 pub mod md5;
 pub mod mdl;
 pub mod mesh;
 pub mod spr;
 
+pub use kind::FileKind;
 pub use md5::{Md5Anim, Md5Error, Md5Mesh};
 pub use mdl::{Mdl, MdlError};
-pub use spr::{SprError, SprWriteError, Sprite};
+pub use spr::{SprError, SprWriteError, Sprite, SpriteFile};

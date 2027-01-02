@@ -15,7 +15,7 @@
 use qs_sim::Files;
 
 use super::{CHECKED_MODELS, QuakeWorld, Stage};
-use crate::client::{Client, Event, GameState, ParseError};
+use crate::client::{Client, Event, GameState, ModelIndex, ParseError};
 use crate::message::Reader;
 use crate::models::Models;
 
@@ -360,6 +360,10 @@ impl Client {
         let mut infos = vec![None];
         for (i, name) in names.iter().enumerate() {
             let Some(info) = models.describe(name) else {
+                if self.misses_model(name, ModelIndex::new(infos.len()), events) {
+                    infos.push(None);
+                    continue;
+                }
                 if i >= listed {
                     return Err(ParseError::ModelNotFound(name.clone()));
                 }

@@ -39,6 +39,8 @@ impl TextureFlags {
     pub const FULLBRIGHT: Self = Self(0x0004);
     /// `HLMDLFL_MASKED`: the last colour is not drawn.
     pub const MASKED: Self = Self(0x0040);
+    /// `HLMDLFL_ALPHASOLID`.
+    pub const ALPHA_SOLID: Self = Self(0x0800);
 
     /// Whether it has a flag.
     #[must_use]

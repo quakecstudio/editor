@@ -7,6 +7,8 @@
     reason = "test code: a failed unwrap or index is a failed test; the WAD's offsets are small"
 )]
 
+use qc_progs::ModelFormats;
+
 use crate::look::{Canvases, FovAdapt, Look};
 use qs_client::{
     Anchor, BarLayout, ConsoleHold, CrosshairSettings, DevStats, Dialect, DynamicLight, EntAlpha,
@@ -2382,4 +2384,81 @@ fn the_fog_command_with_no_words_prints_its_usage() {
     assert_eq!(state.command(&[], 0.0).as_deref(), Some(usage));
     assert_eq!(state.command(&[0.0; 6], 0.0).as_deref(), Some(usage));
     assert_eq!(state.at(0.0).density, 0.05);
+}
+
+/// A file of `docs/spec/vectors/fte-server/models/`.
+fn vector(name: &str) -> Option<Vec<u8>> {
+    let folder = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/spec/vectors/fte-server/models");
+    std::fs::read(folder.join(name)).ok()
+}
+
+// spec FTEMDL-16.2: under FTE a model that is missing or does not read shows nothing, and under
+// id's engine it stops the game
+// spec FTEMDL-16.3: an IQM and a Half-Life model are drawn with the other models
+#[test]
+fn models_of_ftes_formats_are_drawn() {
+    let names = [
+        "",
+        "solid.iqm",
+        "life.mdl",
+        "gone.mdl",
+        "bad.iqm",
+        "maps/b.bsp",
+    ];
+    let names = names.map(str::to_owned);
+    let read = |name: &str| match name {
+        "bad.iqm" => Some(b"nothing".to_vec()),
+        name => vector(name),
+    };
+    let mut play = play();
+    assert!(play.load_models(&names, &read, &|_| None).is_err());
+    play.model_formats = ModelFormats::Fte;
+    play.load_models(&names, &read, &|_| None).unwrap();
+    let kinds = [Model::None, Model::None, Model::None, Model::External];
+    assert_eq!(
+        [
+            &play.models[0],
+            &play.models[3],
+            &play.models[4],
+            &play.models[5]
+        ],
+        kinds.each_ref()
+    );
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let entity = |model| SceneEntity {
+        entity: EntitySlot::new(5),
+        model: ModelIndex::new(model),
+        ..SceneEntity::default()
+    };
+    let scene = Scene {
+        entities: (1..5).map(entity).collect(),
+        view: Refdef {
+            weapon: Weapon {
+                model: ModelIndex::new(1),
+                ..Weapon::default()
+            },
+            ..Refdef::default()
+        },
+        ..Scene::default()
+    };
+    let callback = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    let draws = &callback.models.draws;
+    assert!(draws.len() >= 2, "{draws:?}");
+    let vertices: u32 = draws.iter().map(|draw| draw.count).sum();
+    assert_eq!(
+        usize::try_from(vertices).unwrap(),
+        callback.models.vertices.len()
+    );
+    // Each has its own pictures, and they follow each other in the vertices.
+    assert!(
+        draws
+            .windows(2)
+            .all(|two| two[1].first == two[0].first + two[0].count)
+    );
+    let last = draws.last().unwrap();
+    assert!(last.skin > draws[0].skin && last.skin < play.skins.len());
+    assert!(!callback.weapon.draws.is_empty());
 }

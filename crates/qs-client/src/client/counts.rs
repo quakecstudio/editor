@@ -106,7 +106,9 @@ impl Client {
                     };
                     brush.bounds
                 }
-                ModelKind::Alias { .. } | ModelKind::Sprite { .. } => info.bounds,
+                ModelKind::Alias { .. } | ModelKind::Sprite { .. } | ModelKind::Animated { .. } => {
+                    info.bounds
+                }
             };
             let (mins, maxs) = (bounds.mins(), bounds.maxs());
             // "`VectorMA (ent->origin, scalefactor, entmodel->mins, r_emins);`", the same

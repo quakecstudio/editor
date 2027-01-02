@@ -34,6 +34,7 @@ keys are not here: [`qs-game`](../qs-game/README.md) does those.
 | `monster_move.rs` | How a monster walks |
 | `collision.rs`, `collision/` | What a moving box hits. `fte_move.rs` and `fte_trace.rs` are FTEQW's world, for a program that FTE runs |
 | `fte_map.rs` | FTEQW's builtins that look at the map or trace a move through it |
+| `fte_models.rs`, `collision/model_hits.rs` | The models that FTE reads, as a program asks about them, and traces that strike their surfaces |
 | `messages.rs`, `messages/`, `protocol.rs` | What each player is sent, and the numbers those messages use |
 | `console.rs`, `user_commands.rs`, `settings.rs` | The console, the commands that a player sends (`god`, `say`), and settings such as `sv_gravity` |
 | `world/fte_builtins.rs` | The numbers of a program's builtins under FTEQW, found as the program loads |

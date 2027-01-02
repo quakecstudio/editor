@@ -9,7 +9,9 @@
 )]
 
 use proptest::prelude::*;
+use qc_progs::ModelFormats;
 
+use super::file::{SpriteColors, SpriteFile};
 use super::fixtures::{EntrySpec, FrameSpec, SprSpec, frame};
 use crate::spr::{
     SPR_FACING_UPRIGHT, SPR_FRAME_HEADER_SIZE, SPR_GROUP, SPR_HEADER_SIZE, SPR_MAGIC, SPR_ORIENTED,
@@ -399,5 +401,146 @@ proptest! {
                 }
             }
         }
+    }
+}
+
+const HALF_LIFE: i32 = 2;
+const RGBA: i32 = 32;
+/// Where the render type of a Half-Life sprite is: after the type.
+const RENDER_TYPE_AT: usize = 12;
+/// Where the palette's count of colours is: after the header.
+const PALETTE_AT: usize = SPR_HEADER_SIZE + 4;
+
+/// The colours that the tests give the game's palette.
+fn game(index: u8) -> [u8; 4] {
+    [index, 0, 0, 9]
+}
+
+fn rgba_of(bytes: &[u8]) -> Vec<u8> {
+    let file = SpriteFile::read(bytes, ModelFormats::Fte).unwrap();
+    file.rgba(single(&file.sprite, 0), game)
+}
+
+/// A Half-Life sprite of 1 by 2 dots with the colours 1 and 255. Colour n is (n, n + 1, n + 2).
+fn half_life(render_type: i32, colors: u16) -> Vec<u8> {
+    let mut bytes = SprSpec {
+        version: HALF_LIFE,
+        entries: vec![EntrySpec::Single(frame(1, 2))],
+        ..SprSpec::default()
+    }
+    .build();
+    *bytes.last_mut().unwrap() = 255;
+    let mut extra = colors.to_le_bytes().to_vec();
+    extra.extend((0..=255_u8).flat_map(|n| [n, n.wrapping_add(1), n.wrapping_add(2)]));
+    bytes.splice(SPR_HEADER_SIZE..SPR_HEADER_SIZE, extra);
+    bytes.splice(RENDER_TYPE_AT..RENDER_TYPE_AT, render_type.to_le_bytes());
+    bytes
+}
+
+fn colors_of(bytes: &[u8], formats: ModelFormats) -> Result<SpriteColors<'_>, SprError> {
+    SpriteFile::read(bytes, formats).map(|file| file.colors)
+}
+
+fn fte_colors(bytes: &[u8]) -> Result<SpriteColors<'_>, SprError> {
+    colors_of(bytes, ModelFormats::Fte)
+}
+
+// spec FTEMDL-15.1: FTE reads three versions, and id's engine one
+#[test]
+fn versions_of_sprites() {
+    let id = |bytes| colors_of(bytes, ModelFormats::Id);
+    let plain = SprSpec::default().build();
+    assert_eq!(id(&plain), Ok(SpriteColors::Game));
+    assert_eq!(
+        id(&half_life(0, 256)),
+        Err(SprError::WrongVersion { version: HALF_LIFE })
+    );
+    assert_eq!(fte_colors(&plain), Ok(SpriteColors::Game));
+    let mut other = half_life(0, 256);
+    assert!(matches!(fte_colors(&other), Ok(SpriteColors::Own { .. })));
+    other[4] = 3;
+    assert_eq!(
+        fte_colors(&other),
+        Err(SprError::WrongVersion { version: 3 })
+    );
+    let mut no_sprite = half_life(0, 256);
+    no_sprite[0] = b'X';
+    assert!(fte_colors(&no_sprite).is_err());
+    let first = single(&Sprite::read(&plain).unwrap(), 0).pixels[0];
+    assert_eq!(rgba_of(&plain)[..4], game(first));
+}
+
+// spec FTEMDL-15.2: a Half-Life sprite has its own palette of 256 colours
+#[test]
+fn a_half_life_sprite_has_a_palette() {
+    for colors in [0, 255, 257] {
+        assert_eq!(
+            SpriteFile::read(&half_life(0, colors), ModelFormats::Fte),
+            Err(SprError::PaletteSize)
+        );
+    }
+    let short = half_life(0, 256);
+    assert!(SpriteFile::read(&short[..PALETTE_AT + 700], ModelFormats::Fte).is_err());
+    let file = SpriteFile::read(&short, ModelFormats::Fte).unwrap();
+    assert_eq!(
+        (file.sprite.header.width, file.sprite.header.height),
+        (33, 16)
+    );
+}
+
+// spec FTEMDL-15.3: the render type says how solid each colour is
+#[test]
+fn the_render_type_of_a_half_life_sprite() {
+    for (render_type, wanted) in [
+        (0, [1, 2, 3, 255, 255, 0, 1, 255]),
+        (1, [1, 2, 3, 255, 255, 0, 1, 255]),
+        (2, [1, 2, 3, 1, 255, 0, 1, 255]),
+        (3, [1, 2, 3, 255, 0, 0, 0, 0]),
+    ] {
+        assert_eq!(
+            rgba_of(&half_life(render_type, 256)),
+            wanted,
+            "{render_type}"
+        );
+    }
+}
+
+// spec FTEMDL-15.4: a dot of version 32 is its colour and alpha
+#[test]
+fn a_sprite_of_four_bytes_to_a_dot() {
+    let mut bytes = SprSpec {
+        version: RGBA,
+        entries: vec![EntrySpec::Single(frame(1, 2))],
+        trailer: vec![3, 4, 5, 6, 7, 8],
+        ..SprSpec::default()
+    }
+    .build();
+    assert_eq!(rgba_of(&bytes), [1, 2, 3, 4, 5, 6, 7, 8]);
+    bytes.pop();
+    assert!(SpriteFile::read(&bytes, ModelFormats::Fte).is_err());
+}
+
+// spec FTEMDL-15.5: a type that FTE does not know faces the view
+#[test]
+fn types_of_sprites() {
+    for (sprite_type, wanted) in [
+        (SPR_VP_PARALLEL_UPRIGHT, SPR_VP_PARALLEL_UPRIGHT),
+        (SPR_FACING_UPRIGHT, SPR_FACING_UPRIGHT),
+        (SPR_ORIENTED, SPR_ORIENTED),
+        (SPR_VP_PARALLEL_ORIENTED, SPR_VP_PARALLEL_ORIENTED),
+        (5, SPR_VP_PARALLEL),
+        (-1, SPR_VP_PARALLEL),
+    ] {
+        let bytes = SprSpec {
+            sprite_type,
+            ..SprSpec::default()
+        }
+        .build();
+        let read = |formats| {
+            let file = SpriteFile::read(&bytes, formats).unwrap();
+            file.sprite.header.sprite_type
+        };
+        assert_eq!(read(ModelFormats::Fte), wanted, "{sprite_type}");
+        assert_eq!(read(ModelFormats::Id), sprite_type);
     }
 }

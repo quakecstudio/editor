@@ -14,5 +14,6 @@ Small functions for reading bytes the way C does. Every crate that reads one of 
 | `atof.rs` | C's `atof` and `strtod`: the number at the start of a text |
 | `integer.rs` | C's `strtoll` and `strtoull`: a whole number in any base at the start of a text |
 | `cursor.rs` | A place in a text that moves on as the text is read |
+| `json.rs` | JSON as FTEQW reads it |
 | `unicode.rs` | The encodings FTEQW reads and writes texts in: Quake's own, Latin-1 and UTF-8 |
 | `stdio.rs` | C's `fscanf`, and `printf`'s `%f`. The engines read and write saved games with them |

@@ -149,13 +149,13 @@ impl LiveModel {
     /// frame. A sprite stays as solid as it was, and another model fades out (FTENET-11.5).
     fn drawn(&self, time: f32, model: ModelIndex, kind: &ModelKind) -> Option<SceneEntity> {
         let (own, poses) = match kind {
-            ModelKind::Sprite { frames } => (*frames, None),
+            ModelKind::Sprite { frames } | ModelKind::Animated { frames } => (*frames, None),
             ModelKind::Alias { frames } => (frames.len(), Some(frames)),
             ModelKind::Brush => (2, None),
         };
         let is_sprite = match kind {
             ModelKind::Sprite { .. } => true,
-            ModelKind::Alias { .. } | ModelKind::Brush => false,
+            ModelKind::Alias { .. } | ModelKind::Animated { .. } | ModelKind::Brush => false,
         };
         let count = match self.frames {
             0 => i32::try_from(own)
@@ -195,6 +195,7 @@ impl LiveModel {
                 current: pose(shown),
                 blend: at - int_to_float(frame),
             }),
+            animation: None,
             alpha: if is_sprite {
                 EntAlpha::DEFAULT
             } else {

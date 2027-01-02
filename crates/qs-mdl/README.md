@@ -5,8 +5,8 @@ such as Blender into one that Quake can load.
 
 - **Layer:** L0 formats.
 - **Spec sections:** [`mdl.md`](../../docs/spec/mdl.md), [`spr.md`](../../docs/spec/spr.md),
-  [`md5.md`](../../docs/spec/md5.md), and H2-10 of [`hexen2.md`](../../docs/spec/hexen2.md).
-- **Ported from:** id's `model.c` and its tool `modelgen`, and FTEQW's model converter
+  [`md5.md`](../../docs/spec/md5.md), [`fte-models.md`](../../docs/spec/fte-models.md), and H2-10 of [`hexen2.md`](../../docs/spec/hexen2.md).
+- **Ported from:** id's `model.c` and its tool `modelgen`, FTEQW's readers of models, and FTEQW's model converter
   ([ADR-0030](../../docs/adr/0030-fteqw-iqm-porting-upstream.md)). The converter's MIT notice is in
   [`LICENSE-iqm.txt`](LICENSE-iqm.txt).
 
@@ -15,9 +15,13 @@ such as Blender into one that Quake can load.
 | Format | What it is | Place |
 | --- | --- | --- |
 | `.mdl` | Quake's models. A model is a list of frames, and each frame has a place for every corner | `mdl.rs` |
-| `.spr` | A flat picture, such as an explosion | `spr.rs` |
+| `.spr` | A flat picture, such as an explosion | `spr.rs`; `spr/file.rs` has the versions that FTE adds |
+| `.iqm`, `.vvm`, Half-Life's `.mdl` | Models that bones move, which FTE reads | `animated.rs`, `animated/` |
 | `.md5mesh`, `.md5anim` | The better models of the 2021 rerelease, which move with a skeleton | `md5.rs` |
 | `.obj`, `.iqe`, `.smd`, `.fbx` and MD5 | What other tools write. They can be read here and made into a `.mdl` | `mesh/` |
+
+`kind.rs` says which of these readers a file is for. FTE goes by the first bytes of the file, and id's engine by its
+name.
 
 ## From a tool's file to a model
 

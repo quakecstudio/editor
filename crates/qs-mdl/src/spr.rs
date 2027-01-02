@@ -7,12 +7,14 @@
 //! Sprites: id's `.spr` files, read as `Mod_LoadSpriteModel` reads them (SPR-1, SPR-2), and
 //! written as id's sprgen writes them (SPR-3).
 
+mod file;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
 mod tests;
 mod write;
 
+pub use file::{SpriteColors, SpriteFile};
 pub use write::SprWriteError;
 
 use core::fmt;
@@ -27,6 +29,11 @@ pub const SPR_VERSION: i32 = 1;
 
 /// Bytes in the header, id's `sizeof(dsprite_t)` (SPR-1.1).
 pub const SPR_HEADER_SIZE: usize = 36;
+
+/// Bytes in an `int`.
+const WORD: usize = 4;
+/// Where `type` is in the header, after `ident` and `version` (SPR-1.1).
+const TYPE_OFFSET: usize = 8;
 
 /// Bytes in a frame's header, id's `sizeof(dspriteframe_t)` (SPR-2.2).
 pub const SPR_FRAME_HEADER_SIZE: usize = 16;
@@ -65,6 +72,8 @@ pub enum SprError {
         /// The stored version.
         version: i32,
     },
+    /// A Half-Life sprite's palette is not of 256 colours (FTEMDL-15.2).
+    PaletteSize,
     /// The sprite has fewer than one frame entry (SPR-1.4).
     InvalidFrameCount {
         /// The stored `numframes`.
@@ -102,6 +111,9 @@ impl fmt::Display for SprError {
                 f,
                 "has wrong version number ({version} should be {SPR_VERSION})"
             ),
+            Self::PaletteSize => {
+                f.write_str("has wrong number of palette indexes (we only support 256)")
+            }
             Self::InvalidFrameCount { numframes } => {
                 write!(f, "Mod_LoadSpriteModel: Invalid # of frames: {numframes}")
             }
@@ -143,6 +155,21 @@ pub struct SpriteHeader {
     pub sync_type: i32,
 }
 
+impl SpriteHeader {
+    /// What the header has after `type`, which was read before.
+    fn read(cursor: &mut Cursor<'_, SprError>, sprite_type: i32) -> Result<Self, SprError> {
+        Ok(Self {
+            sprite_type,
+            bounding_radius: cursor.float()?,
+            width: cursor.int()?,
+            height: cursor.int()?,
+            numframes: cursor.int()?,
+            beam_length: cursor.float()?,
+            sync_type: cursor.int()?,
+        })
+    }
+}
+
 /// One frame of pixels, id's `dspriteframe_t` and its bitmap (SPR-2.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpriteFrame<'a> {
@@ -152,7 +179,8 @@ pub struct SpriteFrame<'a> {
     pub width: i32,
     /// Height in pixels, not negative.
     pub height: i32,
-    /// `width * height` palette indices, row by row from the top left.
+    /// `width * height` palette indices, row by row from the top left. In a 32-bit sprite each
+    /// pixel has four bytes ([`SpriteColors::Rgba`]).
     pub pixels: &'a [u8],
 }
 
@@ -229,36 +257,34 @@ impl<'a> Sprite<'a> {
         let header = bytes
             .get(..SPR_HEADER_SIZE)
             .ok_or(SprError::Truncated { offset: 0 })?;
-        let word = |index: usize| le_i32(header, index.saturating_mul(4)).unwrap_or_default();
-        let float = |index: usize| f32::from_bits(word(index).cast_unsigned());
-        let version = word(1);
+        let version = le_i32(header, WORD).unwrap_or_default();
         if version != SPR_VERSION {
             return Err(SprError::WrongVersion { version });
         }
-        let header = SpriteHeader {
-            sprite_type: word(2),
-            bounding_radius: float(3),
-            width: word(4),
-            height: word(5),
-            numframes: word(6),
-            beam_length: float(7),
-            sync_type: word(8),
-        };
+        let mut cursor = Cursor::new(bytes, TYPE_OFFSET, |offset| SprError::Truncated { offset });
+        let sprite_type = cursor.int()?;
+        let header = SpriteHeader::read(&mut cursor, sprite_type)?;
+        Self::read_frames(&mut cursor, header, 1)
+    }
+
+    /// The frame entries of a sprite with `header`, whose pixels have `pixel_bytes` bytes each.
+    fn read_frames(
+        cursor: &mut Cursor<'a, SprError>,
+        header: SpriteHeader,
+        pixel_bytes: usize,
+    ) -> Result<Self, SprError> {
         let Ok(count @ 1..) = usize::try_from(header.numframes) else {
             return Err(SprError::InvalidFrameCount {
                 numframes: header.numframes,
             });
         };
-        let mut cursor = Cursor::new(bytes, SPR_HEADER_SIZE, |offset| SprError::Truncated {
-            offset,
-        });
         let mut frames = Vec::new();
         for _ in 0..count {
             let frame_type = cursor.int()?;
             let entry = if frame_type == SPR_SINGLE {
-                SpriteFrameEntry::Single(mod_load_sprite_frame(&mut cursor)?)
+                SpriteFrameEntry::Single(mod_load_sprite_frame(cursor, pixel_bytes)?)
             } else {
-                SpriteFrameEntry::Group(mod_load_sprite_group(&mut cursor, frame_type)?)
+                SpriteFrameEntry::Group(mod_load_sprite_group(cursor, frame_type, pixel_bytes)?)
             };
             frames.push(entry);
         }
@@ -284,6 +310,7 @@ impl<'a> Sprite<'a> {
 /// Implements SPR-2.2 and SPR-2.4.
 fn mod_load_sprite_frame<'a>(
     cursor: &mut Cursor<'a, SprError>,
+    pixel_bytes: usize,
 ) -> Result<SpriteFrame<'a>, SprError> {
     // A frame cut short is reported at its start.
     let truncated = SprError::Truncated {
@@ -298,6 +325,7 @@ fn mod_load_sprite_frame<'a>(
     }
     let size = width.checked_mul(height).ok_or(bad_size)?;
     let size = usize::try_from(size).map_err(|_| bad_size)?;
+    let size = size.checked_mul(pixel_bytes).ok_or(bad_size)?;
     let pixels = cursor.take(size).map_err(|_| truncated)?;
     Ok(SpriteFrame {
         origin: [word(0), word(1)],
@@ -313,6 +341,7 @@ fn mod_load_sprite_frame<'a>(
 fn mod_load_sprite_group<'a>(
     cursor: &mut Cursor<'a, SprError>,
     frame_type: i32,
+    pixel_bytes: usize,
 ) -> Result<SpriteGroup<'a>, SprError> {
     let numframes = cursor.int()?;
     let Ok(count @ 1..) = usize::try_from(numframes) else {
@@ -321,7 +350,7 @@ fn mod_load_sprite_group<'a>(
     let intervals = cursor.intervals(count, |interval| SprError::BadInterval { interval })?;
     let mut frames = Vec::new();
     for _ in 0..count {
-        frames.push(mod_load_sprite_frame(cursor)?);
+        frames.push(mod_load_sprite_frame(cursor, pixel_bytes)?);
     }
     Ok(SpriteGroup {
         frame_type,

@@ -162,6 +162,9 @@ pub enum SkinBlend {
     /// Hexen II's `EF_SPECIAL_TRANS`: "`glBlendFunc_fp (GL_ONE_MINUS_SRC_ALPHA,
     /// GL_SRC_ALPHA)`" by the skin's alpha, unculled, writing depth (H2-22.7).
     Inverted,
+    /// A masked texture of a Half-Life model: what is less than half solid is not drawn
+    /// (FTEMDL-16.7).
+    Masked,
 }
 
 /// How `GL_Upload8` turns a Hexen II model's 8-bit skin into colours, by its flags (H2-22.7).
