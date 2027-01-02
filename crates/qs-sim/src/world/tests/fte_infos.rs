@@ -908,3 +908,19 @@ fn a_client_of_ids_wants_no_aim() {
     assert!(aims(0, "0"));
     assert!(!aims(1, "1"));
 }
+
+// spec FTEBI-34.2: the engine reads a value of any length too
+// spec FTEBI-33.2: a client that wants no aim
+#[test]
+fn the_engine_reads_a_long_value() {
+    let mut told = asking("", &[("sv_aim", "0.5")]).played();
+    let progs = told.run.progs.clone();
+    let progs = Progs::read_with(&progs, ReadOptions::UNCHECKED).unwrap();
+    let table = InfoTable::User(ClientId::FIRST.info_slot());
+    let long = format!("1{}", " ".repeat(300));
+    told.run.world.with_call(&progs, |call| {
+        assert!(call.allowed_aim(P) < 2.0);
+        call.set_info(table, b"noaim", long.as_bytes());
+        assert_eq!(call.allowed_aim(P).to_bits(), 2.0_f32.to_bits());
+    });
+}

@@ -421,6 +421,8 @@ fn a_client_leaves_a_program_without_the_function() {
     let progs = run.progs.clone();
     run.world.disconnect(&parsed(&progs), first()).unwrap();
     assert!(!run.world.server.clients.get(first()).unwrap().is_active());
+    let printed = String::from_utf8_lossy(&run.world.server.console_out);
+    assert!(!printed.contains("NULL function"), "{printed}");
 }
 
 // spec FTEBI-34.6: what the program has put in `clientcolors` stays while the colours do
@@ -469,7 +471,7 @@ fn a_client_that_leaves_has_no_name() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled_with(&progs, 2, checked_models(), quakeworlds());
     sign_on(&mut world, &progs, first(), "\\name\\ranger");
-    let named = |world: &mut World| world.with_call(&progs, |call| call.clients_named(b"ranger"));
+    let named = |world: &mut World| world.with_call(&progs, |call| call.clients_named(b"*"));
     assert_eq!(named(&mut world), [first()]);
     world.client_command(first(), "drop");
     frames(&mut world, &progs, 2);
@@ -505,4 +507,18 @@ fn a_bot_in_the_first_slot_is_dropped() {
     run.world.execute_console(&parsed(&progs));
     assert!(run.world.take_client_commands().is_empty());
     assert!(!run.world.server.clients.get(first()).unwrap().is_active());
+}
+
+// spec FTEBI-21.57: a player enters with the colours that the server reads of its keys, of which
+// a number above 15 keeps its lowest four bits
+#[test]
+fn a_quakeworld_player_enters_with_its_colors() {
+    let source = ".float clientcolors;\n\
+        void() PutClientInServer = { self.ammo_nails = self.clientcolors; };\n";
+    let bytes = quake_world_progs_with("", source);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled_with(&progs, 2, checked_models(), quakeworlds());
+    let info = "\\name\\a\\topcolor\\20\\bottomcolor\\15";
+    sign_on(&mut world, &progs, first(), info);
+    assert_eq!(world.float(P, "ammo_nails"), 77.0);
 }
