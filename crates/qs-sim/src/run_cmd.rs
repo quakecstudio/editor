@@ -162,12 +162,17 @@ impl ServerCall<'_, '_, '_> {
         mut cmd: MoveCmd,
         touched: &mut BTreeSet<usize>,
     ) -> Result<(), RunError> {
-        let [forward, side, up] = cmd.moves;
-        match self.answer_prompt(id, f32::from(forward), f32::from(side)) {
-            MoveUse::Moves => {}
-            MoveUse::Answers => cmd.moves = [0, 0, up],
-        }
+        cmd.moves = self.moves_left(id, cmd.moves);
         self.run_cmd(id, role, cmd, touched)
+    }
+
+    /// What is left of the `moves` of a command once they have answered what the player is asked.
+    fn moves_left(&mut self, id: ClientId, moves: [i16; 3]) -> [i16; 3] {
+        let [forward, side, up] = moves;
+        match self.answer_prompt(id, f32::from(forward), f32::from(side)) {
+            MoveUse::Moves => moves,
+            MoveUse::Answers => [0, 0, up],
+        }
     }
 
     /// `SV_RunCmd` (QW-11.2, FTEBI-21.44): a long command in two halves, then its view, buttons and

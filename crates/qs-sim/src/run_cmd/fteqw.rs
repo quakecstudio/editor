@@ -26,7 +26,7 @@ use super::{MS_PER_SECOND, MSEC_CHOP, Met, Moved};
 use crate::builtins::PARM0;
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Role, SlotKind};
 use crate::collision::CONTENTS_EMPTY;
-use crate::messages::{Delivery, MoveUse};
+use crate::messages::Delivery;
 use crate::physics::MoveType;
 use crate::player::fteqw::PMF_LADDER;
 use crate::player::motion::JUMP_SPEED;
@@ -185,6 +185,11 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         self.function_named(b"SV_PlayerPhysics") != 0
     }
 
+    /// Whether the program moves its players itself, by their commands.
+    pub(crate) fn moves_by_commands(&self) -> bool {
+        self.function_named(b"SV_RunClientCommand") != 0
+    }
+
     /// A command that client `id` of a game of Quake's or Hexen II's sends (FTEBI-21.40).
     pub(crate) fn take_command(
         &mut self,
@@ -196,11 +201,7 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         let now = self.milliseconds();
         let was = self.commands(id);
         let msec = u8::try_from(now.saturating_sub(was.ran).min(LONGEST)).unwrap_or(u8::MAX);
-        let [forward, side, up] = [sent.forward, sent.side, sent.up].map(wire_short);
-        let moves = match self.answer_prompt(id, f32::from(forward), f32::from(side)) {
-            MoveUse::Moves => [forward, side, up],
-            MoveUse::Answers => [0, 0, up],
-        };
+        let moves = self.moves_left(id, [sent.forward, sent.side, sent.up].map(wire_short));
         let cmd = MoveCmd {
             msec,
             angles: sent.angles.map(|angle| move_angle(Game::QuakeWorld, angle)),
@@ -210,10 +211,11 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         };
         self.read_hexen2_move(n, sent);
         let is_in_game = (self.server.clients.get(id)).is_some_and(ClientSlot::is_spawned);
+        // "mod provides its own movement logic. this forces independance."
+        let commands_move =
+            self.moves_by_commands() || (!self.has_quake_players() && !self.has_player_physics());
         let turn = match play {
-            Play::On if is_in_game && !self.has_quake_players() && !self.has_player_physics() => {
-                Turn::Now
-            }
+            Play::On if is_in_game && commands_move => Turn::Now,
             Play::On | Play::Stopped => Turn::Waits,
         };
         let server_time = self.command_time();
@@ -227,7 +229,6 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
             };
         }
         match turn {
-            Turn::Now if msec == 0 => Ok(()),
             Turn::Now => {
                 let role = self.role_of(id);
                 self.run_cmd(id, role, cmd, &mut BTreeSet::new())?;
@@ -283,7 +284,13 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         }
         match turn {
             Turn::Now => {}
-            Turn::Waits => self.leave_for_frame(id, cmd),
+            Turn::Waits => {
+                self.leave_for_frame(id, cmd);
+                let moves = self.moves_left(id, cmd.moves);
+                if let Some(commands) = self.commands_mut(id) {
+                    commands.last.cmd.moves = moves;
+                }
+            }
         }
         turn
     }
@@ -671,7 +678,10 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         let cvars = &self.server.builtins.engine().cvars;
         if cvars.value("sv_brokenmovetypes").unwrap_or(0.0) != 0.0 {
             return match id.map(|id| self.role_of(id)) {
-                Some(Role::Spectator) => Kind::Spectator,
+                Some(Role::Spectator) => match self.game() {
+                    Game::QuakeWorld => Kind::OldSpectator,
+                    Game::Quake | Game::Hexen2 => Kind::Spectator,
+                },
                 Some(Role::Player) | None if is_dead => Kind::Dead,
                 Some(Role::Player) | None => Kind::Normal,
             };

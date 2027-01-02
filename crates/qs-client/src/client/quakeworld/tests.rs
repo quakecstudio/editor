@@ -21,10 +21,11 @@ use qs_sim::protocol::quakeworld::{
     TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNING2, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3,
     U_COLORMAP, U_MODEL, U_MOREBITS, U_ORIGIN1, U_REMOVE,
 };
-use qs_sim::quakeworld_client::{MoveCmd, MoveRules, NetAdr, Show, Shown};
+use qs_sim::quakeworld_client::{Kind, MoveCmd, MoveRules, NetAdr, Show, Shown};
 use qs_units::{Axis, Vec3};
 
-use super::{QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
+use super::predict::PlayerPrediction;
+use super::{Presence, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
 use qc_builtins::info::{InfoString, MAX_INFO_STRING};
 
 use crate::client::{
@@ -1758,4 +1759,36 @@ fn a_quake_client_refuses_quakeworld_commands() {
     assert_eq!(quake.record_quakeworld(&words), refused);
     assert_eq!(quake.rerecord_quakeworld(&words), refused);
     assert!(matches!(quake.game_state(), GameState::Quake));
+}
+
+// spec QW-14.15: each player of the newest packet is where its state has it
+// spec QW-14.14: another player is predicted as dead as the client's own
+#[test]
+fn the_other_players_are_set_up() {
+    let mut client = signed_on();
+    let mut msg = playerinfo(0, [0.0; 3], [0.0; 3], 0);
+    msg.0
+        .extend(playerinfo(1, [-8.0, 0.0, 24.0], [0.0; 3], 0).0);
+    msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
+    read(&mut client, 1.0, msg).unwrap();
+    let qw = client.qw_mut().unwrap();
+    for player in &mut qw.prediction.predicted {
+        player.active = Presence::Absent;
+    }
+    qw.set_up_player_prediction(PlayerPrediction::Unmoved, Kind::Normal)
+        .unwrap();
+    let origins: Vec<_> = qw
+        .prediction
+        .predicted
+        .iter()
+        .filter(|player| player.active == Presence::Present)
+        .map(|player| player.origin)
+        .collect();
+    assert_eq!(origins.len(), 2);
+    assert_eq!(origins[1], Vec3::new(-8.0, 0.0, 24.0));
+
+    for (health, kind) in [(0, Kind::Dead), (1, Kind::Normal), (100, Kind::Normal)] {
+        client.player.stats[stat::HEALTH] = health;
+        assert_eq!(client.others_kind(), kind);
+    }
 }

@@ -22,12 +22,12 @@ use std::collections::BTreeMap;
 
 use super::hexen2::{FIRST, H2_BUILTINS, hexen2_ledge, hexen2_run, hexen2_with};
 use super::{P, Running, compile_hexen2, compile_hexen2_as, entity, ledge, player, running_from};
-use crate::LoadOptions;
 use crate::world::hub::{
     Arrival, GamestateScope, Hexen2Save, Hub, ObjectiveMasks, RestoreMode, SaveStamp, SavedLevel,
 };
 use crate::world::state::RawState;
 use crate::world::{HostCommand, RestartFrom, SaveError};
+use crate::{ClientId, LoadOptions};
 
 /// What these tests' levels run: a world named `Hub`, a `thing` whose `health` a think
 /// counts up, and `ClientReEnter`, which keeps `parm1` in the player's `max_health`.
@@ -863,6 +863,27 @@ fn hexen2_console_sets_the_player_class() {
     assert_eq!(typed("playerclass 9\n"), "Invalid player class.");
     assert_eq!(run.world.setting_text("_cl_playerclass"), Some("3.000000"));
     assert_eq!(float_global(&run, "cl_playerclass"), 3.0);
+}
+
+// spec FTEBI-21.58: a player whom a level change has restored is told where to look as well
+#[test]
+fn a_restored_player_is_told_where_to_look() {
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let things = entity("thing", "0 0 64", "");
+    let mut run = hexen2_with(&hexen2_ledge(), SOURCE, &things, Vec::new(), options);
+    let bytes = run.progs.clone();
+    run.world.with_call(&progs(&bytes), |call| {
+        call.set_float(P, "stats_restored", 1.0);
+        call.set_angles(P, "v_angle", [0.0, 90.0, 0.0]);
+    });
+    run.connect();
+    assert_eq!(run.world.float(P, "stats_restored"), 1.0);
+    let sent = run.world.take_messages(ClientId::FIRST).packets.concat();
+    // `svc_setangle`, and a quarter of a turn in bytes.
+    assert!(sent.windows(4).any(|bytes| bytes == [10, 0, 64, 0]));
 }
 
 // spec FTEBI-30.12: a level of a hub that FTE runs has its late names and styles again

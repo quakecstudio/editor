@@ -113,6 +113,80 @@ fn a_server_catches_up_in_frames() {
     assert_eq!(runs, [0.0, 0.0, 1.0, 0.0]);
 }
 
+// spec FTEBI-25.12: a player whom the frames move answers with its moves too, and does not go there
+#[test]
+fn a_player_of_the_frames_answers_a_question() {
+    let bytes = program(
+        ".vector movement;\n\
+         void(entity e, string s, float choices) ex_prompt = #0;\n\
+         void(entity e, string s, float impulse) ex_promptchoice = #0;\n\
+         void() asks = { ex_prompt(self, \"Which?\", 2); ex_promptchoice(self, \"One\", 11); \
+         ex_promptchoice(self, \"Two\", 12); };\n\
+         void() PlayerPreThink = { if (!self.armortype) { self.armortype = 1; asks(); } };\n\
+         void() PlayerPostThink = { if (self.impulse) self.frags = self.impulse; \
+         self.impulse = 0; self.movedir = self.movedir + self.movement; };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = world_of(&progs, &[("sv_nqplayerphysics", "1")]);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    world.frame(&progs, 0.05).unwrap();
+    for moves in [[-200, 0, 0], [0; 3], [0, 200, 0], [0; 3]] {
+        world.with_call(&progs, |call| {
+            let cmd = MoveCmd {
+                msec: 50,
+                moves,
+                ..MoveCmd::default()
+            };
+            call.client_move(first(), [cmd; 3], 0).unwrap();
+        });
+        world.frame(&progs, 0.05).unwrap();
+    }
+    assert_eq!(world.vector(P, "movedir"), [0.0; 3]);
+    assert_eq!(world.float(P, "frags"), 12.0);
+}
+
+// spec FTEBI-21.49: with `sv_brokenmovetypes` a spectator is QuakeWorld's own, which stays where it
+// is as it slows down, as its client has it
+#[test]
+fn a_spectator_slows_down_in_its_place() {
+    let bytes = program("");
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    for setting in ["0", "1"] {
+        let mut world = world_of(&progs, &[("sv_brokenmovetypes", setting)]);
+        sign_on(&mut world, &progs, first(), "\\name\\a\\spectator\\1");
+        let from = world.vector(P, "origin");
+        world.with_call(&progs, |call| {
+            call.set_vector(P, "velocity", [300.0, 0.0, 0.0].into());
+            let cmd = MoveCmd {
+                msec: 50,
+                ..MoveCmd::default()
+            };
+            call.client_move(first(), [cmd; 3], 0).unwrap();
+        });
+        assert_eq!(world.vector(P, "origin"), from, "{setting}");
+    }
+}
+
+// spec QW-5.3: the frame of id's server leaves a client to its packets
+#[test]
+fn a_frame_of_ids_leaves_the_clients() {
+    let bytes = program("void() thinks = { self.frags = 1; };");
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::QuakeWorld, Engine::QuakeWorld).unwrap(),
+        ..LoadOptions::default()
+    };
+    let mut world = settled_with(&progs, 1, checked_models(), options);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    world.with_call(&progs, |call| {
+        let thinks = call.function_named(b"thinks");
+        call.set_entity_raw(P, "think", thinks);
+        call.set_float(P, "nextthink", 0.01);
+        call.physics(0.05, &[]).unwrap();
+    });
+    assert_eq!(world.float(P, "frags"), 0.0);
+}
+
 // spec FTEBI-21.42: bit 2 is `button1` in a program for QuakeWorld, while `pr_allowbutton1` is on
 #[test]
 fn a_quakeworld_program_has_button1() {
