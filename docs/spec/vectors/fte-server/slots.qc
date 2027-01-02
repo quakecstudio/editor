@@ -226,9 +226,9 @@ void() works =
 	line(resourcestatus(0, 0, "none")); line(resourcestatus(1, 0, "none.wav"));
 	precache_sound("misc/some.wav"); line(resourcestatus(1, 0, "misc/some.wav"));
 	line(resourcestatus(2, 0, "none")); line(resourcestatus(9, 0, "none"));
-	// spec FTEBI-35.5: a server alone
+	// spec FTEBI-35.5: a server alone. FTE has transfers only in its builds for Linux and Windows, so none is asked.
 	clusterevent("a", "b", "c", "d");
-	text(clustertransfer(one)); text(clustertransfer(one, "there"));
+	text(clustertransfer(one));
 	// spec FTEBI-35.1
 	logfrag(one, two); logfrag(world, two);
 	line(ex_finaleFinished());
