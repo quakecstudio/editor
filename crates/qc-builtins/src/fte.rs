@@ -12,6 +12,8 @@
 //! name alone. [`Numbers`] is the table that results.
 
 pub(crate) mod buffers;
+pub(crate) mod digest;
+pub(crate) mod encoding;
 mod error;
 pub(crate) mod extensions;
 pub(crate) mod files;

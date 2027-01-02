@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use qc_builtins::system::{Host, System};
 use qc_progs::{Game, GameProfile, Progs, ReadOptions};
 use qc_project::Loader;
 use qs_bots::{Bots, Weapons};
@@ -20,7 +21,7 @@ use qs_engine::{
 };
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::scenario::{Driver, HostWords, Report, Scenario, ScenarioError, Shot};
-use qs_sim::{FteStart, LoadOptions, World, add_engine_fields};
+use qs_sim::{FteStart, GameFolder, LoadOptions, World, add_engine_fields};
 use qs_vfs::{FteqwGame, LoadedFile, StdFs, Vfs};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -260,6 +261,8 @@ pub fn with_game<T>(
             .flatten()
             .map(LoadedFile::into_bytes)
     });
+    // SCN-2.13: the program's files, as the preview gives them.
+    let folder = Untouched::new(GameFolder::new(Rc::new(open()?)));
     // SCN-2.11: id's builtin table, as DIFF-16.1 plays a route; the scenario's seed (SCN-1.3);
     // the slots and settings its engine words choose (BOT-9.2).
     let host = HostWords::of(words);
@@ -272,6 +275,7 @@ pub fn with_game<T>(
         host_strings,
         profile,
         program_crc,
+        system: Some(Host::Given(Rc::clone(&folder.0))),
         ..host_words.options(game)
     };
     // SCN-2.12: FTE's host starts from the manifest and the command line.
@@ -294,6 +298,23 @@ pub fn with_game<T>(
             .map_err(|e| game_error(e.to_string()))?;
     }
     Ok(play(&mut world, &progs, &mut bots))
+}
+
+/// The folder of a scenario's game, whose files are as they were once the scenario is over
+/// (SCN-2.13).
+struct Untouched(Rc<dyn System>);
+
+impl Untouched {
+    fn new(folder: GameFolder) -> Self {
+        folder.remember_changes();
+        Self(Rc::new(folder))
+    }
+}
+
+impl Drop for Untouched {
+    fn drop(&mut self) {
+        self.0.undo_changes();
+    }
 }
 
 /// What a scenario's host reads from its engine command line besides the search path's own

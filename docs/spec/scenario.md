@@ -107,7 +107,8 @@ step.
   - A Hexen II map is read as Hexen II's BSP29 (H2-10.1). Hexen II's `strings.txt` is loaded, and
     the scenario fails without one (H2-6.1).
 
-  `cargo xtask scenario` takes the game as `--game`, Quake by default.
+  `cargo xtask scenario` takes the game as `--game`, Quake by default, and the engine as `--on`, the
+  game's own by default.
 - **SCN-2.10** A scenario reads its game's search path as the preview reads it: QuakeWorld's
   (QW-15.1), with the last `-game` folder as the game directory; Hexen II's (H2-8); FS-1's for
   Quake. A QuakeWorld scenario's host runs a new host's startup text as the preview's does. It runs
@@ -131,3 +132,8 @@ step.
   - Its program is the one of FTEBI-53.6.
   - Its host runs the commands of the manifest and of the command line (FTEBI-53.1), and has the
     settings of FTEBI-53.3.
+- **SCN-2.13** The program of a scenario reads the files of its game as the preview's program does,
+  through the builtins that read, list and write files (BUILTIN-18.52, FTEBI-11). A file that the
+  program writes goes into the game's folder. When the scenario is over, each changed file is as it
+  was before, so the next run starts from the same files. A program that asks such a builtin for the
+  date or the time gets the real one, which SCN-2.5 does not cover.

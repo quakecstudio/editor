@@ -558,6 +558,7 @@ mod tests {
             [
                 "addons",
                 "checking",
+                "digests",
                 "engine",
                 "entities",
                 "extensions",
@@ -585,6 +586,13 @@ mod tests {
     #[test]
     fn ids_builtins_do_what_ftes_do() {
         prints_what_ftes_printed("server");
+    }
+
+    // spec FTEBI-13.1, FTEBI-13.2, FTEBI-13.3, FTEBI-13.6: digests of texts and of memory
+    // spec FTEBI-13.4, FTEBI-13.5: bytes written as text, and read back
+    #[test]
+    fn the_digests_are_ftes() {
+        prints_what_ftes_printed("digests");
     }
 
     // spec FTEBI-2.2: the lists have room for more names than id's

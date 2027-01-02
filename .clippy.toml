@@ -28,6 +28,8 @@ absolute-paths-allowed-crates = [
     "jsonschema",
     "junction",
     "keyring",
+    "md4",
+    "md_5",
     "mimalloc",
     "miniz_oxide",
     "muda",

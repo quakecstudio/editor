@@ -367,6 +367,31 @@ as C's conversion to a `size_t` gives on id's machine.
   flag 8 too, the pack or folder need not be one that the engine reads.
 - **FTEBI-12.6** A search that is still open when the program ends is closed, and the console says so to a developer.
 
+## FTEBI-13 Digests and encodings
+
+**Source:** `common/pr_bgcmd.c`, `PF_crc16`, `PF_digest_internal`, `PF_digest_ptr`, `PF_base64encode`,
+`PF_base64decode`, `PF_uri_escape`, `PF_uri_unescape`, `PR_GetReadQCPtr`; `common/common.c`, `Base64_EncodeBlock`,
+`Base64_DecodeBlock`; `common/crc.c`, `CRC16_Update`, `CRC16_Finish`;
+`server/pr_cmds.c`, `PF_sj_strhash`; `common/sha1.c`, `hashfunc_terminate_uint`.
+
+- **FTEBI-13.1** `crc16` gives the CRC of id's `progs.dat` headers (PROGS-4) of the joined text. When its first
+  parameter is not 0 the text is in lowercase first.
+- **FTEBI-13.2** `digest_hex` gives a digest in lowercase hexadecimal, and the null string for a name it does not know.
+  It knows `MD4`, `MD5`, `SHA1`, `CRC16` with the low byte first, and `SHA2-224`, `SHA2-256`, `SHA2-384` and `SHA2-512`,
+  which may also be written without the `2-`.
+- **FTEBI-13.3** `digest_ptr` does the same for bytes in memory. Bytes that are not all in memory (FTEBI-9.2) are an
+  error.
+- **FTEBI-13.4** `base64encode` gives bytes in memory in base 64, with `=` where a group of three is not full.
+  `base64decode` gives the address of a new block with the bytes and a 0 after them, and writes how many there are into
+  its second parameter. It takes `-` for `+` and `_` for `/`, and any other byte that is no digit counts as 0. It passes
+  over bytes below the space before the first two digits of a group. A `=` in place of the third or the fourth digit
+  ends the text. FTE's server reads from address 0 when the bytes to encode are not in memory, and stops. Ours gives an
+  empty text.
+- **FTEBI-13.5** `uri_escape` writes every byte but letters, digits, `.`, `-`, `_` and `~` as `%` and two uppercase
+  digits, until the text has 8188 bytes. `uri_unescape` does the reverse up to 8190 bytes. It keeps a `%` that has no two
+  digits after it.
+- **FTEBI-13.6** `strhash` gives a number for a text. The number is the exclusive or of the four numbers of its MD4 digest.
+
 ## FTEBI-14 The engine
 
 **Source:** `common/pr_bgcmd.c`, `PF_strftime`, `PF_gettimed`, `PF_gettimef`, `PF_calltimeofday`, `PF_isfunction`,

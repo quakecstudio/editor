@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The classes that FreeCS's game rules ask for, which its data has and its source does not.
+
+entityDef player
+{
+	"spawnclass" "ncPlayer"
+}
+
+entityDef player_csdm
+{
+	"spawnclass" "ncPlayer"
+}

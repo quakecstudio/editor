@@ -1011,7 +1011,7 @@ groups:
           - `crates/qs-sim/src/fteqw/client_program/locations.rs`
           - `crates/qs-client/src/client/fteqw/telling.rs`
 
-          **The spec.** The client's part of FTEBI-1, CSM-6 to CSM-11, CSM-25, CSM-29, FTEVM-23, FTENET-13 and FTENET-14 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** The client's part of FTEBI-1, CSM-6 to CSM-11, CSM-25, CSM-29, FTEVM-23, FTEBI-52.3, the client's and the menu's part of FTEBI-52.4, FTENET-13 and FTENET-14 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -1019,7 +1019,7 @@ groups:
         deliverable:
           - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-game/src/client_program/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: the client''s part of FTEBI-1, CSM-6 to CSM-11, CSM-25, CSM-29, FTEVM-23, FTENET-13 and FTENET-14'
+          - 'docs/spec/: the client''s part of FTEBI-1, CSM-6 to CSM-11, CSM-25, CSM-29, FTEVM-23, FTEBI-52.3 and FTEBI-52.4, FTENET-13 and FTENET-14'
         acceptance:
           - FreeCS's client program starts in the preview host and runs for a minute with no error, in a scenario
           - An error in it is reported with its function and line, as the server program's is
@@ -1124,7 +1124,7 @@ groups:
           - `crates/qc-vm/src/fte/programs.rs`
           - `crates/qs-sim/src/fteqw/programs.rs`
 
-          **The spec.** FTEVM-24, FTEBI-52 and FTEBI-19.6 on the same branch. The builtins of FTEBI-16.8, FTEBI-19 and FTEBI-51 have one program until then, and this gives them every program. So has the start of a level (FTEBI-49.2, FTEBI-49.7): `initents` runs in each program, and a spawn function is looked for in the last program first. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEVM-24, FTEBI-52, FTEBI-19.6 and FTEBI-13 on the same branch. FTEBI-13 is digests and encodings. A player of FreeCS that enters needs a digest. What FTEBI-52.3 and FTEBI-52.4 say of a client's and a menu's program is P9-14's. The builtins of FTEBI-16.8, FTEBI-19 and FTEBI-51 have one program until then, and this gives them every program. So has the start of a level (FTEBI-49.2, FTEBI-49.7): `initents` runs in each program, and a spawn function is looked for in the last program first. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
@@ -1132,7 +1132,7 @@ groups:
         deliverable:
           - 'crates/qc-vm/src/fte/: the code above, in the structure of Phase 8'
           - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEVM-24, FTEBI-52 and FTEBI-19.6'
+          - 'docs/spec/: FTEVM-24, FTEBI-52, FTEBI-19.6 and FTEBI-13'
         acceptance:
           - A game rule of FreeCS that is a program of its own is loaded and called, in a test
           - The virtual machine is as fast on id's programs as before, measured and recorded in the PR
@@ -1426,7 +1426,7 @@ groups:
   - milestone: P10
     issues:
       - key: P10-01
-        title: Answer FTE's builtins for digests, JSON and threads
+        title: Answer FTE's builtins for JSON and threads
         labels:
           - L1-vm
           - area:vm
@@ -1436,25 +1436,22 @@ groups:
           - ENG-2
           - COMP-8
         summary: |
-          These are digests and encodings, JSON and threads. One that FreeCS or FreeHL calls moves to Phase 9.
+          These are JSON and threads. One that FreeCS or FreeHL calls moves to Phase 9.
 
           **The source.** A first version is on the branch `feat/1536-fte-opcodes` (PR 1540), which is kept and not merged. Read it there with `git show feat/1536-fte-opcodes:<path>`:
 
-          - `crates/qc-builtins/src/fte/digest.rs`
-          - `crates/qc-builtins/src/fte/encoding.rs`
           - `crates/qc-builtins/src/fte/threads.rs`
-          - `crates/qc-builtins/src/dispatch/fte/encoding.rs`
           - `crates/qc-builtins/src/dispatch/fte/json.rs`
           - `crates/qc-vm/src/fte/thread.rs`
 
-          **The spec.** FTEBI-13, FTEBI-17, FTEBI-18 and FTEVM-21 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTEBI-17, FTEBI-18 and FTEVM-21 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends: []
         deliverable:
           - 'crates/qc-builtins/src/: the code above, in the structure of Phase 8'
           - 'crates/qc-vm/src/fte/: the code above, in the structure of Phase 8'
-          - 'docs/spec/: FTEBI-13, FTEBI-17, FTEBI-18 and FTEVM-21'
+          - 'docs/spec/: FTEBI-17, FTEBI-18 and FTEVM-21'
         acceptance:
           - Every builtin of the sections is answered
           - Each statement of the spec has a test that cites it

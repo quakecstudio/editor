@@ -919,6 +919,24 @@ jobs:
             "$QS_TEST_ASSETS/tree/freecs-tree/src/menu-fn" \
             "$QS_TEST_ASSETS/codebase/copper" \
             "$QS_TEST_ASSETS/codebase/arcane-dimensions"
+      # P9-17, FTEVM-24: FreeCS's server program and its game rules, built by our compiler, play
+      # LibreQuake's start map in qs-sim as FTEQW plays them. The rule is a program that the
+      # server adds to its own, and it makes the player one of its own class.
+      - name: Play FreeCS with its game rule
+        if: env.CI_PATH == 'full' && github.event_name != 'push' && runner.os == 'macOS'
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          src="$QS_TEST_ASSETS/tree/freecs-tree/cstrike/src"
+          game="$RUNNER_TEMP_DIR/freecs"
+          cargo run --locked -p quakec-ide -- run project.build '{}' --project "$src"
+          mkdir -p "$game/cstrike/progs"
+          cp -R "$QS_TEST_ASSETS/librequake-lite/id1" "$game/id1"
+          cp "$src/build/progs.dat" "$game/cstrike/"
+          cp "$src/build/progs/"*.dat "$game/cstrike/progs/"
+          cp -R xtask/fixtures/scenarios/freecs/decls "$game/cstrike/"
+          cargo xtask scenario xtask/fixtures/scenarios/freecs-rules.scenario \
+            --game quakeworld --on fteqw -- -basedir "$game" -game cstrike
       # P5-02: every map of the corpus reads and writes back byte for byte, and every BSP,
       # .lit, alias model, sprite and sound of the LibreQuake lite asset loads.
       # A push to main skips the steps that fetch these as they check them, so the

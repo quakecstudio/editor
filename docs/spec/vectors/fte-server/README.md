@@ -22,6 +22,7 @@ those lines by hand.
 | [`physics.qc`](physics.qc) | Entities that fall, bounce, fly, follow, push and turn, one frame of 0.05 seconds at a time |
 | [`walking.qc`](walking.qc) | Monsters that step, and entities put on the ground |
 | [`spawning.qc`](spawning.qc) | How a level's entities are read, chosen and spawned |
+| [`digests.qc`](digests.qc) | Digests of texts and of memory, and bytes written as text |
 | [`checking.qc`](checking.qc) | A program that chooses itself what is done with each entity |
 | [`surfaces.qc`](surfaces.qc) | The faces of brush models, what can be seen from a place, and names of the console |
 | [`lists.qc`](lists.qc) | The lists of models and sounds, the boxes of models, and light styles |

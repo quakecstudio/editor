@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask scenario <file> [--game <game>] [--repeat <n>] [-- <engine word>...]`: a
-//! scenario played in `qs-sim` on a game, as `scenario.run` plays it (SCN-2.11, SCN-2.9), `n`
-//! times, failing unless every run passed and gave the same result (SCN-2.5, P3-19).
+//! `cargo xtask scenario <file> [--game <game>] [--on <engine>] [--repeat <n>] [-- <engine
+//! word>...]`: a scenario played in `qs-sim` on a game, as `scenario.run` plays it (SCN-2.11,
+//! SCN-2.9), `n` times, failing unless every run passed and gave the same result (SCN-2.5, P3-19).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use qc_progs::{Game, GameProfile};
+use qc_progs::{Engine, Game, GameProfile};
 use qs_sim::scenario::Scenario;
 use qs_workbench::scenario::play_on_game;
 
-/// `cargo xtask scenario <file> [--game <game>] [--repeat <n>] [-- <engine word>...]`.
+/// `cargo xtask scenario <file> [--game <game>] [--on <engine>] [--repeat <n>] [-- <word>...]`.
 #[derive(clap::Parser, Debug)]
 pub(crate) struct Args {
     /// The scenario (`docs/spec/scenario.md`).
@@ -19,6 +19,9 @@ pub(crate) struct Args {
     /// The game whose server plays it: quake, quakeworld or hexen2.
     #[arg(long, default_value = "quake", value_parser = game)]
     game: Game,
+    /// The engine that plays it, such as fteqw, in place of the game's own.
+    #[arg(long, value_parser = engine)]
+    on: Option<Engine>,
     /// How many times to play it; every result must be the same.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
     repeat: u32,
@@ -35,7 +38,10 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
         Scenario::parse(&text).map_err(|e| format!("{}: {e}", args.scenario.display()))?;
     let mut words = args.engine.clone();
     words.extend(scenario.engine.iter().cloned());
-    let profile = GameProfile::own(args.game);
+    let profile = match args.on {
+        Some(engine) => GameProfile::new(args.game, engine).map_err(|e| e.to_string())?,
+        None => GameProfile::own(args.game),
+    };
     let first = play_on_game(&words, &scenario, profile).map_err(|e| e.to_string())?;
     for check in &first.checks {
         println!(
@@ -72,4 +78,9 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
 fn game(name: &str) -> Result<Game, String> {
     Game::named(name)
         .ok_or_else(|| format!("not a game: {name}; one of {}", Game::NAMES.join(", ")))
+}
+
+/// The engine `--on` names.
+fn engine(name: &str) -> Result<Engine, String> {
+    Engine::from_id(name).ok_or_else(|| format!("not an engine: {name}"))
 }
