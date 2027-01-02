@@ -17,6 +17,7 @@ const NO_GAMMA: f32 = 1.0;
 const NO_CONTRAST: f32 = 1.0;
 const CHANNEL_MAX: f32 = 1.0;
 const HALF_SOLID: f32 = 0.5;
+const CLEAR: f32 = 0.0;
 const TURB_AMPLITUDE: f32 = 8.0;
 // REND-2.2: `ot*0.125` and `os*0.125` in `EmitWaterPolys`: the coordinate's share of the
 // ripple's angle, in radians per texel.
@@ -90,6 +91,17 @@ const ALL_ROWS: f32 = 0.0;
 const ODD_ROWS: f32 = 2.0;
 const ROW_PAIR: f32 = 2.0;
 const ODD_ROW: f32 = 1.0;
+
+// FTEMAT-8.2: which texels a pass of a material leaves out: none, those that are clear, those that
+// are half solid or more, or those that are less.
+override material_test: u32 = 0;
+const TEST_NOT_CLEAR: u32 = 1;
+const TEST_BELOW_HALF: u32 = 2;
+const TEST_FROM_HALF: u32 = 3;
+// FTEMAT-8.4: what colour fog gives a pass: its own, black or white.
+override material_fog: u32 = 0;
+const FOG_TO_BLACK: u32 = 1;
+const FOG_TO_WHITE: u32 = 2;
 
 struct View {
     clip_from_world: mat4x4<f32>,
@@ -409,22 +421,11 @@ fn alias_inverted_fragment(input: AliasOut) -> @location(0) vec4<f32> {
     return vec4<f32>(corrected(fogged(lit, input.world)), colour.a);
 }
 
-// FTEMAT-8.2: which texels a pass of a material leaves out: none, those that are clear, those that
-// are half solid or more, or those that are less.
-override material_test: u32 = 0;
-const TEST_ABOVE_0: u32 = 1;
-const TEST_BELOW_128: u32 = 2;
-const TEST_FROM_128: u32 = 3;
-// FTEMAT-8.4: what colour fog gives a pass: its own, black or white.
-override material_fog: u32 = 0;
-const FOG_TO_BLACK: u32 = 1;
-const FOG_TO_WHITE: u32 = 2;
-
-fn is_left_out(alpha: f32) -> bool {
+fn is_left_out(drawn: vec4<f32>) -> bool {
     switch material_test {
-        case TEST_ABOVE_0: { return alpha <= 0.0; }
-        case TEST_BELOW_128: { return alpha >= HALF_SOLID; }
-        case TEST_FROM_128: { return alpha < HALF_SOLID; }
+        case TEST_NOT_CLEAR: { return drawn.a <= CLEAR; }
+        case TEST_BELOW_HALF: { return drawn.a >= HALF_SOLID; }
+        case TEST_FROM_HALF: { return drawn.a < HALF_SOLID; }
         default: { return false; }
     }
 }
@@ -444,13 +445,13 @@ fn material_fragment(input: AliasOut) -> @location(0) vec4<f32> {
         discard;
     }
     let texel = textureSample(surface, surface_sampler, input.texture);
-    let alpha = clamp(texel.a * input.alpha, 0.0, 1.0);
-    if is_left_out(alpha) {
+    let all = vec4<f32>(1.0);
+    let drawn = clamp(texel * vec4<f32>(input.shade, input.alpha), vec4<f32>(0.0), all);
+    if is_left_out(drawn) {
         discard;
     }
-    let lit = clamp(texel.rgb * input.shade, vec3<f32>(0.0), vec3<f32>(1.0));
-    let seen = mix(lit, fog_of_material(), fog_share(input.world));
-    return vec4<f32>(corrected(seen), alpha);
+    let seen = mix(drawn.rgb, fog_of_material(), fog_share(input.world));
+    return vec4<f32>(corrected(seen), drawn.a);
 }
 
 struct SpriteIn {

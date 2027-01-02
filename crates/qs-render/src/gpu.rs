@@ -2351,6 +2351,8 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test; the image's pixels are small, exact numbers"
     )]
 
+    mod materials;
+
     use qs_units::Vec3;
 
     use egui_wgpu::wgpu;
@@ -2369,6 +2371,7 @@ mod tests {
     use crate::camera::Camera;
     use crate::hexen2::SkinBlend;
     use crate::look::Look;
+    use crate::material::Sort;
     use crate::mesh::tests::{MapSpec, bsp, palette, samples};
     use crate::mesh::{Image, LightmapPatch, Liquids, LitWater, MeshBuilder, Placement};
     use crate::particles::{ParticleFrame, ParticleVertex};

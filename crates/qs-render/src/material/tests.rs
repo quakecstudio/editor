@@ -84,7 +84,7 @@ fn a_material_is_found_by_its_name() {
         Dialect::Quake3,
     );
     let source = |name| {
-        let material = all.material(name, Usual::Polygon, (&files, &setting));
+        let material = all.material(name, Usual::Skin, &files);
         assert_eq!(material.name, name);
         material.passes[0].source.clone()
     };
@@ -102,27 +102,16 @@ fn a_material_is_found_by_its_name() {
 #[test]
 fn a_path_is_cleaned() {
     let all = MaterialFiles::default();
-    let name = |name| all.material(name, Usual::Picture, (&files, &setting)).name;
+    let name = |name| all.material(name, Usual::Skin, &files).name;
     assert_eq!(name("\\gfx\\sky..\\a"), "gfx/a");
     assert_eq!(name(""), "gfx/unspecified");
 }
 
-// spec FTEMAT-2.4: each kind of thing has its own way when no file has the name
+// spec FTEMAT-2.4: a skin has its own way when no file has the name
 #[test]
 fn a_name_without_a_script_is_drawn_as_its_kind_is() {
     let mut all = MaterialFiles::default();
-    let of = |all: &MaterialFiles, usual| all.material("a#BLEND", usual, (&files, &setting));
-    let picture = of(&all, Usual::Picture);
-    let own = picture
-        .images
-        .diffuse
-        .as_ref()
-        .map(|image| image.name.as_str());
-    assert_eq!(own, Some("a"));
-    assert_eq!(picture.passes[0].blend, Some(Blend::MULTIPLIED));
-    let polygon = of(&all, Usual::Polygon);
-    assert_eq!(polygon.passes[0].color, ColorFrom::Vertex);
-    assert_eq!(polygon.passes[1].source, Source::Fullbright);
+    let of = |all: &MaterialFiles, usual| all.material("a#BLEND", usual, &files);
     let skin = of(&all, Usual::Skin);
     let sources: Vec<_> = skin.passes.iter().map(|pass| pass.source.clone()).collect();
     let wanted = [
@@ -134,18 +123,28 @@ fn a_name_without_a_script_is_drawn_as_its_kind_is() {
     assert_eq!(sources, wanted);
     assert_eq!(skin.passes[0].color, ColorFrom::Lighting);
     assert_eq!(skin.passes[0].blend, Some(Blend::ALPHA));
-    let shell = of(&all, Usual::Shell);
-    assert_eq!(shell.sort, Sort::SeeThrough);
-    assert_eq!(
-        shell.passes[0].channels,
-        Channels([false, false, false, true])
-    );
-    let script = of(&all, Usual::Script("{ { map mine } }"));
-    assert_eq!(script.passes[0].source, image("mine"));
+    assert_eq!(skin.sort, Sort::Blend);
+    assert_eq!(all.material("a", Usual::Skin, &files).sort, Sort::Opaque);
+    let script = Usual::Script("{ { map mine } }");
+    assert_eq!(of(&all, script).passes[0].source, image("mine"));
 
-    all.add(b"default2d { { map ours } }".to_vec(), Dialect::Quake3);
-    assert_eq!(of(&all, Usual::Picture).passes[0].source, image("ours"));
-    assert_eq!(of(&all, Usual::Polygon).passes[0].source, Source::Diffuse);
+    all.add(b"defaultskin { { map ours } }".to_vec(), Dialect::Quake3);
+    assert_eq!(of(&all, Usual::Skin).passes[0].source, image("ours"));
+    assert_eq!(of(&all, script).passes[0].source, image("mine"));
+}
+
+// spec FTEMAT-3.4: a script asks for the settings of the game
+#[test]
+fn a_file_asks_for_settings() {
+    let mut all = MaterialFiles::default();
+    let script = b"a {\nif R_Wire == 1\ncull none\nendif\n}";
+    all.add(script.to_vec(), Dialect::Quake3);
+    let hidden = |all: &MaterialFiles| all.material("a", Usual::Skin, &files).hidden;
+    assert_eq!(hidden(&all), Hidden::Back);
+    all.follow_settings([("r_wire", "1")]);
+    assert_eq!(hidden(&all), Hidden::Neither);
+    all.follow_settings([("r_wire", "0")]);
+    assert_eq!(hidden(&all), Hidden::Back);
 }
 
 // spec FTEMAT-3.1: what is not known is ignored to the end of its line
@@ -218,7 +217,7 @@ fn conditions_choose_the_lines_that_are_read() {
     assert_eq!(deep(8), Hidden::Back);
     let mut all = MaterialFiles::default();
     all.add(b"a {\nif 0\ncull none\nendif\n}".to_vec(), Dialect::Doom3);
-    let doom = all.material("a", Usual::Skin, (&files, &setting));
+    let doom = all.material("a", Usual::Skin, &files);
     assert_eq!(doom.hidden, Hidden::Neither);
 }
 
@@ -512,6 +511,8 @@ fn a_material_without_a_pass_is_given_one() {
         assert!(read(script).passes.is_empty(), "{script}");
     }
     assert_eq!(read("{\nskyparms - - -\n}").kind, Kind::Sky);
+    let fog = read("{\nfogparms ( 1 1 1 ) 100\n}");
+    assert_eq!((fog.kind, fog.passes.len()), (Kind::Fog, 0));
 }
 
 // spec FTEMAT-5.2: when a material is drawn
@@ -597,6 +598,15 @@ fn a_material_with_a_program_is_drawn_by_its_passes() {
     assert_eq!(named.program.as_deref(), Some("water"));
     assert_eq!(named.passes[0].source, Source::Diffuse);
     assert_eq!(named.passes[0].blend, Some(Blend::ADD));
+    // Nuclide's `unlit` is its image alone.
+    for (name, color) in [
+        ("unlit", ColorFrom::White),
+        ("unlit#MASK=0.5", ColorFrom::White),
+        ("defaultwall", ColorFrom::Vertex),
+    ] {
+        let passes = read(&format!("{{\nprogram {name}\n}}")).passes;
+        assert_eq!(passes[0].color, color, "{name}");
+    }
     let late = read("{\nprogram water\n{\nmap a\nmap b\n}\nprogblendfunc blend\n}");
     assert_eq!(late.passes[0].source, image("a"));
     assert_eq!(late.passes[0].blend, Some(Blend::ALPHA));

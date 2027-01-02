@@ -28,6 +28,8 @@ mod worn;
 pub use files::MaterialFiles;
 pub(crate) use files::{ReadFile, without_extension};
 pub use reader::Dialect;
+#[cfg(test)]
+pub(crate) use state::Nearer;
 pub use state::PassState;
 pub(crate) use surface::{Sight, Surface, Wearer};
 pub(crate) use worn::Worn;
@@ -502,6 +504,7 @@ impl Material {
             if self.passes.is_empty() {
                 self.passes.push(Pass {
                     blend: self.program_blend,
+                    color: ColorFrom::Unsaid,
                     ..Pass::of_diffuse()
                 });
             }

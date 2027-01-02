@@ -384,3 +384,6 @@ impl Moved {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

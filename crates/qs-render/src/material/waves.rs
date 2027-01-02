@@ -80,3 +80,6 @@ impl Wave {
         self.shape.height(turns, noise) * self.size + self.base
     }
 }
+
+#[cfg(test)]
+mod tests;
