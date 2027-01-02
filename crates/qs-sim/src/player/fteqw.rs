@@ -307,7 +307,6 @@ impl ServerCall<'_, '_, '_> {
                 return Ok(());
             }
             if let Some(wall) = wall
-                && blocked & BLOCKED_WALL != 0
                 && self.is_rubbed()
             {
                 self.wall_friction(n, &wall);

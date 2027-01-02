@@ -126,11 +126,6 @@ impl FtePhysEnt {
         };
         let has_model = matches!(thing.solid, Solid::Portal | Solid::Bsp);
         let index = thing.body.modelindex;
-        let angles = if has_model {
-            thing.body.angles
-        } else {
-            Vec3::ZERO.get()
-        };
         let model = if !has_model {
             None
         } else if host.collision().brushwork(index).is_some() {
@@ -143,10 +138,7 @@ impl FtePhysEnt {
             info: check,
             touches: player.fte.dimension_solid & thing.fte.dimension_hit != 0,
             solid: thing.solid,
-            place: Place {
-                angles,
-                ..thing.place()
-            },
+            place: thing.place(),
             model,
             bounds: thing.body.bounds,
             density,
