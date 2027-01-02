@@ -9,8 +9,8 @@ game's rules.
 - **Layer:** L7 UI.
 - **Spec sections:** [`render.md`](../../docs/spec/render.md), PART-3 of
   [`particles.md`](../../docs/spec/engine/particles.md), HUD-1 to HUD-3 of [`hud.md`](../../docs/spec/engine/hud.md), and
-  H2-19, H2-22, H2-23 and H2-25 of [`hexen2.md`](../../docs/spec/hexen2.md), and FTEMDL-16 of
-  [`fte-models.md`](../../docs/spec/fte-models.md).
+  H2-19, H2-22, H2-23 and H2-25 of [`hexen2.md`](../../docs/spec/hexen2.md), FTEMDL-16 of
+  [`fte-models.md`](../../docs/spec/fte-models.md), and [`fte-materials.md`](../../docs/spec/fte-materials.md).
 - **Ported from:** id's GLQuake, QuakeSpasm and uHexen2. Each file's header names the C functions.
 
 ## Three words to know
@@ -47,6 +47,9 @@ and Hexen II's is that of uHexen2.
 | `alias.rs`, `md5.rs`, `sprite.rs`, `particles.rs` | Models, the rerelease's models, flat pictures in the world, and sparks |
 | `look.rs`, `surfaces.rs` | The looks, and the settings that change them |
 | `animated.rs` | IQM and Half-Life models, which FTE draws |
+| `material.rs`, `material/` | FTE's materials: reading the scripts, and what each pass does to what it is drawn on |
+| `images.rs` | The images that materials name, and where they are looked for |
+| `gpu/materials.rs` | The passes of materials on the graphics card |
 | `skybox.rs`, `replace.rs`, `picture.rs` | Pictures from files: skies, and better textures |
 | `hexen2.rs`, `hexen2/` | What Hexen II adds |
 | `camera.rs`, `pick.rs` | The map editor's camera, and what is under the mouse |

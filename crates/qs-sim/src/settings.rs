@@ -821,6 +821,14 @@ impl World {
         self.server.builtins.engine().cvars.text(name)
     }
 
+    /// Every setting's name and text.
+    pub fn settings(&self) -> impl Iterator<Item = (&str, &str)> {
+        let settings = self.server.builtins.engine().cvars.all();
+        settings
+            .iter()
+            .map(|setting| (setting.name(), setting.text()))
+    }
+
     /// A setting's value as local client `id` has it: what its own console set, else the
     /// host's (NET-7.12).
     #[must_use]

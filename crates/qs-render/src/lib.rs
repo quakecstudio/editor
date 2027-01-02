@@ -29,11 +29,14 @@ mod camera;
 mod flat;
 mod gpu;
 mod hexen2;
+mod images;
 pub use hexen2::{
     ClassKey, Facing, GlowSetting, GlowVertex, Glows, ModelGame, SkinBlend, SkinUpload, Stretch,
     Turn,
 };
 mod look;
+mod material;
+pub use material::{Dialect, MaterialFiles, PassState, Sort};
 mod md5;
 mod mesh;
 mod offscreen;
@@ -47,7 +50,9 @@ mod sprite;
 mod styles;
 mod surfaces;
 
-pub use alias::{AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, AliasVertex, Shading};
+pub use alias::{
+    AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, AliasVertex, PlayerRows, Shading,
+};
 pub use camera::{Camera, Degrees};
 pub use flat::{FlatFace, Shade};
 pub use gpu::{
@@ -56,6 +61,7 @@ pub use gpu::{
     ModelPlacement, PlayerSkin, PlayerSlot, Rows, SecondView, SkinKey, SkinLevels, SpriteDraw,
     SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
 };
+pub use images::Reading;
 pub use look::{CONWIDTH, Canvases, FovAdapt, Look};
 pub use md5::Md5Model;
 pub use mesh::{

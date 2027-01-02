@@ -37,7 +37,8 @@ use qs_units::{Axis, Vec3};
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
 use crate::alias::{
-    AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, SHADE_SCALE, Shading, entity_light,
+    AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, PlayerRows, SHADE_SCALE, Shading,
+    entity_light,
 };
 use crate::animated::AnimatedMesh;
 use crate::camera::Camera;
@@ -50,7 +51,9 @@ use crate::hexen2::{
     CONCHARS_SIZE, ClassKey, Facing, GlowAt, Glows, Glyphs, Looks, ModelGame, Rotates, SMALL_SIZE,
     SkinBlend, SkinTexels, SkinUpload, Stretch, Turn, crosshair,
 };
+use crate::images::{ImageFiles, Reading, SkinImage};
 use crate::look::{Canvases, Look};
+use crate::material::{MaterialFiles, Sort};
 use crate::md5::Md5Model;
 use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
 use crate::particles::ParticleFrame;
@@ -525,6 +528,8 @@ pub struct Play {
     /// Each skin with fullbright texels split in two, its texels with them black and its glow
     /// of them alone (REND-13.24, REND-13.15).
     skin_splits: Vec<Option<[Image; 2]>>,
+    /// How each skin is read, for those that a material names; the rest are read as usual.
+    skin_readings: Vec<Reading>,
     frames: Vec<Image>,
     /// Each external brush model instance: its entity number and the mesh's model index.
     instances: Vec<(EntitySlot, usize)>,
@@ -536,6 +541,8 @@ pub struct Play {
     pub model_game: ModelGame,
     /// Which files of models are read.
     pub model_formats: ModelFormats,
+    /// The scripts that say how the surfaces of IQM and Half-Life models are drawn (FTEMAT-2).
+    pub materials: MaterialFiles,
     /// `skyfog` (REND-8.1).
     pub skyfog: f32,
     /// The 2D layer's size, `vid.width` and `vid.height` (HUD-1).
@@ -688,12 +695,14 @@ impl Play {
             models: Vec::new(),
             skins: Vec::new(),
             skin_splits: Vec::new(),
+            skin_readings: Vec::new(),
             frames: Vec::new(),
             instances: Vec::new(),
             fog: FogState::new(fog_parse_worldspawn(entities)),
             water_alpha: 1.0,
             model_game: ModelGame::Quake,
             model_formats: ModelFormats::Id,
+            materials: MaterialFiles::default(),
             skyfog: sky.skyfog,
             screen: DEFAULT_SCREEN,
             zfix: ModelDepth::Behind,
@@ -736,6 +745,7 @@ impl Play {
         self.models.clear();
         self.skins.clear();
         self.skin_splits.clear();
+        self.skin_readings.clear();
         self.frames.clear();
         // H2-22.9: `R_Init` reads `gfx/player.lmp` as `playerTranslation`, and
         // `CL_ParseServerInfo` finds `player_models`.
@@ -768,7 +778,7 @@ impl Play {
             } else if name.ends_with(".bsp") {
                 Model::External
             } else {
-                self.read_model(name, read)?
+                self.read_model(name, read, rank)?
             };
             self.models.push(model);
         }
@@ -782,6 +792,7 @@ impl Play {
         &mut self,
         name: &str,
         read: &dyn Fn(&str) -> Option<Vec<u8>>,
+        rank: &dyn Fn(&str) -> Option<usize>,
     ) -> Result<Model, PlayError> {
         let is_known = name.ends_with(".mdl") || name.ends_with(".spr");
         let bytes = match (self.model_formats, read(name)) {
@@ -805,9 +816,19 @@ impl Play {
             }
             FileKind::Animated => match AnimatedModel::read(name, &bytes, read) {
                 Ok(loaded) => {
-                    let mesh = AnimatedMesh::new(loaded.model, read, &self.palette);
+                    let files = ImageFiles {
+                        read,
+                        rank,
+                        palette: &self.palette,
+                    };
+                    let (mesh, images) =
+                        AnimatedMesh::new(name, loaded.model, &self.materials, files);
                     let first = self.skins.len();
-                    self.skins.extend_from_slice(mesh.images());
+                    self.skin_readings.resize(first, Reading::default());
+                    for SkinImage { image, reading } in images {
+                        self.skins.push(image);
+                        self.skin_readings.push(reading);
+                    }
                     self.skin_splits.resize(self.skins.len(), None);
                     Ok(Model::Animated(mesh, first))
                 }
@@ -922,6 +943,17 @@ impl Play {
         true
     }
 
+    /// The colours of the player whose colormap `colormap` is, or those of what is no player's.
+    fn rows_of(&self, scene: &Scene, colormap: i32) -> PlayerRows {
+        let slot = usize::try_from(colormap)
+            .ok()
+            .and_then(|n| n.checked_sub(1));
+        match (self.colors, slot.and_then(|slot| scene.colors.get(slot))) {
+            (PlayerColors::Worn, Some(colors)) => PlayerRows::of(*colors),
+            (PlayerColors::Worn, None) | (PlayerColors::Off, _) => PlayerRows::USUAL,
+        }
+    }
+
     /// The palette its skins and pictures are read through.
     #[must_use]
     pub const fn palette(&self) -> &Palette {
@@ -940,6 +972,7 @@ impl Play {
         Assets {
             skins: &self.skins,
             skin_splits: &self.skin_splits,
+            skin_readings: &self.skin_readings,
             frames: &self.frames,
             pics: self.pics.images(),
             conchars: self.pics.get(CONCHARS).map(|(index, _)| index),
@@ -1073,13 +1106,17 @@ impl Play {
                             (Some(_), Facing::Entity) => Turn::Hexen2,
                             (Some(_), Facing::View) => Turn::facing(eye.origin, entity.origin),
                         },
+                        rows: self.rows_of(scene, entity.colormap),
                     };
                     drawn.draw_alias(
                         &alias,
                         entity.animation,
-                        (scene.time, eye.origin),
+                        (scene.time, &eye, &self.palette),
                         &mut models,
                     );
+                    if let Model::Animated(..) = drawn {
+                        continue;
+                    }
                     // H2-22.10: "`GL_Bind(gl_extra_textures[skinnum - 100])`".
                     let extra = alias
                         .skin
@@ -1276,12 +1313,16 @@ impl Play {
                 tint: looks.map_or([1.0; AXES], |l| self.palette.tint(l.0.colorshade)),
                 skin_blend: looks.map_or(SkinBlend::Entity, |_| SkinBlend::Texture),
                 turn: looks.map_or(Turn::Quake, |_| Turn::Hexen2),
+                rows: PlayerRows::USUAL,
             };
             if alias.alpha != 0.0 {
-                let at = (scene.time, eye.origin);
+                let at = (scene.time, &eye, &self.palette);
                 drawn.draw_alias(&alias, scene.weapon_animation, at, &mut weapon);
             }
         }
+        // FTEMAT-8.3: what is drawn first is said by the materials, and is otherwise as it came.
+        models.draws.sort_by_key(|draw| draw.sort);
+        weapon.draws.sort_by_key(|draw| draw.sort);
         let screen = self.screen.map(f32_of_i32);
         let mut flat = FlatFrame::default();
         // R_PolyBlend: `if (!v_blend[3]) return`.
@@ -2316,7 +2357,7 @@ impl Model {
         &self,
         entity: &AliasEntity,
         shown: Option<Region>,
-        (time, eye): (f32, Vec3),
+        (time, eye, palette): (f32, &Eye, &Palette),
         out: &mut ModelFrame,
     ) {
         match self {
@@ -2330,19 +2371,21 @@ impl Model {
                         count: u32_of(count),
                         pass: EntityPass::of(entity.alpha),
                         blend: SkinBlend::Entity,
+                        sort: Sort::of(EntityPass::of(entity.alpha)),
                     });
                     start = start.saturating_add(count);
                 }
             }
             Self::Animated(mesh, first) => {
                 let mut start = out.vertices.len();
-                for run in mesh.draw(entity, shown, (time, eye), &mut out.vertices) {
+                for run in mesh.draw(entity, shown, (time, eye), palette, &mut out.vertices) {
                     out.draws.push(AliasDraw {
                         skin: first.saturating_add(run.image),
                         first: u32_of(start),
                         count: u32_of(run.vertices),
-                        pass: EntityPass::of(entity.alpha),
-                        blend: run.blend,
+                        pass: run.sort.pass(),
+                        blend: SkinBlend::Pass(run.state),
+                        sort: run.sort,
                     });
                     start = start.saturating_add(run.vertices);
                 }
@@ -2370,6 +2413,7 @@ impl AliasModel {
             count: u32_of(out.vertices.len().saturating_sub(start)),
             pass,
             blend,
+            sort: Sort::of(pass),
         });
     }
 }

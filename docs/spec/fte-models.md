@@ -236,16 +236,19 @@ engine does in a game that it draws.
 - **FTEMDL-16.5** A surface shows the skin with the entity's number, or the first when there is no such skin. A skin is
   a list of pictures with a speed. The picture shown is the client's time by the speed, and the list starts again after
   its last. A surface without skins is not drawn.
-- **FTEMDL-16.6** A picture of an IQM model is named after its material. Until FTE's materials are read, ours looks for
-  an image file with that name, without its extension, and then in `textures/`. A material without one is white.
-- **FTEMDL-16.7** A Half-Life texture has its own palette, and its flags say how it is drawn. The first row that fits
-  counts:
+- **FTEMDL-16.6** Each skin of a surface is a material of FTE's ([`fte-materials.md`](fte-materials.md)). For an IQM
+  model it is the one with the name in the file, or the script that the file has for it.
+- **FTEMDL-16.7** A Half-Life texture has its own palette, and is the skin of a material that its flags say. The first
+  row that fits counts. A game may have its own material of that name:
 
-  | Flags | How it is drawn |
-  | --- | --- |
-  | `0x0004` full bright | In its own colours. With `0x0002` it is a reflection too |
-  | `0x0040` masked, or `0x0800` | Dots less than half solid are left out |
-  | `0x0002` chrome | As a reflection |
+  | Flags | Material | How it is drawn without a script |
+  | --- | --- | --- |
+  | `0x0004` full bright, with `0x0002` | `common/hlmodel_fullbrightchrome` | In its own colours, as a reflection |
+  | `0x0004` full bright | `common/hlmodel_fullbright` | In its own colours |
+  | `0x0040` masked, or `0x0800` | `common/hlmodel_masked` | Dots less than half solid are left out |
+  | `0x0002` chrome | `common/hlmodel_chrome` | As a reflection |
+  | None | `common/hlmodel` | As any skin (FTEMAT-2.4) |
+  | Any other | `common/hlmodel_other` | As its picture, in the light |
 
   Colour 255 of a masked texture is clear, unless the texture is chrome too. A place on the picture is the file's
   number divided by the size of the picture.
@@ -261,5 +264,4 @@ Quake's. Above them are a Half-Life sprite and one of version 32.
 What the preview host does in its own way:
 
 - The light is the one that the chosen look gives an `.mdl`.
-- The shirt and trousers of a Half-Life texture called `DM_Base` keep their colours, whatever the player chose.
 - The picture inside a file that starts with `MD16` is not read, so it is white.

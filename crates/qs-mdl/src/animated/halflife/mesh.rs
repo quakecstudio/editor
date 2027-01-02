@@ -42,7 +42,13 @@ impl TextureFlags {
     /// `HLMDLFL_ALPHASOLID`.
     pub const ALPHA_SOLID: Self = Self(0x0800);
 
-    /// Whether it has a flag.
+    /// Whether the texture has no flags.
+    #[must_use]
+    pub const fn are_none(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether `flag` is among them.
     #[must_use]
     pub const fn has(self, flag: Self) -> bool {
         self.0 & flag.0 != 0

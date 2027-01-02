@@ -16,7 +16,8 @@
 const NO_GAMMA: f32 = 1.0;
 const NO_CONTRAST: f32 = 1.0;
 const CHANNEL_MAX: f32 = 1.0;
-const MASKED: f32 = 0.5;
+const HALF_SOLID: f32 = 0.5;
+const CLEAR: f32 = 0.0;
 const TURB_AMPLITUDE: f32 = 8.0;
 // REND-2.2: `ot*0.125` and `os*0.125` in `EmitWaterPolys`: the coordinate's share of the
 // ripple's angle, in radians per texel.
@@ -91,6 +92,21 @@ const ODD_ROWS: f32 = 2.0;
 const ROW_PAIR: f32 = 2.0;
 const ODD_ROW: f32 = 1.0;
 
+// FTEMAT-8.2: which texels a pass of a material leaves out: none, those that are clear, those that
+// are half solid or more, or those that are less.
+override material_test: u32 = 0;
+const TEST_NOT_CLEAR: u32 = 1;
+const TEST_BELOW_HALF: u32 = 2;
+const TEST_FROM_HALF: u32 = 3;
+// FTEMAT-8.4: what colour fog gives a pass: its own, black, white, gray, or its own by the alpha.
+override material_fog: u32 = 0;
+const FOG_TO_BLACK: u32 = 1;
+const FOG_TO_WHITE: u32 = 2;
+const FOG_TO_GRAY: u32 = 3;
+const FOG_BY_ALPHA: u32 = 4;
+// What twice the product of a pass and what is there leaves as it is.
+const GRAY: f32 = 0.5;
+
 struct View {
     clip_from_world: mat4x4<f32>,
     // The eye's position, and the time in seconds.
@@ -133,10 +149,13 @@ fn corrected(colour: vec3<f32>) -> vec3<f32> {
 // REND-10.4: `GL_EXP2`, `1 - exp (-((density / 64) * z)^2)` of the fragment's distance from
 // the eye, mixing its colour toward the fog's; with no fog the mix is 0.
 fn fogged(colour: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    return mix(colour, view.fog.rgb, fog_share(world));
+}
+
+fn fog_share(world: vec3<f32>) -> f32 {
     let z = distance(world, view.eye_time.xyz);
     let exponent = view.fog.w * z;
-    let share = OPAQUE - exp(-(exponent * exponent));
-    return mix(colour, view.fog.rgb, share);
+    return OPAQUE - exp(-(exponent * exponent));
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -406,18 +425,42 @@ fn alias_inverted_fragment(input: AliasOut) -> @location(0) vec4<f32> {
     return vec4<f32>(corrected(fogged(lit, input.world)), colour.a);
 }
 
-// FTEMDL-16.7: a masked texture of a Half-Life model, "`alphaFunc GE128`".
+fn is_left_out(drawn: vec4<f32>) -> bool {
+    switch material_test {
+        case TEST_NOT_CLEAR: { return drawn.a <= CLEAR; }
+        case TEST_BELOW_HALF: { return drawn.a >= HALF_SOLID; }
+        case TEST_FROM_HALF: { return drawn.a < HALF_SOLID; }
+        default: { return false; }
+    }
+}
+
+// The pass `drawn` in so much fog, corrected. What is there has been corrected, so the colour that
+// changes nothing of it is none to correct.
+fn in_fog(drawn: vec4<f32>, share: f32) -> vec3<f32> {
+    var unseen: vec3<f32>;
+    switch material_fog {
+        case FOG_TO_BLACK: { unseen = vec3<f32>(0.0); }
+        case FOG_TO_WHITE: { unseen = vec3<f32>(1.0); }
+        case FOG_TO_GRAY: { unseen = vec3<f32>(GRAY); }
+        case FOG_BY_ALPHA: { unseen = corrected(view.fog.rgb) * drawn.a; }
+        default: { return corrected(mix(drawn.rgb, view.fog.rgb, share)); }
+    }
+    return mix(corrected(drawn.rgb), unseen, share);
+}
+
+// FTEMAT-8.1: a pass of a material, its image times the colour of its corners.
 @fragment
-fn alias_masked_fragment(input: AliasOut) -> @location(0) vec4<f32> {
+fn material_fragment(input: AliasOut) -> @location(0) vec4<f32> {
     if off_rows(input.clip) {
         discard;
     }
-    let colour = textureSample(surface, surface_sampler, input.texture);
-    if colour.a < MASKED {
+    let texel = textureSample(surface, surface_sampler, input.texture);
+    let all = vec4<f32>(1.0);
+    let drawn = clamp(texel * vec4<f32>(input.shade, input.alpha), vec4<f32>(0.0), all);
+    if is_left_out(drawn) {
         discard;
     }
-    let lit = clamp(colour.rgb * input.shade, vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(corrected(fogged(lit, input.world)), input.alpha);
+    return vec4<f32>(in_fog(drawn, fog_share(input.world)), drawn.a);
 }
 
 struct SpriteIn {
