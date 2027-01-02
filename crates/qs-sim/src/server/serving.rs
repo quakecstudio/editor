@@ -232,3 +232,17 @@ impl ServerCall<'_, '_, '_> {
         slot.is_some_and(ClientSlot::is_told)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::plain_time;
+
+    // spec FTEBI-35.1: the time has no 0 in front of a number
+    #[test]
+    fn a_time_has_no_zeros_in_front() {
+        let text = |time: i64| String::from_utf8(plain_time(time)).unwrap_or_default();
+        assert_eq!(text(1_000_000_000), "2001-9-9 1:46:40");
+        assert_eq!(text(0), "1970-1-1 0:0:0");
+        assert_eq!(text(946_722_600), "2000-1-1 10:30:0");
+    }
+}

@@ -257,7 +257,12 @@ impl World {
         world.set_level_globals(progs, &rules);
         match game {
             Game::QuakeWorld => world.start_quakeworld_level(bsp, quakeworld, model_checks),
-            Game::Quake | Game::Hexen2 => {}
+            // FTEBI-34.1: FTE counts the clients and keeps a log of the frags in every game.
+            Game::Quake | Game::Hexen2 => {
+                let server = &mut world.server.quakeworld;
+                server.userid = quakeworld.userid;
+                server.log = quakeworld.log;
+            }
         }
         if options.profile.starts_as_fte() {
             world.tell_fte_level();
@@ -702,7 +707,7 @@ impl World {
             engine.sync_info_buffers();
         }
         if self.profile().runs_fte_vm() {
-            self.fte_level_started(progs);
+            self.fte_level_started(progs).map_err(WorldError::Frame)?;
         }
         // QW-22.5: `SV_Map_f`'s `SV_BroadcastCommand ("reconnect\n");` once the level spawned.
         if core::mem::take(&mut self.reconnect) == Reconnect::Due {

@@ -84,6 +84,24 @@ pub(crate) struct FteClient {
     camera: Option<usize>,
     /// What it is still to be told of (FTEBI-30.11).
     waiting: BTreeSet<Subject>,
+    /// `msecs`: how long a bot of the program's has not moved yet, in milliseconds (FTEBI-33.12).
+    pub(crate) unmoved: f64,
+}
+
+impl FteClient {
+    /// What goes on to the next level, where the client looks through its own eyes again.
+    pub(crate) fn on_next_level(self) -> Self {
+        Self {
+            camera: None,
+            ..self
+        }
+    }
+
+    /// The entity whose eyes it was last told to look through.
+    #[cfg(test)]
+    pub(crate) const fn camera(&self) -> Option<usize> {
+        self.camera
+    }
 }
 
 impl ServerCall<'_, '_, '_> {

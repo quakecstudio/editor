@@ -480,10 +480,11 @@ impl World {
         let Some(slot) = self.server.clients.get_mut(id) else {
             return Ok(());
         };
-        // FTEBI-33.5: a bot of the program's sends nothing.
+        // FTEBI-33.5: a bot of the program's sends nothing, and FTEBI-33.12: moves all the same.
         if slot.kind == SlotKind::Bot && slot.is_in_use() {
             slot.commands.clear();
-            return Ok(());
+            let mut call = self.call(progs);
+            return call.move_bot(id, frametime).map_err(WorldError::Frame);
         }
         // QW-14.9: a client outside the world sent its own packets, read as they came.
         if let Some(Driver::Outside { packets }) = slot.link_mut().map(|link| &mut link.driver) {

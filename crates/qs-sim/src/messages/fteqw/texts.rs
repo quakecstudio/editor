@@ -9,6 +9,7 @@
 //! What a program tells its players, asks them, and has their consoles run (FTEBI-25).
 
 use qc_builtins::fte::{FteError, Function};
+use qc_builtins::info::InfoTable;
 use qc_progs::Game;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
@@ -232,7 +233,7 @@ impl ServerCall<'_, '_, '_> {
         }
         let hears = |other: &ClientId| {
             let slot = self.server.clients.get(*other);
-            let own = self.userinfo(other.info_slot()).value_for_key(b"sp");
+            let own = self.info_text(InfoTable::User(other.info_slot()), b"sp");
             slot.and_then(ClientSlot::followed) == Some(id)
                 && self.is_playing(*other)
                 && (own.is_empty() || atoi(&own) & what.bit() != 0)

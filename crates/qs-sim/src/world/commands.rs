@@ -53,6 +53,10 @@ impl core::fmt::Display for HostCommand {
             }
             Self::Restart(RestartFrom::Map) => f.write_str("restart"),
             Self::Restart(RestartFrom::Saved) => f.write_str("restart restore"),
+            Self::Restart(RestartFrom::Spot(spot)) => {
+                write_level(f, "changelevel", ".", Some(spot))
+            }
+            Self::Restart(RestartFrom::Players) => write_level(f, "changelevel", ".", Some(".")),
             Self::Map(map) => write!(f, "map {map}"),
             Self::Save(name) => write!(f, "save {name}"),
             Self::Load(name) => write!(f, "load {name}"),
@@ -62,13 +66,18 @@ impl core::fmt::Display for HostCommand {
 }
 
 /// What `restart` starts the level from (PHYS-10.6, H2-16.6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RestartFrom {
     /// The map, spawned again.
     Map,
     /// Hexen II's `restart restore`: the level's kept state, `LoadGamestate (mapname,
     /// startspot, 3)`, or the map when there is none.
     Saved,
+    /// FTE's `changelevel . <spot>`: the map, with the players at another start spot
+    /// (FTEBI-33.9).
+    Spot(String),
+    /// FTE's `changelevel . .`: the map, with the players kept as they are now (FTEBI-50.5).
+    Players,
 }
 
 /// A level command as the console reads it: its name, the map and a start spot if any.

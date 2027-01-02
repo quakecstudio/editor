@@ -23,9 +23,9 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
 pub(crate) use self::info::Tell;
-pub(crate) use self::parms::{ClientParms, NUM_SPAWN_PARMS};
+pub(crate) use self::parms::{ClientParms, NUM_SPAWN_PARMS, Stayed};
 pub(crate) use self::slots::Watched;
-pub(crate) use self::userinfo::{NameChanges, is_large};
+pub(crate) use self::userinfo::NameChanges;
 use crate::builtins::PARM0;
 use crate::messages::hexen2::{ClientDatagram, EntityFrames, SentView};
 use crate::messages::{FteClient, Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Overflow};
@@ -469,6 +469,30 @@ impl ClientSlot {
         }
     }
 
+    /// What stays of it over a change of level under FTE.
+    pub(crate) fn stayed(&self) -> Stayed {
+        Stayed {
+            userid: self.userid(),
+            kind: self.kind,
+        }
+    }
+
+    /// What it takes to the next level under FTE when the program changes nothing.
+    pub(crate) fn staying_parms(&self) -> ClientParms {
+        let mut parms = self.spawn_parms.clone();
+        parms.stayed = Some(self.stayed());
+        parms
+    }
+
+    /// The client is in the game from now on.
+    fn enter_game(&mut self) {
+        match &mut self.lifecycle {
+            Lifecycle::Quake(flags) => flags.spawned = true,
+            Lifecycle::Hexen2(client) => client.flags.spawned = true,
+            Lifecycle::QuakeWorld(client) => client.connection.begin(),
+        }
+    }
+
     /// How many hundredths it has of the file that it downloads.
     pub(crate) fn percent_downloaded(&self) -> Option<usize> {
         const PERCENT: usize = 100;
@@ -654,11 +678,12 @@ impl Clients {
 
     /// The slots the last level kept, in place of these (QW-22.4): `SV_SpawnServer` gives each
     /// its edict again, the one of its number, and `old_frags = 0`; the rest goes on. A slot
-    /// past this server's last is not kept.
+    /// past this server's last is not kept. FTE's sets `viewent = 0` too.
     pub(crate) fn keep(&mut self, kept: Vec<ClientSlot>) {
         for (slot, kept) in self.slots.iter_mut().zip(kept) {
             *slot = ClientSlot {
                 old_frags: 0,
+                fte: kept.fte.on_next_level(),
                 ..kept
             };
         }
@@ -876,7 +901,11 @@ impl ServerCall<'_, '_, '_> {
             let value = self.value_of(id.edict());
             self.set_global("self", Slot::from_i32(value));
             let disconnect = self.global("ClientDisconnect").as_i32();
-            self.run(disconnect)?;
+            if self.is_ftes() {
+                self.run_if_there(disconnect)?;
+            } else {
+                self.run(disconnect)?;
+            }
             self.set_global("self", saved);
         }
         let mut name = Vec::new();

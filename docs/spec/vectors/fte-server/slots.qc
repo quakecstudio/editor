@@ -196,6 +196,13 @@ void() marks =
 	marked("^1\xe1^2b"); marked("\x01start"); marked("\x8d\x8a\x1c"); marked("0123456789012345678901234567890123456789012345");
 	marked("^1a^2b^3c^4d^5e^6f^1a^2b^3c^4d^5e^6f^1a^2b^3c^4d^5e^6f");
 	marked("^"); marked("^7"); marked("^1"); marked("a^"); marked("a;b"); marked("a$b"); marked("&cf80amp&r");
+	// A text colour and one behind it, and what each mark leaves of the last.
+	marked("^&4Fback^&--none"); marked("^&F4x"); marked("^3^&4-x"); marked("^&4C^&4-x"); marked("^b^h^&4-x");
+	marked("^xf80r^&4-x"); marked("^b^xf80r^1x"); marked("^&4C^xf80r^7x"); marked("^x000r"); marked("^a\xe1z");
+	marked("^bb^bc"); marked("^aa^ac"); marked("^hh^hc"); marked("^a\x10^ab"); marked("^s^1^s^2^s^3^s^s^5a^r^r^r^rb");
+	marked("^a^`u8:\x01x`=y"); marked("^`u8:\x01x`=y"); marked("^b&cf80a&rb"); marked("a^]b"); marked("^{20}");
+	marked("^&4C^hq^[ab"); marked("^xf80q^[ab"); marked("^&4Cq^[ab"); marked("^bq^[ab");
+	cvar_set("dpcompat_console", "1"); marked("\x03x"); cvar_set("dpcompat_console", "0"); marked("\x03x");
 	cvar_set("sv_highchars", "0"); marked("\xe1bc"); marked("^aother"); marked("plain");
 	cvar_set("sv_highchars", "1"); cvar_set("com_parseutf8", "1");
 	marked("\xe1bc"); marked("^aother"); marked("\xc3\xa9t\xc3\xa9"); marked("^1\xc3\xa9"); marked("^{e1c1}x");

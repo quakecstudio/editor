@@ -113,15 +113,25 @@ impl World {
             let parms = call.changed_parms(id).map_err(WorldError::Frame)?;
             clients.push(Some(parms));
         }
-        let kept = KeptClients {
-            slots: self.server.clients.kept(),
-            local_userinfo: self.local_userinfo.clone(),
-        };
         Ok(SpawnParms {
             serverflags,
             clients,
-            kept: KeptLevel::QuakeWorld(Some(Box::new(kept))),
+            kept: self.reconnecting_clients(),
         })
+    }
+
+    /// Every slot for the next level, on which each client signs on again.
+    pub(in crate::world) fn reconnecting_clients(&mut self) -> KeptLevel {
+        for slot in self.server.clients.iter_mut() {
+            match slot.lifecycle_mut() {
+                Lifecycle::QuakeWorld(client) => client.connection.reconnect(),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => {}
+            }
+        }
+        KeptLevel::QuakeWorld(Some(Box::new(KeptClients {
+            slots: self.server.clients.kept(),
+            local_userinfo: self.local_userinfo.clone(),
+        })))
     }
 
     /// The clients the last level kept, in their slots (QW-22.4), each active one marked so

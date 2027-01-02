@@ -52,8 +52,7 @@ standard build compiles it. A row whose function is `PF_Fixme` is a builtin that
   FTE writes outside its table for a number that is not 0 to 1023. Ours passes over the pair.
 
 A builtin of FTE's that this project does not have yet ends the program with an error that names it. Phase 9 brings
-them, a kind at a time. Until then `ex_localsound`, `ex_finaleFinished`, `ex_CheckPlayerEXFlags` and
-`ex_walkpathtogoal` do what QuakeSpasm's do (RRE-4).
+them, a kind at a time.
 
 ## FTEBI-2 The engine around them
 
@@ -1144,11 +1143,19 @@ A level has a list of its models, one of its sounds, and one of its effects. A m
   gives a start spot. When its `serverflags` has 16 or 32, a `*` before the map's name says that no level is kept.
 - **FTEBI-33.9** The command `changelevel` takes the map's name apart, in order:
   - Without a second word, what follows a `$` in the name is the start spot.
-  - The name `.` is the map that is played now. Its start spot stays as it is when the command gives none, or gives `.`.
+  - The name `.` starts the map that is played now again, as the command `restart` does (FTEBI-50.5). The start spot
+    stays as it is when the command gives none, or gives `.`.
   - A `*` at the start is not a part of the name.
 - **FTEBI-33.10** Hexen II's games keep the level that the players leave when there is a start spot and no `*`. FTE also
   keeps such levels in games of Quake's and QuakeWorld's. Ours starts those levels again. FTE's own saved games, in
   which it keeps them, are a part of phase 10 (P10-08).
+- **FTEBI-33.11** The program's own bots go on to the next level. They enter once it has started, before the players:
+  `ClientConnect` runs for each and then `PutClientInServer`, with the parms that the bot has carried. `ClientReEnter`
+  does not run for a bot.
+- **FTEBI-33.12** In a game of QuakeWorld's the engine moves the program's bots by the rules that players move by. A bot
+  moves once at least 1/77 of a second has passed since its last move, for the time since then and for at most 0.25
+  seconds. It looks along its `v_angle`, goes as its field `movement` says, and presses the buttons of `button0` and
+  `button2`.
 
 ## FTEBI-34 Info strings
 
@@ -1207,6 +1214,7 @@ The server has an info string, a local one that no client reads, and one for eac
   the last one of them.
 - **FTEBI-34.13** The commands `name` and `color` of a client of a NetQuake or Hexen II program set the keys `name`,
   `topcolor`, `bottomcolor` and `team`. A client that comes from the last level has the info string that it had there.
+  The command `setinfo` sets any key. None of the three takes a key or a value with a `\`.
 - **FTEBI-34.14** Some of the server's settings are keys of its info string too, and the clients are told when one is
   set. They are the rules of the game, such as `deathmatch`, `skill` and `teamplay`, and also `hostname`, `sv_progs`,
   `minpitch`, `maxpitch` and the settings of a player's moves that start with `pm_`.
@@ -1214,7 +1222,8 @@ The server has an info string, a local one that no client reads, and one for eac
 ## FTEBI-35 The server's work
 
 **Source:** `server/pr_cmds.c`, `PF_logfrag`, `PF_setpause`, `PF_resourcestatus`, `PF_SendPacket`, `PF_clusterevent`,
-`PF_clustertransfer`, `PR_GameCodePausedTic`, `PR_ShouldTogglePause`; `server/sv_main.c`, `SV_PauseChanged`.
+`PF_clustertransfer`, `PF_finaleFinished_qex`, `PF_walkpathtogoal_qex`, `PR_GameCodePausedTic`,
+`PR_ShouldTogglePause`; `server/sv_main.c`, `SV_PauseChanged`.
 
 - **FTEBI-35.1** `logfrag` writes a line to the frag log for a kill of one client by another. `fraglog_details` is a set
   of bits that says what the line has:
@@ -1236,6 +1245,9 @@ The server has an info string, a local one that no client reads, and one for eac
 - **FTEBI-35.7** The server keeps the lines of the frag log in two buffers of 1450 bytes. It empties the other one and
   goes on there when a line does not fit, or when ten minutes have passed. The console then says "beginning fraglog
   sequence" and the number.
+- **FTEBI-35.8** `ex_finaleFinished` gives 1 while any client holds the attack button, and 0 otherwise.
+- **FTEBI-35.9** `ex_walkpathtogoal` gives 0 and moves nothing, as on a map without a path. A program then walks by
+  `movetogoal`.
 
 ## FTEBI-36 What the engine has
 
@@ -1381,13 +1393,16 @@ FTE keeps those in a tree that stops a mover of any size.
   globals have them.
 - **FTEBI-50.3** When a level ends, the globals first take the values that the client came with. Then `SetChangeParms`
   runs with `self` as the player, and the client takes the values that it leaves. A program without that function
-  changes nothing.
+  changes nothing. A client that is not in the game yet goes on with what it came with, and the function does not run.
 - **FTEBI-50.4** A program with the function `ClientReEnter` keeps the player itself. The player's fields are kept when
   the level ends. On the next level these things happen, in order, in place of `ClientConnect` and `PutClientInServer`:
   - The player's fields take the kept values.
   - The field `stats_restored` becomes 1.
   - The `parm` globals take the client's values.
   - `ClientReEnter` runs. Its parameter is the time of the new level less the time at which the last one ended.
+- **FTEBI-50.5** `restart` keeps every client as it is, with its number, its info string and the parms that it came to
+  the level with. `SetChangeParms` does not run. After `changelevel . .` a program with `ClientReEnter` has each player
+  back with the fields that it had at that moment.
 
 ## FTEBI-51 Settings and translated texts in globals
 

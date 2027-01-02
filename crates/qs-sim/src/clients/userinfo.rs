@@ -7,7 +7,7 @@
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_send.c, SV_UpdateToReliableMessages
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_ccmds.c, SV_GetClientForString
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_user.c, SVNQ_NQInfo_f, SVNQ_NQColour_f
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/common.c, InfoBuf_IsLarge, deleetstring
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/common.c, deleetstring
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PRH2_SetPlayerClass
 
 //! What FTE's server itself reads of a client's info string: its name, its colours, its team and
@@ -15,7 +15,7 @@
 //! (FTENET-6.2).
 
 use qc_builtins::engine_state::StaticBuffer;
-use qc_builtins::info::{InfoChange, InfoTable};
+use qc_builtins::info::{InfoChange, InfoTable, is_large};
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::RunError;
@@ -27,8 +27,6 @@ use crate::messages::PRINT_HIGH;
 use crate::server::ServerCall;
 use crate::user_commands::{COLOR_MASK, COLOR_ROW, MAX_COLOR, atoi};
 
-/// A key or a value of this length is one that QuakeWorld's own messages do not carry.
-const LARGE: usize = 64;
 /// The most bytes that a name keeps, and the ones that `client->name` holds.
 const LONGEST_NAME: usize = 40;
 const CLIENT_NAME: usize = 31;
@@ -42,9 +40,9 @@ const NAME_SPAM_SECONDS: f64 = 5.0;
 const UNNAMED: &[u8] = b"unnamed";
 /// Hexen II's classes.
 const CLASSES: core::ops::RangeInclusive<i32> = 1..=5;
-/// The bottom colours whose teams FTE calls by their colour.
+/// The bottom colour whose team FTE calls by its colour. It has a name for 14 too, which no
+/// command gives.
 const RED: i32 = 4;
-const BLUE: i32 = 14;
 /// The colours of a player that are numbers of Quake's, and the bits of one that is not.
 const QUAKE_COLORS: i32 = 16;
 const RGB: i32 = 0x00ff_ffff;
@@ -74,13 +72,6 @@ impl NameChanges {
             }
         }
     }
-}
-
-/// `InfoBuf_IsLarge`: whether QuakeWorld's own messages cannot carry it.
-pub(crate) fn is_large(part: &[u8]) -> bool {
-    let is_unsafe =
-        |byte: &u8| matches!(byte, 0 | 255 | b'\\' | b'"' | b'\n' | b'\r' | b'$' | b';');
-    part.len() >= LARGE || part.iter().any(is_unsafe)
 }
 
 /// `deleetstring`: a name without what makes one look like another.
@@ -186,15 +177,18 @@ impl ServerCall<'_, '_, '_> {
         let Some(slot) = self.server.clients.get_mut(id) else {
             return Ok(());
         };
-        slot.colors = colors;
+        let had = core::mem::replace(&mut slot.colors, colors);
         match slot.lifecycle_mut() {
             Lifecycle::QuakeWorld(client) if !level.is_empty() => {
                 client.message_level = atoi(&level);
             }
             Lifecycle::QuakeWorld(_) | Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => {}
         }
-        let colors = Slot::from_f32(int_to_float(colors));
-        self.set_progs_field(id.edict(), "clientcolors", colors);
+        // What the program has put in the field stays as long as the colours do.
+        if colors != had {
+            let colors = Slot::from_f32(int_to_float(colors));
+            self.set_progs_field(id.edict(), "clientcolors", colors);
+        }
         Ok(())
     }
 
@@ -319,9 +313,9 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `SV_GetClientForString`: the clients that a name, a number or `*` names, in order.
-    pub(super) fn clients_named(&self, name: &[u8]) -> Vec<ClientId> {
+    pub(crate) fn clients_named(&self, name: &[u8]) -> Vec<ClientId> {
         let slots = self.server.clients.iter();
-        let there = slots.filter(|(_, slot)| slot.is_in_use());
+        let there = slots.filter(|(_, slot)| slot.is_active());
         if name == b"*" {
             return there.map(|(id, _)| id).collect();
         }
@@ -352,7 +346,7 @@ impl ServerCall<'_, '_, '_> {
         parms: &ConnectParms,
     ) -> Result<(), RunError> {
         let kept = match parms {
-            ConnectParms::Carried(carried) => carried.userid,
+            ConnectParms::Carried(carried) => carried.stayed.map(|stayed| stayed.userid),
             ConnectParms::New | ConnectParms::Saved => None,
         };
         let userid = kept.unwrap_or_else(|| self.next_userid());
@@ -368,14 +362,18 @@ impl ServerCall<'_, '_, '_> {
         self.read_userinfo(id, Tell::NoOne)
     }
 
+    /// `SV_SetInfo_f`: a client sets a key of its own.
+    pub(crate) fn take_key(&mut self, id: ClientId, key: &[u8], value: &[u8]) -> InfoChange {
+        if [key, value].iter().any(|part| part.contains(&b'\\')) {
+            return InfoChange::Same;
+        }
+        self.set_info(InfoTable::User(id.info_slot()), key, value)
+    }
+
     /// The command `name` of a client of NetQuake's, which sets a key as QuakeWorld's `setinfo`
     /// does.
     pub(crate) fn take_name(&mut self, id: ClientId, name: &[u8]) -> Result<(), RunError> {
-        // `SV_SetInfo_f` takes no value with one.
-        if name.contains(&b'\\') {
-            return Ok(());
-        }
-        match self.set_info(InfoTable::User(id.info_slot()), b"name", name) {
+        match self.take_key(id, b"name", name) {
             InfoChange::Changed => self.read_userinfo(id, Tell::Everyone),
             InfoChange::Same => Ok(()),
         }
@@ -398,10 +396,10 @@ impl ServerCall<'_, '_, '_> {
         }
         self.set_info(table, b"topcolor", &color_text(top, top));
         self.set_info(table, b"bottomcolor", &color_text(bottom, top));
-        let team = match bottom {
-            RED => "red".to_owned(),
-            BLUE => "blue".to_owned(),
-            _ => format!("t{team}"),
+        let team = if bottom == RED {
+            "red".to_owned()
+        } else {
+            format!("t{team}")
         };
         self.set_info(table, b"team", team.as_bytes());
         self.read_userinfo(id, Tell::Everyone)
@@ -488,3 +486,6 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

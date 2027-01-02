@@ -215,10 +215,15 @@ impl World {
         let parms = if self.server.loaded {
             ConnectParms::Saved
         } else {
-            match self.carried.as_ref().and_then(|c| c.of_client(id)) {
-                Some(carried) => ConnectParms::Carried(carried.clone()),
-                None => ConnectParms::New,
-            }
+            let is_ftes = self.profile().starts_as_fte();
+            let carried = self.carried.as_mut().and_then(|c| c.slot_mut(id));
+            // FTE's slot is its client's alone: the next one in it starts anew.
+            let carried = if is_ftes {
+                carried.and_then(Option::take)
+            } else {
+                carried.and_then(|parms| parms.clone())
+            };
+            carried.map_or(ConnectParms::New, ConnectParms::Carried)
         };
         let mut call = self.call(progs);
         // NET-2.1: a host that did not settle the world has its baselines made now.

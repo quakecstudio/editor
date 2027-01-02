@@ -10,13 +10,13 @@
 //! client's (FTEBI-34.10), and of the eyes that they look through (FTENET-6.2).
 
 use qc_builtins::fte::{Escapes, quoted};
-use qc_builtins::info::InfoTable;
+use qc_builtins::info::{InfoTable, is_large};
 use qc_progs::Game;
 use qc_vm::RunError;
 
 use super::Delivery;
 use super::waiting::Subject;
-use crate::clients::{ClientId, is_large};
+use crate::clients::ClientId;
 use crate::protocol::quakeworld::{SVC_SERVERINFO, SVC_SETINFO};
 use crate::protocol::{SVC_SETVIEW, SVC_STUFFTEXT, SVC_UPDATECOLORS, SVC_UPDATENAME};
 use crate::server::ServerCall;

@@ -5,12 +5,15 @@
 
 use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 use qc_types::Slot;
+use qs_bsp::BspVersion;
 
+use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::{P, Running, compile_for_fteqw, ledge, player_from, quake_on, running_from};
+use crate::fixtures::MapSpec;
 use crate::world::quakeworld::tests::{
     checked_models, first, quake_world_progs_with, second, settled_with, sign_on,
 };
-use crate::{LoadOptions, SaveGame};
+use crate::{LoadOptions, SaveGame, Signon};
 
 fn options() -> LoadOptions {
     LoadOptions {
@@ -149,6 +152,53 @@ fn a_program_without_put_client_in_server_has_a_player() {
     assert_eq!(run.world.vector(P, "mins"), [-16.0, -16.0, -24.0]);
     assert_eq!(run.world.vector(P, "maxs"), [16.0, 16.0, 32.0]);
     assert_eq!(run.world.vector(P, "view_ofs"), [0.0, 0.0, 22.0]);
+}
+
+// spec FTEBI-21.58: its size is the one that the map has a hull for
+#[test]
+fn a_player_has_the_size_of_the_maps_hull() {
+    let map = MapSpec {
+        version: BspVersion::Valve,
+        ..ledge()
+    };
+    let mut run = running_from(&map, compile_for_fteqw(""), "", Vec::new(), options());
+    run.set_raw_global("PutClientInServer", 0);
+    run.connect();
+    assert_eq!(run.world.vector(P, "mins"), [-16.0, -16.0, -36.0]);
+    assert_eq!(run.world.vector(P, "maxs"), [16.0, 16.0, 36.0]);
+}
+
+// spec FTEBI-21.58: the team of a Quake player is its bottom colour
+#[test]
+fn a_player_is_in_the_team_of_its_color() {
+    let options = LoadOptions {
+        settings: vec![("_cl_color".to_owned(), "35".to_owned())],
+        ..options()
+    };
+    let progs = program("self.ammo_cells = self.team;", "");
+    let run = player_from(&ledge(), progs, options);
+    assert_eq!(has(&run, ["ammo_cells"]), [3.0]);
+}
+
+// spec FTEBI-21.58: the program of a Hexen II game finds the class that its player has chosen
+#[test]
+fn a_hexen_2_player_enters_with_its_class() {
+    let options = LoadOptions {
+        profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+        ..LoadOptions::default()
+    };
+    let source = "void() ClientConnect = { self.max_health = self.playerclass; };\n";
+    let mut run = hexen2_with(&hexen2_ledge(), source, "", Vec::new(), options);
+    let progs = run.progs.clone();
+    let progs = Progs::read_with(&progs, ReadOptions::UNCHECKED).unwrap();
+    for stage in [Signon::Connect, Signon::Prespawn, Signon::Spawn] {
+        run.world.signon(&progs, first(), stage).unwrap();
+        if stage == Signon::Connect {
+            run.world
+                .with_call(&progs, |call| call.take_class(first(), 2.0));
+        }
+    }
+    assert_eq!(has(&run, ["max_health"]), [2.0]);
 }
 
 // spec FTEBI-21.58: the program is told that a saved game has been loaded, in place of the player

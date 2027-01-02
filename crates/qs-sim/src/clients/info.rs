@@ -20,8 +20,6 @@ use crate::server::ServerCall;
 use crate::spawn::c_atof;
 use crate::user_commands::{COLOR_MASK, COLOR_SHIFT, atoi};
 
-/// `sizeof(value[0])` of `InfoBuf_ValueForKey`, less the end of the text.
-const LONGEST_VALUE: usize = 1023;
 const NO_DOWNLOAD: &[u8] = b"-1";
 /// The keys of FTE's that no server of ours has a value for: its bans, its certificates and its
 /// ranks.
@@ -64,13 +62,6 @@ pub(crate) enum Tell {
 struct Place {
     address: i32,
     size: i32,
-}
-
-/// Text up to its end, as C has it.
-fn c_text(mut value: Vec<u8>) -> Vec<u8> {
-    let end = value.iter().position(|byte| *byte == 0);
-    value.truncate(end.unwrap_or(value.len()).min(LONGEST_VALUE));
-    value
 }
 
 impl ServerCall<'_, '_, '_> {
@@ -356,7 +347,8 @@ impl ServerCall<'_, '_, '_> {
 
     /// `InfoBuf_ValueForKey`.
     pub(crate) fn info_text(&self, table: InfoTable, key: &[u8]) -> Vec<u8> {
-        c_text(self.info_blob(table, key).unwrap_or_default())
+        let cvars = &self.server.builtins.engine().cvars;
+        cvars.info().text_for_key(table, key)
     }
 
     /// Sets a key. The clients are told of a change after the frame, when they may know it

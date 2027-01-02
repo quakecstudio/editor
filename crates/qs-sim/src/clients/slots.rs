@@ -4,24 +4,29 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PF_checkclient_Internal, PF_dropclient, PF_spawnclient, PF_clienttype, PF_aim, PF_setspawnparms, PF_changelevel
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_init.c, SV_SpawnServer
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_phys.c, SV_Physics
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_main.c, SV_ExtractFromUserinfo, SV_DropClient
 
 //! The builtins of FTE's about the client slots, and which level the clients go to next
 //! (FTEBI-33).
 
 use qc_builtins::fte::{Escapes, FteError, Function, quoted};
+use qc_builtins::info::InfoTable;
 use qc_progs::Game;
+use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_int, float_to_int, int_to_float};
 use qs_units::Vec3;
 
 use super::connection::NetAdr;
 use super::{
-    ClientId, ClientSlot, Connection, Hexen2Client, Lifecycle, QuakeFlags, QuakeWorldClient, Role,
-    SlotKind,
+    ClientId, ClientParms, ClientSlot, Connection, Hexen2Client, Lifecycle, QuakeFlags,
+    QuakeWorldClient, Role, SlotKind, Tell,
 };
 use crate::builtins::{PARM0, PARM1};
 use crate::messages::{BIT_MASK, BYTE_SHIFT, Vis};
+use crate::pmove::MoveCmd;
 use crate::server::ServerCall;
 use crate::settings::Setting;
 use crate::spawn::c_atof;
@@ -38,6 +43,15 @@ const BOT: f32 = 2.0;
 const NOT_A_CLIENT: f32 = 3.0;
 /// `MAX_QPATH`.
 const NAME: usize = 128;
+const MS_PER_SECOND: f64 = 1000.0;
+/// How many milliseconds one move of a bot lasts.
+const SHORTEST_MOVE: f64 = 1000.0 / 77.0;
+const LONGEST_MOVE: f64 = 250.0;
+/// An angle as a message has it: how many steps a degree has as FTE counts them for a bot, and how
+/// many degrees a step is.
+const ANGLE_STEPS: f32 = 65535.0 / 360.0;
+const ANGLE_STEP: f32 = 360.0 / 65536.0;
+const ANGLE_MASK: i32 = 0xffff;
 /// `SFL_NEW_UNIT` and `SFL_NEW_EPISODE` of `serverflags`: Hexen II keeps no level it has left.
 const FORGETS_LEVELS: i32 = 16 | 32;
 
@@ -135,19 +149,24 @@ impl ServerCall<'_, '_, '_> {
         let Some(id) = self.server.clients.max().ids().find(is_free) else {
             return self.set_return_entity(0);
         };
-        self.bring_in_bot(id);
+        let userid = self.next_userid();
+        self.seat_bot(id, userid, ClientParms::default());
+        // No function of the program's is told of it.
+        self.set_up_fte_client(id, 0);
+        if let Some(slot) = self.server.clients.get_mut(id) {
+            slot.enter_game();
+        }
         self.set_return_entity(id.edict())
     }
 
-    /// A client of the program's own, which is in the game at once: no function of the program's is
-    /// told of it.
-    fn bring_in_bot(&mut self, id: ClientId) {
+    /// Puts a client of the program's own in slot `id`, with the number `userid` and `parms`.
+    fn seat_bot(&mut self, id: ClientId, userid: i32, parms: ClientParms) {
         let game = self.game();
-        let userid = self.next_userid();
         let realtime = self.server.quakeworld.realtime;
+        let maxspeed = self.setting(Setting::MaxSpeed);
         let flags = QuakeFlags {
             active: true,
-            spawned: true,
+            spawned: false,
         };
         let lifecycle = match game {
             Game::Quake => Lifecycle::Quake(flags),
@@ -155,21 +174,20 @@ impl ServerCall<'_, '_, '_> {
                 flags,
                 ..Hexen2Client::default()
             })),
-            Game::QuakeWorld => {
-                let mut connection = Connection::connect(NetAdr::default(), 0, realtime);
-                connection.begin();
-                Lifecycle::QuakeWorld(Box::new(QuakeWorldClient {
-                    connection,
-                    userid,
-                    connection_started: realtime,
-                    ..QuakeWorldClient::default()
-                }))
-            }
+            Game::QuakeWorld => Lifecycle::QuakeWorld(Box::new(QuakeWorldClient {
+                connection: Connection::connect(NetAdr::default(), 0, realtime),
+                userid,
+                connection_started: realtime,
+                entgravity: 1.0,
+                maxspeed,
+                ..QuakeWorldClient::default()
+            })),
         };
         if let Some(slot) = self.server.clients.get_mut(id) {
             *slot = ClientSlot {
                 lifecycle,
                 kind: SlotKind::Bot,
+                spawn_parms: parms,
                 ..ClientSlot::default()
             };
             slot.fte.userid = userid;
@@ -179,7 +197,92 @@ impl ServerCall<'_, '_, '_> {
         if let Some(active) = engine.clients_active.get_mut(id.slot()) {
             *active = true;
         }
-        self.set_up_fte_client(id, 0);
+    }
+
+    /// The end of `SV_SpawnServer`: the program's bots go on to the level that has started. Each
+    /// enters as a player does (FTEBI-33.11). `carried` are those of a server that has emptied its
+    /// slots.
+    pub(crate) fn rejoin_bots(
+        &mut self,
+        carried: impl IntoIterator<Item = (ClientId, ClientParms)>,
+    ) -> Result<(), RunError> {
+        for (id, parms) in carried {
+            let userid = parms.stayed.map_or(0, |stayed| stayed.userid);
+            self.seat_bot(id, userid, parms);
+        }
+        for id in self.server.clients.max().ids() {
+            let slot = self.server.clients.get(id);
+            let waits = slot.is_some_and(|slot| {
+                slot.kind == SlotKind::Bot && slot.is_active() && !slot.is_spawned()
+            });
+            if waits {
+                self.rejoin_bot(id)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn rejoin_bot(&mut self, id: ClientId) -> Result<(), RunError> {
+        let n = id.edict();
+        self.read_userinfo(id, Tell::Everyone)?;
+        let Some(slot) = self.server.clients.get(id) else {
+            return Ok(());
+        };
+        let (name, colors, parms) = (slot.name.clone(), slot.colors, slot.spawn_parms.clone());
+        self.give_parms(&parms);
+        let name = self.server.builtins.engine_mut().strings.make(name);
+        self.set_up_fte_client(id, name);
+        self.set_progs_field(n, "clientcolors", Slot::from_f32(int_to_float(colors)));
+        for entry in ["ClientConnect", "PutClientInServer"] {
+            let function = self.global(entry).as_i32();
+            if function != 0 {
+                self.enter_with(id, function, 0.0)?;
+            }
+        }
+        if let Some(slot) = self.server.clients.get_mut(id) {
+            slot.enter_game();
+            if let Some(link) = slot.link_mut() {
+                link.sendinfo = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// The part of `SV_Physics` that moves a bot of a QuakeWorld program's as the program's fields
+    /// say, once it has waited long enough (FTEBI-33.12).
+    pub(crate) fn move_bot(&mut self, id: ClientId, frametime: f64) -> Result<(), RunError> {
+        let Some(slot) = self.server.clients.get_mut(id) else {
+            return Ok(());
+        };
+        slot.fte.unmoved += frametime * MS_PER_SECOND;
+        if slot.fte.unmoved < SHORTEST_MOVE {
+            return Ok(());
+        }
+        let msec = u8::try_from(double_to_int(slot.fte.unmoved.min(LONGEST_MOVE))).unwrap_or(0);
+        slot.fte.unmoved = (slot.fte.unmoved - f64::from(msec)).min(LONGEST_MOVE);
+        let n = id.edict();
+        let angle = |angle: f32| {
+            let steps = float_to_int(angle * ANGLE_STEPS) & ANGLE_MASK;
+            int_to_float(steps) * ANGLE_STEP
+        };
+        let speed = |speed: f32| {
+            let speed = float_to_int(speed).clamp(i16::MIN.into(), i16::MAX.into());
+            i16::try_from(speed).unwrap_or(0)
+        };
+        let mut buttons = 0;
+        for (button, bit) in [("button0", 1), ("button2", 2)] {
+            if self.float(n, button) != 0.0 {
+                buttons |= bit;
+            }
+        }
+        let cmd = MoveCmd {
+            msec,
+            angles: <[f32; 3]>::from(self.vector(n, "v_angle")).map(angle),
+            moves: <[f32; 3]>::from(self.progs_vector(n, "movement")).map(speed),
+            buttons,
+            impulse: 0,
+        };
+        self.client_move(id, [cmd, cmd, cmd], 0)
     }
 
     /// `PF_clienttype` (FTEBI-33.6).
@@ -247,7 +350,7 @@ impl ServerCall<'_, '_, '_> {
         let Some(id) = self.client_of(n).filter(|_| !is_last) else {
             return widest;
         };
-        let wants = |key: &[u8]| self.userinfo(id.info_slot()).value_for_key(key);
+        let wants = |key: &[u8]| self.info_text(InfoTable::User(id.info_slot()), key);
         if atoi(&wants(b"noaim")) > 0 {
             return NO_AIM;
         }

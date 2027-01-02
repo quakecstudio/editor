@@ -16,7 +16,7 @@ use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::double_to_float;
 
-use super::ClientId;
+use super::{ClientId, SlotKind};
 use crate::server::ServerCall;
 
 /// `NUM_SPAWN_PARMS` (`WinQuake/server.h`): `parm1` to `parm16`.
@@ -37,15 +37,23 @@ pub(crate) struct ClientParms {
     values: Vec<Slot>,
     /// `spawn_parmstring`: the text of the global `parm_string`.
     text: Vec<u8>,
-    /// `userid`: the client's number, which it keeps as long as it is there.
-    pub(super) userid: Option<i32>,
+    /// What stays of the client itself under FTE, which keeps its clients over a change of level.
+    pub(crate) stayed: Option<Stayed>,
     /// `spawninfo`: the player that the client left the last level with.
-    pub(super) player: Option<LeftPlayer>,
+    pub(crate) player: Option<LeftPlayer>,
+}
+
+/// A client of FTE's that goes on to the next level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stayed {
+    /// `userid`, its number.
+    pub(super) userid: i32,
+    pub(crate) kind: SlotKind,
 }
 
 /// A player's entity as it left a level (FTEBI-50.4).
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct LeftPlayer {
+pub(crate) struct LeftPlayer {
     /// The entity's fields, as `generateentitydata` writes them.
     pub(super) text: Vec<u8>,
     /// `spawninfotime`: the level's time then.
@@ -144,7 +152,8 @@ impl ServerCall<'_, '_, '_> {
         let Some(slot) = self.server.clients.get(id) else {
             return Ok(ClientParms::default());
         };
-        let (came_with, userid) = (slot.spawn_parms.clone(), slot.userid());
+        let came_with = slot.spawn_parms.clone();
+        let stayed = slot.stayed();
         let change = self.global("SetChangeParms").as_i32();
         let value = Slot::from_i32(self.value_of(id.edict()));
         let parms = if self.is_ftes() {
@@ -153,7 +162,7 @@ impl ServerCall<'_, '_, '_> {
             self.run_if_there(change)?;
             ClientParms {
                 player: self.leaving_player(id),
-                userid: Some(userid),
+                stayed: Some(stayed),
                 ..self.parms_of_program()
             }
         } else {
@@ -183,7 +192,7 @@ impl ServerCall<'_, '_, '_> {
 
     /// `client->spawninfo`: the player that client `id` leaves the level with, for a program that
     /// has `ClientReEnter` (FTEBI-50.4). The hub of a Hexen II game keeps its players itself.
-    fn leaving_player(&mut self, id: ClientId) -> Option<LeftPlayer> {
+    pub(crate) fn leaving_player(&mut self, id: ClientId) -> Option<LeftPlayer> {
         match self.game() {
             Game::Quake | Game::QuakeWorld => {}
             Game::Hexen2 => return None,

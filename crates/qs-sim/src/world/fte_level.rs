@@ -20,6 +20,7 @@ use qs_bytes::crc::crc_block;
 use super::World;
 use super::load::GameRules;
 use super::spawner::{SpawnWatch, Spawner};
+use crate::clients::{ClientParms, SlotKind};
 use crate::spawn::{Deathmatch, Hexen2Play, Inhibit, PlayerClass, SpawnHost};
 
 /// The skill below which a level is easy.
@@ -152,8 +153,8 @@ impl World {
     }
 
     /// The level has started: the console says so, and the program learns where its players come
-    /// in (FTEBI-49.9).
-    pub(super) fn fte_level_started(&mut self, progs: &Progs<'_>) {
+    /// in (FTEBI-49.9). Its bots follow (FTEBI-33.11).
+    pub(super) fn fte_level_started(&mut self, progs: &Progs<'_>) -> Result<(), RunError> {
         if self.server.clients.max().get() != 1 {
             self.print("Server spawned.\n");
         }
@@ -162,5 +163,23 @@ impl World {
             self.call(progs)
                 .set_named_global("startspot", [Slot::from_i32(spot)]);
         }
+        let ids = self.maxplayers().ids();
+        let bots: Vec<_> = ids
+            .filter_map(|id| {
+                let carried = self.carried.as_mut()?;
+                let is_bot = |parms: &mut ClientParms| {
+                    parms
+                        .stayed
+                        .is_some_and(|stayed| stayed.kind == SlotKind::Bot)
+                };
+                Some((id, carried.slot_mut(id)?.take_if(is_bot)?))
+            })
+            .collect();
+        // A server of QuakeWorld's has its clients in their slots already.
+        let bots = match self.game() {
+            Game::Quake | Game::Hexen2 => bots,
+            Game::QuakeWorld => Vec::new(),
+        };
+        self.call(progs).rejoin_bots(bots)
     }
 }

@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/common.c, Info_ValueForKey, Info_RemoveKey, Info_SetValueForStarKey, Info_SetValueForKey
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/common.c, InfoBuf_IsLarge, InfoBuf_ValueForKey, InfoBuf_BlobForKey, InfoBuf_SetStarBlobKey
 
 //! QuakeWorld's info strings (QW-9.1 to QW-9.4): the `\key\value` text the server keeps for
 //! itself, `svs.info`, for the game, `localinfo`, and for each client, its `userinfo`, which
 //! `infokey` reads.
 
 use std::collections::{BTreeMap, BTreeSet};
+
+use qc_progs::GameProfile;
 
 use crate::userinfo::ClientSlot;
 
@@ -31,6 +35,37 @@ const ASCII_MASK: u8 = 127;
 const FIRST_PRINTABLE: u8 = 32;
 /// The bytes up to this one are dropped from a new pair, `if (c > 13)`.
 const LAST_DROPPED: u8 = 13;
+/// A key or a value of this length is one that QuakeWorld's own messages do not carry.
+const LARGE: usize = 64;
+/// `sizeof(value[0])` of `InfoBuf_ValueForKey`, less the end of the text.
+const LONGEST_TEXT: usize = 1023;
+
+/// `InfoBuf_IsLarge`: whether QuakeWorld's own messages cannot carry it.
+#[must_use]
+pub fn is_large(part: &[u8]) -> bool {
+    let is_unsafe =
+        |byte: &u8| matches!(byte, 0 | 255 | b'\\' | b'"' | b'\n' | b'\r' | b'$' | b';');
+    part.len() >= LARGE || part.iter().any(is_unsafe)
+}
+
+/// What a server lets a key and its value be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Limits {
+    /// What id's info string can hold.
+    Ids,
+    /// Any bytes, and as many of them as there are, as FTEQW's may be (FTEBI-34.2).
+    Nothing,
+}
+
+impl Limits {
+    const fn of(profile: GameProfile) -> Self {
+        if profile.starts_as_fte() {
+            Self::Nothing
+        } else {
+            Self::Ids
+        }
+    }
+}
 
 /// Whether a new pair keeps bytes above 127, the server's `sv_highchars` (QW-9.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,6 +346,14 @@ impl InfoString {
         Ok(())
     }
 
+    /// The pair of `key` and `value` at the end of the text, as it is.
+    fn add(&mut self, key: &[u8], value: &[u8]) {
+        for part in [key, value] {
+            self.text.push(SEPARATOR);
+            self.text.extend_from_slice(part);
+        }
+    }
+
     /// `Info_SetValueForKey` (QW-9.3): [`InfoString::set_value_for_star_key`] for a key that
     /// does not start with `*`.
     ///
@@ -391,6 +434,7 @@ pub const INFO_VALUE_BUFFERS: usize = 4;
 /// change keeps them, as id's are server statics.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuakeWorldInfo {
+    limits: Limits,
     server: InfoString,
     local: InfoString,
     users: BTreeMap<ClientSlot, InfoString>,
@@ -400,7 +444,7 @@ pub struct QuakeWorldInfo {
     value_index: usize,
     /// `value[4][512]`'s text.
     buffers: [Vec<u8>; INFO_VALUE_BUFFERS],
-    /// The values that a program set under FTEQW and that an info string cannot hold
+    /// The values under FTEQW that QuakeWorld's messages cannot carry. No info string has them
     /// (FTEBI-34.2).
     blobs: BTreeMap<(InfoTable, Vec<u8>), Vec<u8>>,
     /// The keys with another value since [`QuakeWorldInfo::take_changes`] was last called, which
@@ -411,6 +455,7 @@ pub struct QuakeWorldInfo {
 impl Default for QuakeWorldInfo {
     fn default() -> Self {
         Self {
+            limits: Limits::Ids,
             server: InfoString::new(MAX_SERVERINFO_STRING),
             local: InfoString::new(MAX_LOCALINFO_STRING),
             users: BTreeMap::new(),
@@ -425,6 +470,15 @@ impl Default for QuakeWorldInfo {
 }
 
 impl QuakeWorldInfo {
+    /// The empty info strings of a server of `profile`.
+    #[must_use]
+    pub fn of(profile: GameProfile) -> Self {
+        Self {
+            limits: Limits::of(profile),
+            ..Self::default()
+        }
+    }
+
     /// The info string `table`; a client slot never connected has an empty one.
     #[must_use]
     pub fn table(&self, table: InfoTable) -> &InfoString {
@@ -465,6 +519,15 @@ impl QuakeWorldInfo {
             .or_else(|| self.table(table).scan(key).found.map(<[u8]>::to_vec))
     }
 
+    /// `InfoBuf_ValueForKey`: the value that FTEQW has for `key` as a text, up to its end.
+    #[must_use]
+    pub fn text_for_key(&self, table: InfoTable, key: &[u8]) -> Vec<u8> {
+        let mut text = self.blob_for_key(table, key).unwrap_or_default();
+        let end = text.iter().position(|byte| *byte == 0);
+        text.truncate(end.unwrap_or(text.len()).min(LONGEST_TEXT));
+        text
+    }
+
     /// The keys that have had another value since the last call. A string that was replaced whole
     /// counts for none.
     pub fn take_changes(&mut self) -> BTreeSet<(InfoTable, Vec<u8>)> {
@@ -479,11 +542,17 @@ impl QuakeWorldInfo {
         }
         self.blobs.remove(&(table, key.to_vec()));
         self.changes.insert((table, key.to_vec()));
-        let is_plain = key.iter().chain(value).all(|&byte| byte > LAST_DROPPED);
+        let is_plain = !is_large(key)
+            && !is_large(value)
+            && key.iter().chain(value).all(|&byte| byte > LAST_DROPPED);
         let info = self.table_mut(table);
-        let set = info.set_value_for_star_key(key, value, HighChars::Kept);
-        if !is_plain || set.is_err() {
-            info.remove_key(key);
+        info.remove_key(key);
+        if value.is_empty() {
+            return InfoChange::Changed;
+        }
+        if is_plain {
+            info.add(key, value);
+        } else {
             self.blobs.insert((table, key.to_vec()), value.to_vec());
         }
         InfoChange::Changed
@@ -505,9 +574,15 @@ impl QuakeWorldInfo {
     fn scan_into_buffer(&mut self, table: InfoTable, key: &[u8]) -> InfoValue {
         let buffer = self.value_index;
         let scan = self.table(table).scan(key);
-        let found = scan.found.map(<[u8]>::to_vec);
+        let found = match self.limits {
+            Limits::Ids => scan.found.map(<[u8]>::to_vec),
+            Limits::Nothing => {
+                let text = self.text_for_key(table, key);
+                (!text.is_empty()).then_some(text)
+            }
+        };
         let written = scan.written.map(<[u8]>::to_vec);
-        if let Some(written) = written
+        if let Some(written) = found.clone().or(written)
             && let Some(held) = self.buffers.get_mut(buffer)
         {
             *held = written;
@@ -533,7 +608,7 @@ impl QuakeWorldInfo {
     }
 
     /// `Info_SetValueForStarKey` on `table` (QW-9.3), whose own lookup of the old value takes a
-    /// buffer once the key and value pass their checks.
+    /// buffer once the key and value pass their checks. FTEQW's refuses nothing (FTEBI-34.2).
     ///
     /// # Errors
     ///
@@ -545,17 +620,19 @@ impl QuakeWorldInfo {
         value: &[u8],
         high: HighChars,
     ) -> Result<(), InfoRefusal> {
+        match self.limits {
+            Limits::Ids => {}
+            Limits::Nothing => {
+                let _change = self.set_blob_for_key(table, key, value);
+                return Ok(());
+            }
+        }
         InfoString::check(key, value)?;
         // `if (*(v = Info_ValueForKey(s, key)))`: the lookup takes a buffer.
         self.take_buffer();
         let _old = self.scan_into_buffer(table, key);
-        let before = self.blob_for_key(table, key);
-        self.blobs.remove(&(table, key.to_vec()));
-        let set = self
-            .table_mut(table)
-            .set_value_for_star_key(key, value, high);
-        self.note_change(table, key, before.as_deref());
-        set
+        self.table_mut(table)
+            .set_value_for_star_key(key, value, high)
     }
 
     /// `Info_SetValueForKey` on `table` (QW-9.3): a star key refused, any other set through
@@ -579,16 +656,11 @@ impl QuakeWorldInfo {
 
     /// `Info_RemoveKey` on `table` (QW-9.3), which looks nothing up.
     pub fn remove_key(&mut self, table: InfoTable, key: &[u8]) {
-        let before = self.blob_for_key(table, key);
-        self.blobs.remove(&(table, key.to_vec()));
-        self.table_mut(table).remove_key(key);
-        self.note_change(table, key, before.as_deref());
-    }
-
-    /// Notes that `key`, whose value was `before`, has another one, when it has.
-    fn note_change(&mut self, table: InfoTable, key: &[u8], before: Option<&[u8]>) {
-        if self.blob_for_key(table, key).as_deref() != before {
-            self.changes.insert((table, key.to_vec()));
+        match self.limits {
+            Limits::Ids => self.table_mut(table).remove_key(key),
+            Limits::Nothing => {
+                let _change = self.set_blob_for_key(table, key, b"");
+            }
         }
     }
 

@@ -449,22 +449,6 @@ pub fn next_line(text: &[u8]) -> (&[u8], &[u8]) {
 /// The words of a `changelevel` with a start spot.
 const MAP_AND_SPOT: usize = 3;
 
-/// Whether Hexen II keeps the level that the players leave.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Leaving {
-    Kept,
-    Forgotten,
-}
-
-/// The level that FTE's `changelevel` names.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct LevelName {
-    map: String,
-    /// Where the players start.
-    spot: Option<String>,
-    leaving: Leaving,
-}
-
 impl World {
     /// Hexen II's status bar command `name` (H2-23.8), or its `+crouch` and `-crouch`
     /// (H2-17.7), for a world of Hexen II's.
@@ -924,8 +908,7 @@ impl World {
                     && matches!(words.argv.len(), 2 | MAP_AND_SPOT) =>
             {
                 let spot = (words.argv.len() == MAP_AND_SPOT).then(|| arg(2));
-                let LevelName { map, spot, .. } = self.fte_level(&arg(1), spot);
-                return Flow::Host(HostCommand::Changelevel { map, spot });
+                return Flow::Host(self.fte_changelevel(&arg(1), spot));
             }
             "changelevel" if words.argv.len() == 2 => {
                 return Flow::Host(HostCommand::Changelevel {
@@ -1334,30 +1317,27 @@ impl World {
         }
     }
 
-    /// What FTE's `SV_Map_f` takes `map`, the word after `changelevel`, and the start spot `spot`
-    /// after it for (FTEBI-33.8).
-    fn fte_level(&self, map: &str, spot: Option<String>) -> LevelName {
+    /// What FTE's `SV_Map_f` does for `changelevel` with the word `map` and the start spot `spot`
+    /// after it (FTEBI-33.9, FTEBI-33.10).
+    fn fte_changelevel(&self, map: &str, spot: Option<String>) -> HostCommand {
         let (map, spot) = match (spot, map.split_once('$')) {
             (None, Some((map, spot))) => (map, Some(spot.to_owned())),
             (spot, _) => (map, spot),
         };
         if map == "." {
-            let kept = spot.filter(|spot| spot != ".");
-            return LevelName {
-                map: self.map().to_owned(),
-                spot: kept
-                    .or_else(|| Some(self.startspot().to_owned()).filter(|spot| !spot.is_empty())),
-                leaving: Leaving::Kept,
-            };
+            return HostCommand::Restart(match spot {
+                None => RestartFrom::Map,
+                Some(spot) if spot == "." => RestartFrom::Players,
+                Some(spot) => RestartFrom::Spot(spot),
+            });
         }
-        let (map, leaving) = match map.strip_prefix('*') {
-            Some(map) => (map, Leaving::Forgotten),
-            None => (map, Leaving::Kept),
+        let (map, is_left) = match map.strip_prefix('*') {
+            Some(map) => (map.to_owned(), true),
+            None => (map.to_owned(), false),
         };
-        LevelName {
-            map: map.to_owned(),
-            spot,
-            leaving,
+        match self.game() {
+            Game::Hexen2 if spot.is_some() && !is_left => HostCommand::Changelevel2 { map, spot },
+            Game::Hexen2 | Game::Quake | Game::QuakeWorld => HostCommand::Changelevel { map, spot },
         }
     }
 
@@ -1402,11 +1382,7 @@ impl World {
                 Flow::Next
             }
             (_, Some(map)) if self.profile().starts_as_fte() => {
-                let LevelName { map, spot, leaving } = self.fte_level(&map, word(2));
-                Flow::Host(match leaving {
-                    Leaving::Kept if spot.is_some() => HostCommand::Changelevel2 { map, spot },
-                    Leaving::Kept | Leaving::Forgotten => HostCommand::Changelevel { map, spot },
-                })
+                Flow::Host(self.fte_changelevel(&map, word(2)))
             }
             (_, Some(map)) => Flow::Host(HostCommand::Changelevel { map, spot: word(2) }),
             (_, None) => {

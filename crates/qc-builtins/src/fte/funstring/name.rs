@@ -154,7 +154,7 @@ impl Writer {
         } else {
             if changed & (RICH | FOREGROUND | BACKGROUND | HAS_BACKGROUND) != 0 {
                 if changed & RICH != 0 {
-                    changed = (changed & !RICH_COLOUR) | WHITE;
+                    changed &= !RICH_COLOUR;
                 }
                 let quake3 = digit(flags, FOREGROUND_SHIFT, QUAKE3_DIGITS);
                 if changed & (BACKGROUND | HAS_BACKGROUND) == 0 && quake3 != 0 {

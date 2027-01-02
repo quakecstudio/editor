@@ -7,6 +7,7 @@
 
 //! How FTE's server brings a client into the game (FTEBI-21.57, FTEBI-21.58).
 
+use qc_builtins::info::InfoTable;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_types::Slot;
@@ -20,7 +21,7 @@ use crate::builtins::PARM0;
 use crate::physics::MoveType;
 use crate::server::ServerCall;
 use crate::settings::Setting;
-use crate::user_commands::{COLOR_MASK, atoi};
+use crate::user_commands::COLOR_MASK;
 
 /// What a player has where the program has no `PutClientInServer`.
 const HEALTH: f32 = 100.0;
@@ -28,9 +29,6 @@ const HEALTH: f32 = 100.0;
 const VIEW_HEIGHT: f32 = 22.0;
 /// The fields that have a player's looks, and the keys of its info string that say them.
 const PLAYER_LOOKS: [(&str, &[u8]); 2] = [("playermodel", b"model"), ("playerskin", b"skin")];
-/// The last colour that a player may wear, and the shift of the top one in the byte of both.
-const LAST_COLOR: i32 = 13;
-const TOP_COLORS: i32 = 16;
 /// Its box on a map without a hull for players.
 const PLAYER: Bounds = Bounds::new(Vec3::new(-16.0, -16.0, -24.0), Vec3::new(16.0, 16.0, 32.0));
 
@@ -60,7 +58,7 @@ impl ServerCall<'_, '_, '_> {
             return Ok(());
         };
         let parms = slot.spawn_parms.clone();
-        let (role, followed) = (slot.role(), slot.followed());
+        let (role, followed, colors) = (slot.role(), slot.followed(), slot.colors);
         let class = match slot.lifecycle() {
             Lifecycle::Hexen2(client) => client.playerclass,
             Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => 0.0,
@@ -68,14 +66,13 @@ impl ServerCall<'_, '_, '_> {
         if class != 0.0 {
             self.set_progs_field(n, "playerclass", Slot::from_f32(class));
         }
-        let colors = self.fte_colors(id);
         self.set_progs_field(n, "clientcolors", Slot::from_f32(int_to_float(colors)));
         match self.game() {
             Game::QuakeWorld => {}
             Game::Quake | Game::Hexen2 => {
                 self.set_float(n, "team", int_to_float(colors & COLOR_MASK));
                 for (field, key) in PLAYER_LOOKS {
-                    let text = self.userinfo(id.info_slot()).value_for_key(key);
+                    let text = self.info_text(InfoTable::User(id.info_slot()), key);
                     self.set_progs_text(n, field, text);
                 }
                 self.set_progs_text(n, "netaddress", b"local".to_vec());
@@ -99,22 +96,6 @@ impl ServerCall<'_, '_, '_> {
                     Some(player) if reenter != 0 => self.bring_back(id, &player, reenter),
                     Some(_) | None => self.put_in_new_player(id),
                 }
-            }
-        }
-    }
-
-    /// `playercolor`: the colours of a client in one byte.
-    fn fte_colors(&self, id: ClientId) -> i32 {
-        match self.game() {
-            Game::QuakeWorld => {
-                let [top, bottom] = [b"topcolor".as_slice(), b"bottomcolor"].map(|key| {
-                    atoi(&self.userinfo(id.info_slot()).value_for_key(key)).clamp(0, LAST_COLOR)
-                });
-                top.saturating_mul(TOP_COLORS).saturating_add(bottom)
-            }
-            Game::Quake | Game::Hexen2 => {
-                let slot = self.server.clients.get(id);
-                slot.map_or(0, |slot| slot.colors)
             }
         }
     }
@@ -173,7 +154,12 @@ impl ServerCall<'_, '_, '_> {
 
     /// Runs `function`, which brings client `id` in, with `parameter` as its first. Without one of
     /// its own that is whether the client runs a program itself (`EXT_CSQC_1`), and ours does not.
-    fn enter_with(&mut self, id: ClientId, function: i32, parameter: f32) -> Result<(), RunError> {
+    pub(super) fn enter_with(
+        &mut self,
+        id: ClientId,
+        function: i32,
+        parameter: f32,
+    ) -> Result<(), RunError> {
         self.set_time(self.clock());
         let value = self.value_of(id.edict());
         self.set_global("self", Slot::from_i32(value));

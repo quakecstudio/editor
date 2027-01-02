@@ -612,7 +612,12 @@ impl Game {
         }
         // H2-16.7: `SV_SpawnServer` keeps the clients the progs' changelevel left with, and
         // `changelevel2` the level; `map` disconnects first, which empties the hub.
-        let kept = self.with_progs(|game, progs| game.keep_in_hub(progs, &command));
+        let kept = self.with_progs(|game, progs| {
+            if command == HostCommand::Restart(RestartFrom::Players) {
+                game.world.keep_players(progs);
+            }
+            game.keep_in_hub(progs, &command)
+        });
         match kept {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
@@ -634,18 +639,22 @@ impl Game {
             GameKind::Quake | GameKind::Hexen2 => true,
         };
         let action = match command {
-            HostCommand::Restart(from) => HostAction::Level(NextLevel {
-                map: self.world.map().to_owned(),
-                carried: self.world.carried(),
-                host,
-                connection: Connection::Restarted,
+            HostCommand::Restart(from) => {
                 // H2-16.6: `restart` keeps `sv.startspot`.
-                spot,
-                arrival: match from {
-                    RestartFrom::Map => None,
-                    RestartFrom::Saved => Some(Arrival::Restore),
-                },
-            }),
+                let (spot, arrival) = match from {
+                    RestartFrom::Map | RestartFrom::Players => (spot, None),
+                    RestartFrom::Saved => (spot, Some(Arrival::Restore)),
+                    RestartFrom::Spot(spot) => (Some(spot), None),
+                };
+                HostAction::Level(NextLevel {
+                    map: self.world.map().to_owned(),
+                    carried: self.world.carried(),
+                    host,
+                    connection: Connection::Restarted,
+                    spot,
+                    arrival,
+                })
+            }
             // PHYS-13.6: a new game, carrying nothing.
             HostCommand::Map(map) if map_starts_new_game => {
                 host.new_game();

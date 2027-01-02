@@ -11,6 +11,7 @@
 
 use qc_builtins::engine_state::{MessageDest, Precache};
 use qc_builtins::fte::Function;
+use qc_builtins::info::InfoTable;
 use qc_progs::Game;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
@@ -335,7 +336,7 @@ impl ServerCall<'_, '_, '_> {
             dimensions: self.dimension(start.entity, "dimension_seen"),
         };
         for id in self.clients_of(&audience) {
-            let wish = self.userinfo(id.info_slot()).value_for_key(b"rsnd");
+            let wish = self.info_text(InfoTable::User(id.info_slot()), b"rsnd");
             let delivery = if is_reliable || wish.is_empty() {
                 audience.delivery
             } else if atoi(&wish) == 0 {

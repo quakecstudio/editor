@@ -11,7 +11,7 @@
 
 use qc_builtins::engine_state::{MessageDest, StaticBuffer};
 use qc_builtins::info::{
-    HighChars, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
+    HighChars, InfoChange, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
 };
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
@@ -544,6 +544,13 @@ impl World {
             return Ok(());
         }
         let table = InfoTable::User(id.info_slot());
+        if self.profile().starts_as_fte() {
+            // FTEBI-34.10: FTE tells every change of a key itself.
+            return match self.call(progs).take_key(id, key, value) {
+                InfoChange::Changed => self.extract_from_userinfo(progs, id),
+                InfoChange::Same => Ok(()),
+            };
+        }
         let old = self
             .info_op(|info, _| info.value_for_key(table, key))
             .text()
@@ -553,10 +560,6 @@ impl World {
             return Ok(());
         }
         self.extract_from_userinfo(progs, id)?;
-        if self.profile().starts_as_fte() {
-            // FTEBI-34.10: FTE tells every change of a key itself.
-            return Ok(());
-        }
         // `svc_setinfo`, the slot, the key and `Info_ValueForKey(host_client->userinfo,
         // Cmd_Argv(1))` to `sv.reliable_datagram`.
         let value = self.info_op(|info, _| info.value_for_key(table, key));

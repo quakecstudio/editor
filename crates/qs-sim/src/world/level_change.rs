@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_SaveSpawnparms
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_ccmds.c, SV_Map_f
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_SaveSpawnparms
 
 //! What goes from one level to the next. The players' [`SpawnParms`] are what the QuakeC program
@@ -24,7 +26,7 @@ use qc_types::Slot;
 use super::hub::Hub;
 use super::quakeworld::{Cheats, KeptClients};
 use super::{LoadOptions, World, WorldError};
-use crate::clients::{ClientId, ClientParms, NUM_SPAWN_PARMS};
+use crate::clients::{ClientId, ClientParms, ClientSlot, NUM_SPAWN_PARMS};
 use crate::console::LocalConsole;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::protocol::ProtocolVersion;
@@ -206,6 +208,11 @@ impl SpawnParms {
         self.clients.get(id.slot())?.as_ref()
     }
 
+    /// The place of what client `id` carries.
+    pub(super) fn slot_mut(&mut self, id: ClientId) -> Option<&mut Option<ClientParms>> {
+        self.clients.get_mut(id.slot())
+    }
+
     /// `serverflags` as a float.
     #[must_use]
     pub fn serverflags(&self) -> f32 {
@@ -290,16 +297,51 @@ impl World {
     }
 
     /// The parms the clients entered this level with, `None` in a new game, which `restart`
-    /// keeps (PHYS-10.6).
-    #[must_use]
-    pub fn carried(&self) -> Option<SpawnParms> {
-        self.carried.clone()
+    /// keeps (PHYS-10.6). FTE's `restart` keeps its clients as they are, in a new game too, and
+    /// runs nothing of the program's (FTEBI-50.5).
+    pub fn carried(&mut self) -> Option<SpawnParms> {
+        if !self.profile().starts_as_fte() {
+            return self.carried.clone();
+        }
+        let waiting = self.carried.as_ref();
+        let clients = self.server.clients.iter().map(|(id, slot)| {
+            if slot.is_active() {
+                return Some(slot.staying_parms());
+            }
+            // It has not come back from the last level yet.
+            waiting.and_then(|parms| parms.of_client(id)).cloned()
+        });
+        Some(SpawnParms {
+            clients: clients.collect(),
+            serverflags: waiting.map_or(Slot::from_f32(0.0), |parms| parms.serverflags),
+            kept: match self.game() {
+                Game::Quake | Game::Hexen2 => KeptLevel::from(self.game()),
+                Game::QuakeWorld => self.reconnecting_clients(),
+            },
+        })
+    }
+
+    /// FTE's `changelevel . .`: a program with `ClientReEnter` has each player back on the restarted
+    /// level as it is now (FTEBI-50.5).
+    pub fn keep_players(&mut self, progs: &Progs<'_>) {
+        let mut call = self.call(progs);
+        for id in call.server.clients.max().ids() {
+            let slot = call.server.clients.get(id);
+            if !slot.is_some_and(ClientSlot::is_spawned) {
+                continue;
+            }
+            let player = call.leaving_player(id);
+            if let Some(slot) = call.server.clients.get_mut(id) {
+                slot.spawn_parms.player = player;
+            }
+        }
     }
 
     /// `SV_SaveSpawnparms`: `serverflags`, then for each active client, with `self` its edict,
     /// `SetChangeParms` and its `parm1` to `parm16`, for the next level's
     /// [`LoadOptions::carried`]; a slot not active carries nothing (PHYS-10.4, NET-7.8).
-    /// QuakeWorld's takes each spawned client's and keeps every slot (QW-22.3, QW-22.4).
+    /// QuakeWorld's takes each spawned client's and keeps every slot (QW-22.3, QW-22.4). FTE's
+    /// changes nothing for a client that is not in the game yet (FTEBI-50.3).
     ///
     /// # Errors
     ///
@@ -311,6 +353,7 @@ impl World {
             }
             Game::Quake | Game::Hexen2 => {}
         }
+        let is_ftes = self.profile().starts_as_fte();
         let active = self.server.clients.active();
         let mut call = self.call(progs);
         let serverflags = call.global("serverflags");
@@ -319,6 +362,11 @@ impl World {
             // `if (!host_client->active) continue;`
             if !active {
                 clients.push(None);
+                continue;
+            }
+            let slot = call.server.clients.get(id);
+            if let Some(slot) = slot.filter(|slot| is_ftes && !slot.is_spawned()) {
+                clients.push(Some(slot.staying_parms()));
                 continue;
             }
             let parms = call.changed_parms(id).map_err(WorldError::Frame)?;

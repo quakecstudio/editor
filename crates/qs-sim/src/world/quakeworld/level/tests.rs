@@ -10,14 +10,14 @@ use std::rc::Rc;
 use qc_progs::{Game, Progs, ReadOptions};
 use qc_types::Slot;
 
-use super::super::tests::{
-    REPLY_FRAMES, connect, first, frames, link, quake_world_progs_with, second, settled_with,
-    sign_on,
-};
 use crate::clients::{ClientSlot, Phase};
 use crate::fixtures::{MapSpec, bsp};
 use crate::protocol::quakeworld::SVC_STUFFTEXT;
 use crate::world::KeptLevel;
+use crate::world::quakeworld::tests::{
+    REPLY_FRAMES, connect, first, frames, link, quake_world_progs_with, second, settled_with,
+    sign_on,
+};
 use crate::world::{BotChange, HostCommand, LoadOptions, Skill, World};
 
 /// The progs' `SetNewParms` and `SetChangeParms`, which tell the two apart by `parm1`, and a
