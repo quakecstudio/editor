@@ -465,23 +465,23 @@ fn a_push_by_nothing_is_blocked_by_what_is_stuck() {
     assert_eq!(run.world.vector(stuck, "origin"), [0.0, 0.0, 50.0]);
 }
 
-// spec FTEBI-21.67: the height of a step is the setting's from the time it is set
-// spec FTEBI-22.6: and 18 when that is empty
+// spec FTEBI-21.60: a level keeps the height of a step that it starts with
+// spec FTEBI-22.6: a whole number of units, and 18 when the setting is empty
 // spec PRULE-2.30: down as well as up
 #[test]
 fn a_program_sets_how_high_a_step_is() {
-    let run = level(
-        "void() ticker = { $large self.solid = 3; self.movetype = 4; self.flags = 512 | 1024; \
-         setorigin(self, '110 0 24'); self.health = walkmove(0, 10); \
-         self.armorvalue = self.origin_z; self.flags = 512; setorigin(self, '110 0 24'); \
-         cvar_set(\"pm_stepheight\", \"40.9\"); self.frags = walkmove(0, 10); };\n",
-        LoadOptions::default(),
-    );
-    // With a step of 18 it goes over the edge, for it may, and stays as high as it was.
-    assert_eq!(run.world.float(TICKER, "armorvalue"), 24.0);
-    assert_eq!(run.world.float(TICKER, "health"), 1.0);
-    assert_eq!(run.world.float(TICKER, "frags"), 1.0);
-    assert!(run.world.vector(TICKER, "origin")[2] < 0.0);
+    for (height, lowest) in [("", 24.0), ("40.9", -6.0)] {
+        let run = level(
+            "void() ticker = { $large self.solid = 3; self.movetype = 4; self.flags = 512 | 1024; \
+             setorigin(self, '110 0 24'); cvar_set(\"pm_stepheight\", \"60\"); \
+             self.health = walkmove(0, 10); self.armorvalue = self.origin_z; };\n",
+            with_settings(&[("pm_stepheight", height)]),
+        );
+        // With a step of 18 it goes over the edge, for it may, and stays as high as it was.
+        assert_eq!(run.world.float(TICKER, "health"), 1.0);
+        let place = run.world.float(TICKER, "armorvalue");
+        assert!((place - lowest).abs() < 1.0, "{height}: {place}");
+    }
 }
 
 // spec FTEBI-22.9: a monster steps on towards its goal

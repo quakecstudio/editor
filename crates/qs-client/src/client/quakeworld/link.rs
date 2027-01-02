@@ -16,7 +16,6 @@ use qc_builtins::math::anglemod;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_sim::angle_vectors;
 use qs_sim::protocol::quakeworld::MAX_CLIENTS;
-use qs_sim::quakeworld_client::Role;
 use qs_units::{Axis, Vec3};
 
 use crate::client::{Event, GameState, ModelIndex};
@@ -168,7 +167,7 @@ impl Client {
     /// model is drawn leaning as it moves, where half the time since its move takes it under
     /// `cl_predict_players`, with the flag it carries.
     fn link_players(&mut self, rand: &mut dyn Random) -> Result<(), ParseError> {
-        let life = self.life();
+        let kind = self.others_kind();
         let intermission = self.level.intermission;
         let view_settings = self.settings.view;
         let Some(qw) = (match &mut self.state {
@@ -228,7 +227,7 @@ impl Client {
                         kept.command.msec = command.msec;
                     }
                     let physents = qw.solid_players(PlayerNum::new(j));
-                    qw.predict_usercmd(state, command, (Role::Player, life), &physents)
+                    qw.predict_usercmd(state, command, kind, &physents)
                         .map_err(|e| ParseError::Predict(e.to_string()))?
                         .origin
                 }

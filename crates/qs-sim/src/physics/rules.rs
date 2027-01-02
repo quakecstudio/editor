@@ -8,6 +8,8 @@ use qc_progs::{Game, GameProfile};
 use qc_vm::convert::double_to_float;
 use qs_units::{DVec3, Vec3};
 
+use crate::pmove::MoveRules;
+
 /// The variant of each rule that an engine takes. Implements PRULE-1 and PRULE-2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PhysicsRules {
@@ -57,6 +59,10 @@ pub(crate) struct PhysicsRules {
     pub(crate) precision: Precision,
     /// How a monster takes a step.
     pub(crate) monsters: Monsters,
+    /// How a player that the frames move walks and swims.
+    pub(crate) walk: Walk,
+    /// Whose `SV_RunCmd` a command that moves a player is run by.
+    pub(crate) commands: MoveRules,
 }
 
 /// What `sv_maxvelocity` holds (PRULE-1.1).
@@ -112,6 +118,9 @@ pub(crate) enum FrameOrder {
     EveryEdict,
     /// Every edict but the clients on a clock of the server's own. The clients' packets move them.
     ClientsByPacket,
+    /// FTEQW's for a program for QuakeWorld: as many frames as bring the edicts up to the server's
+    /// clock (FTEBI-21.59).
+    UpToClock,
 }
 
 /// How a pusher moves what is in its way (PRULE-1.6).
@@ -300,6 +309,16 @@ pub(crate) enum Monsters {
     Fteqw,
 }
 
+/// How a player that the frames move walks and swims (PRULE-2.13, PRULE-2.14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Walk {
+    /// As Quake's.
+    Id,
+    /// FTEQW's: along its own gravity, by the height of a step that a setting gives, on ladders,
+    /// and at the top speed that the player's own fields say.
+    Fteqw,
+}
+
 impl PhysicsRules {
     /// WinQuake's.
     const QUAKE: Self = Self {
@@ -326,6 +345,8 @@ impl PhysicsRules {
         calls: Calls::Id,
         precision: Precision::Single,
         monsters: Monsters::Quake,
+        walk: Walk::Id,
+        commands: MoveRules::QuakeWorld,
     };
 
     /// id's QuakeWorld server's.
@@ -357,6 +378,10 @@ impl PhysicsRules {
     /// These, with FTEQW's own in place of the ones in which it differs from every game's.
     const fn on_fteqw(self) -> Self {
         Self {
+            order: match self.order {
+                FrameOrder::EveryEdict => FrameOrder::EveryEdict,
+                FrameOrder::ClientsByPacket | FrameOrder::UpToClock => FrameOrder::UpToClock,
+            },
             speed_limit: SpeedLimit::AsPlayers,
             thinks: Thinks::UntilNotLater,
             gravity: Gravity::Directed,
@@ -378,6 +403,8 @@ impl PhysicsRules {
             calls: Calls::Fteqw,
             precision: Precision::Double,
             monsters: Monsters::Fteqw,
+            walk: Walk::Fteqw,
+            commands: MoveRules::Fteqw,
             ..self
         }
     }

@@ -251,6 +251,11 @@ fn a_quakeworld_bot_moves_as_its_fields_say() {
     };
     let slot = world.server.clients.get_mut(second()).unwrap();
     slot.fte.unmoved = 0.0;
+    // The frame that the bot came in has moved it once, by a command that looks nowhere.
+    world.with_call(&progs, |call| {
+        call.set_angles(SECOND, "v_angle", [10.0, 90.0, 0.0]);
+        call.set_angles(SECOND, "velocity", [0.0; 3]);
+    });
     assert_eq!(wait(&mut world, 0.0125), 0.0);
     assert_eq!(wait(&mut world, 0.0125), 1.0, "both waits together");
     assert!(msecs(&world) < 1.0);

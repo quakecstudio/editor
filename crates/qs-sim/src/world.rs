@@ -36,7 +36,9 @@ use crate::debug::Debugger;
 use crate::messages::ServerMessages;
 use crate::messages::{ClientMessages, GameKind, Listeners, MoveUse, ServerCounts};
 use crate::player::{UserCmd, move_angle};
+use crate::pmove::MoveRules;
 use crate::protocol::ProtocolVersion;
+use crate::run_cmd::fteqw::Play;
 use crate::server::{ModelFiles, Sender, Server, ServerCall, field_slot};
 use crate::spawn::LoadError;
 use crate::user_commands::{ClientStage, KickBy, SignonCommand, Words};
@@ -381,6 +383,12 @@ impl World {
         } else {
             ConsoleHold::Free
         };
+        let clock = self.server.builtins.engine().clock;
+        let ahead = match (self.server.paused, held) {
+            (false, ConsoleHold::Free) => frametime,
+            (true, _) | (false, ConsoleHold::Held) => 0.0,
+        };
+        self.server.frames.now = clock + ahead;
         // NET-7.7: `SV_RunClients`, each active client in slot order.
         for id in self.maxplayers().ids() {
             if self.server.clients.is_active(id) {
@@ -471,7 +479,7 @@ impl World {
         slot.cmd.inventory = None;
         let ent = id.edict();
         let mut call = self.call(progs);
-        let mut cmd = match kind {
+        match kind {
             SlotKind::Local => {
                 let now = call.clock();
                 if let Some(slot) = call.server.clients.get_mut(id) {
@@ -484,10 +492,28 @@ impl World {
                         hexen2.entities.read_acknowledgement();
                     }
                 }
-                call.read_move(ent, &cmd)
             }
+            SlotKind::HostBot | SlotKind::Bot => {}
+        }
+        match call.server.rules.commands {
+            MoveRules::QuakeWorld => {}
+            MoveRules::Fteqw => {
+                let play = if call.server.paused || held == ConsoleHold::Held {
+                    Play::Stopped
+                } else {
+                    Play::On
+                };
+                return match kind {
+                    SlotKind::Local | SlotKind::HostBot => call.take_command(id, &cmd, play),
+                    // A program's own bot sends nothing, and a frame moves it.
+                    SlotKind::Bot => Ok(()),
+                }
+                .map_err(WorldError::Frame);
+            }
+        }
+        let mut cmd = match kind {
             // BOT-1.1: the host's move, read as it would come over the connection.
-            SlotKind::HostBot => call.read_move(ent, &cmd),
+            SlotKind::Local | SlotKind::HostBot => call.read_move(ent, &cmd),
             SlotKind::Bot => UserCmd {
                 angles: call.angles(ent, "v_angle"),
                 ..UserCmd::default()

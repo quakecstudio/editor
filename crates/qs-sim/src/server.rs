@@ -18,6 +18,7 @@ use crate::messages::{FteLevel, ServerMessages, Vis};
 use crate::physics::fteqw::FteFrames;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::physics::rules::PhysicsRules;
+use crate::pmove::MoveVars;
 use crate::protocol::Protocol;
 use crate::rerelease::BuiltinTable;
 use crate::world::Tracer;
@@ -81,6 +82,9 @@ pub struct Server {
     pub(crate) rules: PhysicsRules,
     /// What FTEQW's frames keep from one to the next (FTEBI-21).
     pub(crate) frames: FteFrames,
+    /// `movevars`, set when the level spawns (QW-7.3, FTEBI-21.59). Only QuakeWorld and FTEQW move
+    /// players by it.
+    pub(crate) movevars: MoveVars,
     /// What FTEQW's server keeps of the level for its clients (FTEBI-25, FTEBI-30 to FTEBI-32).
     pub(crate) fte: FteLevel,
 }
@@ -121,6 +125,7 @@ impl Server {
             quakeworld: QuakeWorldServer::default(),
             rules: PhysicsRules::from(profile),
             frames: FteFrames::default(),
+            movevars: MoveVars::default(),
             fte: FteLevel::default(),
         }
     }

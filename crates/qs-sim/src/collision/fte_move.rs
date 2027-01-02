@@ -232,11 +232,11 @@ pub(crate) struct Moved {
 
 /// An entity that may stop a move, or the one that moves.
 #[derive(Clone, Copy, Debug)]
-struct Thing {
+pub(super) struct Thing {
     number: usize,
-    solid: Solid,
-    body: Body,
-    fte: FteBody,
+    pub(super) solid: Solid,
+    pub(super) body: Body,
+    pub(super) fte: FteBody,
 }
 
 /// `moveclip_t`: one move past the entities.
@@ -254,7 +254,7 @@ struct MoveClip<'h, H: ?Sized> {
 }
 
 impl Thing {
-    fn of<H: Host + ?Sized>(host: &H, number: usize) -> Option<Self> {
+    pub(super) fn of<H: Host + ?Sized>(host: &H, number: usize) -> Option<Self> {
         let body = host.body(number)?;
         Some(Self {
             number,
@@ -264,7 +264,7 @@ impl Thing {
         })
     }
 
-    const fn place(&self) -> Place {
+    pub(super) const fn place(&self) -> Place {
         Place {
             origin: self.body.origin,
             angles: self.body.angles,
@@ -472,6 +472,18 @@ pub(crate) fn world_move<H: Host + ?Sized>(
     flags: MoveFlags,
     mover: usize,
 ) -> Result<Moved, CollisionError> {
+    world_move_past(host, (start, mins, maxs, end), flags, mover, None)
+}
+
+/// As [`world_move`], with the contents that stop the box, when they are not those that the
+/// entity's own fields say.
+pub(crate) fn world_move_past<H: Host + ?Sized>(
+    host: &H,
+    (start, mins, maxs, end): (Vec3, Vec3, Vec3, Vec3),
+    flags: MoveFlags,
+    mover: usize,
+    stops: Option<Contents>,
+) -> Result<Moved, CollisionError> {
     let thing = |number| Thing::of(host, number).ok_or(CollisionError::PushWithoutBsp);
     let world = host
         .collision()
@@ -489,7 +501,7 @@ pub(crate) fn world_move<H: Host + ?Sized>(
         start,
         end,
         size,
-        stops: mover.stops(maxs.x() - mins.x(), world),
+        stops: stops.unwrap_or_else(|| mover.stops(maxs.x() - mins.x(), world)),
         hull,
         shape: MoverShape::of_entity(mover.fte.geomtype),
     };
@@ -642,10 +654,7 @@ impl<H: Host + ?Sized> MoveClip<'_, H> {
             start, end, size, ..
         } = self.movement;
         if touch.solid == Solid::Portal {
-            let hole = Hole {
-                place: touch.place(),
-                width: touch.fte.impulse,
-            };
+            let hole = Hole::for_things(touch.place(), touch.fte.impulse);
             let trace = &mut self.moved.impact.trace;
             if hole.lengthen(trace, (start, end), size) {
                 trace.ent = Some(touch.number);

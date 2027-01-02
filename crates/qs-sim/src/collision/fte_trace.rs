@@ -5,6 +5,7 @@
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/q1bsp.c, Q1BSP_RecursiveHullTrace, Q1BSP_RecursiveHullCheck, Q1BSP_ChooseHull, Q1BSP_Trace, Q1BSP_PointContents
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/world.c, World_TransformedTrace, World_PortalCSG
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pmovetst.c, PM_PortalCSG
 
 //! A box moved through one model or against one box, as FTE does it (FTEBI-21.2 to 21.4).
 
@@ -497,13 +498,51 @@ impl Walk<'_> {
 const HOLE_EPSILON: f32 = 4.0 / 32.0;
 /// How far a portal's hole goes past its sides.
 const HOLE_MARGIN: f32 = 24.0;
+/// How wide each portal is for a player that a command moves.
+const PLAYER_HOLE: f32 = 128.0;
+/// How far from the edge of the hole such a player stops.
+const PLAYER_EPSILON: f32 = 1.0 / 32.0;
+
 /// The hole that a portal makes in what stands behind it (FTEBI-21.12).
 pub(super) struct Hole {
-    pub(super) place: Place,
-    pub(super) width: f32,
+    place: Place,
+    width: f32,
+    /// How far from its edge a move stops.
+    epsilon: f32,
+    /// Where a move ends that leaves the hole by its far side.
+    leaves: Leaves,
+}
+
+/// Where a move that leaves a hole by its far side is said to end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Leaves {
+    /// Where it was stopped.
+    Stopped,
+    /// At that side, though the move is as long as it was.
+    AtFarSide,
 }
 
 impl Hole {
+    /// The hole that `World_PortalCSG` cuts, for whatever moves.
+    pub(super) const fn for_things(place: Place, width: f32) -> Self {
+        Self {
+            place,
+            width,
+            epsilon: 0.0,
+            leaves: Leaves::Stopped,
+        }
+    }
+
+    /// The one that `PM_PortalCSG` cuts, for a player that a command moves (FTEBI-21.48).
+    pub(super) const fn for_players(place: Place) -> Self {
+        Self {
+            place,
+            width: PLAYER_HOLE,
+            epsilon: PLAYER_EPSILON,
+            leaves: Leaves::AtFarSide,
+        }
+    }
+
     /// The far, near, right, left, up and down sides, which face into the hole, for a box of
     /// `size`.
     fn sides(&self, size: Bounds) -> [TracePlane; 6] {
@@ -538,7 +577,7 @@ impl Hole {
         ]
     }
 
-    /// `World_PortalCSG`: takes a move that ended in the hole on to its edge. Whether the portal's own plane is what
+    /// Takes a move that ended in the hole on to its edge. Whether the portal's own plane is what
     /// stops it now.
     pub(super) fn lengthen(
         &self,
@@ -572,7 +611,7 @@ impl Hole {
             let from = start.dot(side.normal) - side.dist;
             let to = end.dot(side.normal) - side.dist;
             if from >= 0.0 && to < 0.0 {
-                let crossed = from / (from - to);
+                let crossed = (from - self.epsilon) / (from - to);
                 if crossed < fraction {
                     fraction = crossed.max(0.0);
                     best = Some((number, side));
@@ -581,11 +620,16 @@ impl Hole {
         }
         trace.startsolid = false;
         trace.allsolid = false;
+        let endpos = between(start, fraction, end);
         if matches!(best, Some((0, _))) && trace.fraction > fraction {
+            match self.leaves {
+                Leaves::Stopped => {}
+                Leaves::AtFarSide => trace.endpos = endpos,
+            }
             return false;
         }
         trace.fraction = fraction;
-        trace.endpos = between(start, fraction, end);
+        trace.endpos = endpos;
         let Some((number, side)) = best else {
             return false;
         };
@@ -648,10 +692,7 @@ mod tests {
     /// What becomes of a move from `start` to `end` that `stopped` is the trace of, at a portal
     /// 128 wide at the origin that looks along x, and whether the portal's plane stops it.
     fn at_portal(stopped: Trace, start: [f32; 3], end: [f32; 3]) -> (Trace, bool) {
-        let hole = Hole {
-            place: Place::default(),
-            width: 128.0,
-        };
+        let hole = Hole::for_things(Place::default(), 128.0);
         let mut trace = stopped;
         let line = (start.into(), end.into());
         let is_portals = hole.lengthen(&mut trace, line, Bounds::at(Vec3::ZERO));

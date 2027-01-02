@@ -751,7 +751,6 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
     number.
   - When a pusher that turns has nudged one entity (FTEBI-21.32), FTE takes the place of that entity for the step of the
     ones after it. Ours goes on with the pusher's step.
-  - FTE reads `pm_stepheight` once for a level. Ours reads it at each step.
 
 ## FTEBI-22 Moves that a program asks for
 

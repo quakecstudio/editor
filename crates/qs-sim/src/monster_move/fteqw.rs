@@ -15,7 +15,7 @@ use qc_builtins::math::anglemod;
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::RunError;
-use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
+use qc_vm::convert::double_to_float;
 use qs_units::{Axis, Vec3};
 
 use super::{
@@ -25,7 +25,6 @@ use super::{
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3};
 use crate::collision::contents::Contents;
 use crate::collision::{Impact, MoveFlags, whole};
-use crate::player::motion::STEP_HEIGHT;
 use crate::server::{FL_ONGROUND, ServerCall};
 use crate::{HALF, POINT};
 
@@ -106,14 +105,9 @@ impl ServerCall<'_, '_, '_> {
         Stance(axes.directions().map(Vec3::from))
     }
 
-    /// `movevars.stepheight`: `pm_stepheight` cut to a whole number, 18 when it is empty.
-    pub(crate) fn step_height(&self) -> f32 {
-        let cvars = &self.server.builtins.engine().cvars;
-        if cvars.text("pm_stepheight").is_none_or(str::is_empty) {
-            return STEP_HEIGHT;
-        }
-        let height = cvars.value("pm_stepheight").unwrap_or(STEP_HEIGHT);
-        int_to_float(float_to_int(height))
+    /// `movevars.stepheight`: the highest step of the level (FTEBI-21.60).
+    pub(crate) const fn step_height(&self) -> f32 {
+        self.server.movevars.settings.step_height
     }
 
     /// `World_CheckBottom`: whether there is ground under each corner of `ent`, whose top is

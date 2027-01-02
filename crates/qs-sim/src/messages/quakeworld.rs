@@ -1929,7 +1929,7 @@ impl ServerCall<'_, '_, '_> {
             playernum |= SPECTATOR_BIT;
         }
         let level = self.string_text(self.entity_raw(0, "message"));
-        let vars = self.server.quakeworld.movevars;
+        let vars = self.server.movevars;
         let serverdata = Msg::of(SVC_SERVERDATA)
             .long(PROTOCOL_VERSION)
             .long(self.server.quakeworld.spawncount)

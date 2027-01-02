@@ -44,7 +44,7 @@ const YAW: usize = 1;
 /// Where an entity was, and how it faced, before its physics, kept when it leads a move chain
 /// (H2-12.2).
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ChainStart {
+pub(crate) struct ChainStart {
     /// The first entity of its chain.
     chain: usize,
     origin: Vec3,
@@ -93,7 +93,7 @@ impl Turn {
 impl ServerCall<'_, '_, '_> {
     /// The start of `ent`'s move chain, `None` when its `movechain` is the world (H2-12.2) and in
     /// an engine with no chains.
-    pub(super) fn chain_start(&self, ent: usize) -> Option<ChainStart> {
+    pub(crate) fn chain_start(&self, ent: usize) -> Option<ChainStart> {
         let chain = self.chained(ent)?;
         (chain != 0).then(|| ChainStart {
             chain,
@@ -115,7 +115,7 @@ impl ServerCall<'_, '_, '_> {
     /// `SV_Physics`' move chain after `ent`'s physics (H2-12.2, FTEBI-21.28): when it moved or
     /// turned, the entities of its chain move by as much, turn with it when they are flagged
     /// `FL_MOVECHAIN_ANGLE`, and have `chainmoved` run when it moved.
-    pub(super) fn move_chain(&mut self, ent: usize, start: ChainStart) -> Result<(), RunError> {
+    pub(crate) fn move_chain(&mut self, ent: usize, start: ChainStart) -> Result<(), RunError> {
         let rule = self.server.rules.chain;
         let origin = self.vector(ent, "origin");
         let angles = self.angles(ent, "angles");

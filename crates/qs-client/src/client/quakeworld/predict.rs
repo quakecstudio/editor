@@ -9,11 +9,11 @@
 //! its own player through the commands the server has not yet answered, and the other players
 //! half the time since their last move, with the server's own player move.
 
-use qc_vm::convert::{double_to_float, double_to_int};
+use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
 use qs_sim::protocol::quakeworld::{MAX_CLIENTS, PF_DEAD};
 use qs_sim::quakeworld_client::{
-    Collision, CollisionError, Life, MoveCmd, MoveVars, PLAYER_MAXS, PLAYER_MINS, PhysEnt,
-    PlayerMove, PmoveGlobals, Role, Shape,
+    Collision, CollisionError, Kind, MoveCmd, MoveVars, PLAYER_MAXS, PLAYER_MINS, PhysEnt,
+    PhysEnts, PlayerMove, PmoveGlobals, Role, Shape,
 };
 use qs_units::{Axis, Bounds, Vec3};
 
@@ -137,7 +137,7 @@ impl QuakeWorld {
     pub(super) fn set_up_player_prediction(
         &mut self,
         dopred: PlayerPrediction,
-        life: Life,
+        kind: Kind,
     ) -> Result<(), CollisionError> {
         let playertime = self.player_time();
         let parsecount = self.packets.parsecount;
@@ -168,7 +168,7 @@ impl QuakeWorld {
                                 kept.command.msec = command.msec;
                             }
                             let physents = self.prediction.physents.clone();
-                            self.predict_usercmd(state, command, (Role::Player, life), &physents)?
+                            self.predict_usercmd(state, command, kind, &physents)?
                                 .origin
                         }
                         _ => state.origin,
@@ -240,7 +240,7 @@ impl QuakeWorld {
         &mut self,
         from: &PlayerState,
         u: MoveCmd,
-        (role, life): (Role, Life),
+        kind: Kind,
         physents: &[PhysEnt],
     ) -> Result<PlayerState, CollisionError> {
         // "split up very long moves"
@@ -249,8 +249,8 @@ impl QuakeWorld {
                 msec: u.msec.checked_div(2).unwrap_or(0),
                 ..u
             };
-            let temp = self.predict_usercmd(from, split, (role, life), physents)?;
-            return self.predict_usercmd(&temp, split, (role, life), physents);
+            let temp = self.predict_usercmd(from, split, kind, physents)?;
+            return self.predict_usercmd(&temp, split, kind, physents);
         }
         let Some(collision) = self.prediction.collision.as_ref() else {
             return Ok(*from);
@@ -258,16 +258,16 @@ impl QuakeWorld {
         let Some(world) = collision.model(WORLD_MODEL).copied() else {
             return Ok(*from);
         };
-        let mut pm = PlayerMove::new(collision, world, &self.prediction.pmove);
-        pm.physents = physents.to_vec();
+        let mut around = PhysEnts::new(collision, world);
+        around.list = physents.to_vec();
+        let mut pm = PlayerMove::new(around, &self.prediction.pmove);
         pm.vars = self.prediction.movevars;
         pm.origin = from.origin;
         pm.angles = u.angles;
         pm.velocity = from.velocity;
         pm.oldbuttons = from.oldbuttons;
         pm.waterjumptime = from.waterjumptime;
-        pm.life = life;
-        pm.role = role;
+        pm.kind = kind;
         pm.cmd = u;
         pm.player_move()?;
         self.prediction.pmove = self.prediction.pmove.after(&pm);
@@ -297,7 +297,7 @@ impl Client {
     ///
     /// A clipnode outside a hull, `Sys_Error`.
     pub(super) fn predict_move(&mut self) -> Result<(), ParseError> {
-        let life = self.life();
+        let health = self.health();
         let (paused, intermission) = (self.level.paused, self.level.intermission);
         let viewangles = self.player.viewangles;
         let Some(qw) = (match &mut self.state {
@@ -347,7 +347,7 @@ impl Client {
         }
         // "predict forward until cl.time <= to->senttime"
         let physents = qw.solid_players(playernum);
-        let role = qw.role;
+        let kind = Kind::quake_worlds(qw.role.into(), health);
         let mut to = None;
         let mut i = 1;
         while i < UPDATE_BACKUP_LIMIT && incoming.wrapping_add(i) < qw.connection.netchan.outgoing()
@@ -355,7 +355,7 @@ impl Client {
             let sequence = incoming.wrapping_add(i);
             let cmd = qw.frame(sequence).map_or_default(|f| f.cmd);
             let moved = qw
-                .predict_usercmd(&from.1, cmd, (role.into(), life), &physents)
+                .predict_usercmd(&from.1, cmd, kind, &physents)
                 .map_err(|e| ParseError::predicted(&e))?;
             if let Some(state) = qw
                 .frame_mut(sequence)
@@ -404,13 +404,14 @@ impl Client {
         Ok(())
     }
 
-    /// `pmove.dead = cl.stats[STAT_HEALTH] <= 0;`.
-    pub(super) fn life(&self) -> Life {
-        if self.player.stats[stat::HEALTH] <= 0 {
-            Life::Dead
-        } else {
-            Life::Alive
-        }
+    /// `cl.stats[STAT_HEALTH]`, which tells whether `pmove.dead` is set.
+    fn health(&self) -> f32 {
+        int_to_float(self.player.stats[stat::HEALTH])
+    }
+
+    /// How another player is predicted to move: as dead as the client's own.
+    pub(super) fn others_kind(&self) -> Kind {
+        Kind::quake_worlds(Role::Player, self.health())
     }
 }
 

@@ -406,6 +406,7 @@ impl Client {
             friction: r.float(),
             waterfriction: r.float(),
             entgravity: r.float(),
+            ..MoveVars::default()
         };
         let playernum = PlayerNum(usize::try_from(playernum).unwrap_or(0));
         self.level.viewentity = playernum.entity();

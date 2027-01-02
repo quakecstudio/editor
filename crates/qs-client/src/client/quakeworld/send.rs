@@ -310,13 +310,13 @@ impl Client {
             events.extend(qw.send_cmd(view, frametime, &self.level.scores));
             qw.print_netchan(&mut events);
         }
-        let life = self.life();
+        let kind = self.others_kind();
         self.qw_reading()?
-            .set_up_player_prediction(PlayerPrediction::Unmoved, life)
+            .set_up_player_prediction(PlayerPrediction::Unmoved, kind)
             .map_err(|e| ParseError::Predict(e.to_string()))?;
         self.predict_move()?;
         self.qw_reading()?
-            .set_up_player_prediction(PlayerPrediction::Moved, life)
+            .set_up_player_prediction(PlayerPrediction::Moved, kind)
             .map_err(|e| ParseError::Predict(e.to_string()))?;
         self.emit_entities(models, rand, &mut events)?;
         self.finish_frame(rand, &mut events)?;

@@ -632,6 +632,8 @@ impl World {
         self.server.builtins.engine_mut().level = LevelState::Begun;
         // QW-7.1: QuakeWorld's server runs `StartFrame` before the entities spawn.
         if self.profile().runs_fte_vm() {
+            // What moves while the level starts goes by the settings as they are (FTEBI-21.62).
+            self.call(progs).set_move_vars();
             self.start_fte_program(progs)
                 .map_err(|error| WorldError::Spawn(LoadError::Run(error)))?;
         }
@@ -675,19 +677,10 @@ impl World {
         // FTEBI-30.1: FTE's two frames are a part of the level's start.
         let engine = call.server.builtins.engine_mut();
         engine.server_active = !engine.profile.starts_as_fte();
-        for _ in 0..2 {
-            // QW-7.3: QuakeWorld's physics take their time from its clock.
-            call.server.builtins.engine_mut().fte.realtime += SETTLE_FRAMETIME;
-            call.physics(SETTLE_FRAMETIME, &clients)
-                .map_err(WorldError::Frame)?;
-        }
+        call.settle_down(SETTLE_FRAMETIME, &clients)
+            .map_err(WorldError::Frame)?;
         // QW-7.3: then the level's movement settings.
-        match game {
-            Game::QuakeWorld => {
-                call.set_move_vars();
-            }
-            Game::Quake | Game::Hexen2 => {}
-        }
+        call.set_move_vars();
         call.create_baselines().map_err(WorldError::Frame)?;
         call.server.builtins.engine_mut().server_active = true;
         // QW-9.4, FTEBI-48.3: the level's name in the serverinfo once it has spawned,

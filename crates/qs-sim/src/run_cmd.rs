@@ -16,16 +16,21 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_units::{Axis, Bounds, Vec3};
 
-use crate::clients::{ClientId, Lifecycle, Role};
+use crate::clients::{ClientId, ClientSlot, Lifecycle, Role};
 use crate::collision::{CollisionError, Host, Solid};
 use crate::messages::MoveUse;
 use crate::player::UserCmd;
 use crate::pmove::{
-    Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,
+    DOWN, Kind, MAX_PHYSENTS, MoveCmd, MoveRules, MoveSettings, MoveVars, PLAYER_MINS, PhysEnt,
+    PhysEnts, PlayerMove, Shape,
 };
 use crate::server::{FL_ONGROUND, ServerCall};
+use crate::settings::Setting;
 
-use super::move_message::ClientMove;
+mod around;
+pub(crate) mod fteqw;
+
+use self::fteqw::Turn;
 
 /// `if (cmd.msec > 50)`: a longer command runs as two halves (QW-11.2).
 const MSEC_CHOP: u8 = 50;
@@ -107,6 +112,13 @@ impl ServerCall<'_, '_, '_> {
         cmds: [MoveCmd; 3],
         net_drop: u32,
     ) -> Result<(), RunError> {
+        match self.server.rules.commands {
+            MoveRules::QuakeWorld => {}
+            MoveRules::Fteqw => match self.take_packet(id, cmds[2]) {
+                Turn::Now => {}
+                Turn::Waits => return Ok(()),
+            },
+        }
         let Some(slot) = self.server.clients.get(id) else {
             return Ok(());
         };
@@ -136,7 +148,10 @@ impl ServerCall<'_, '_, '_> {
             }
         }
         self.read_cmd(id, role, newcmd, &mut touched)?;
-        self.post_run_cmd(id, role)
+        match self.server.rules.commands {
+            MoveRules::QuakeWorld => self.post_run_cmd(id, role),
+            MoveRules::Fteqw => self.end_packet(id, role),
+        }
     }
 
     /// Runs the command `cmd`, which goes nowhere while it answers a question (FTEBI-25.12).
@@ -155,31 +170,8 @@ impl ServerCall<'_, '_, '_> {
         self.run_cmd(id, role, cmd, touched)
     }
 
-    /// `SV_ExecuteClientMessage`'s check byte that differs (QW-11.5): `Con_DPrintf ("Failed
-    /// command checksum for %s(%d) (%d != %d)\n", cl->name, cl->netchan.incoming_sequence,
-    /// checksum, calculatedChecksum);`, and the rest of the packet is not read.
-    ///
-    /// # Errors
-    ///
-    /// `SZ_GetSpace`'s fatal error.
-    pub(crate) fn failed_command_checksum(
-        &mut self,
-        id: ClientId,
-        sequence: u32,
-        read: ClientMove,
-    ) -> Result<(), RunError> {
-        let mut text = b"Failed command checksum for ".to_vec();
-        if let Some(slot) = self.server.clients.get(id) {
-            text.extend_from_slice(&slot.name);
-        }
-        let numbers = format!("({sequence}) ({} != {})\n", read.checksum, read.calculated);
-        text.extend_from_slice(numbers.as_bytes());
-        self.con_dprintf(&text)
-    }
-
-    /// `SV_RunCmd` (QW-11.2): the command's view, buttons and impulse on the player, its lean,
-    /// `PlayerPreThink` and the player's think for a player, the move, then the player linked
-    /// and what it touched touched, each edict once a packet.
+    /// `SV_RunCmd` (QW-11.2, FTEBI-21.44): a long command in two halves, then its view, buttons and
+    /// impulse on the player, and the move that the engine makes of it.
     fn run_cmd(
         &mut self,
         id: ClientId,
@@ -187,43 +179,61 @@ impl ServerCall<'_, '_, '_> {
         cmd: MoveCmd,
         touched: &mut BTreeSet<usize>,
     ) -> Result<(), RunError> {
+        let rules = self.server.rules.commands;
+        match rules {
+            MoveRules::QuakeWorld => {}
+            MoveRules::Fteqw => {
+                if self.run_programs_command(id, cmd)? {
+                    return Ok(());
+                }
+            }
+        }
         // "chop up very long commands"
         if cmd.msec > MSEC_CHOP {
-            let msec = cmd.msec >> 1;
-            self.run_cmd(id, role, MoveCmd { msec, ..cmd }, touched)?;
-            return self.run_cmd(
-                id,
-                role,
-                MoveCmd {
-                    msec,
-                    impulse: 0,
-                    ..cmd
-                },
-                touched,
-            );
+            let half = cmd.msec >> 1;
+            let rest = match rules {
+                MoveRules::QuakeWorld => half,
+                // "give them back their msec."
+                MoveRules::Fteqw => cmd.msec.saturating_sub(half),
+            };
+            let first = MoveCmd { msec: half, ..cmd };
+            self.run_cmd(id, role, first, touched)?;
+            let second = MoveCmd {
+                msec: rest,
+                impulse: 0,
+                ..cmd
+            };
+            return self.run_cmd(id, role, second, touched);
         }
         let player = id.edict();
-        let fixed = self.float(player, "fixangle") != 0.0;
-        if !fixed {
+        if self.float(player, "fixangle") == 0.0 {
             self.set_angles(player, "v_angle", cmd.angles);
         }
-        self.set_float(player, "button0", f32::from(cmd.buttons & 1));
-        self.set_float(player, "button2", f32::from((cmd.buttons & 2) >> 1));
+        self.press_buttons(player, cmd.buttons);
         if cmd.impulse != 0 {
             self.set_float(player, "impulse", f32::from(cmd.impulse));
         }
-        // "show 1/3 the pitch angle and all the roll angle"
-        if self.float(player, "health") > 0.0 {
-            let mut angles = self.angles(player, "angles");
-            if !fixed {
-                let v_angle = self.angles(player, "v_angle");
-                angles[0] = -v_angle[0] / PITCH_SHARE;
-                angles[1] = v_angle[1];
-            }
-            angles[2] = self.calc_roll(angles, self.vector(player, "velocity")) * ROLL_SCALE;
-            self.set_angles(player, "angles", angles);
-        }
         let frametime = (f64::from(cmd.msec) * MSEC).min(MAX_FRAMETIME);
+        match rules {
+            MoveRules::QuakeWorld => self.run_id_cmd(id, role, (cmd, frametime), touched),
+            MoveRules::Fteqw => self.run_fte_cmd(id, role, (cmd, frametime), touched),
+        }
+    }
+
+    /// The rest of id's `SV_RunCmd` (QW-11.2): the player's lean, `PlayerPreThink` and the
+    /// player's think for a player, the move, then the player linked and what it touched touched,
+    /// each edict once a packet.
+    fn run_id_cmd(
+        &mut self,
+        id: ClientId,
+        role: Role,
+        (cmd, frametime): (MoveCmd, f64),
+        touched: &mut BTreeSet<usize>,
+    ) -> Result<(), RunError> {
+        let player = id.edict();
+        if self.float(player, "health") > 0.0 {
+            self.show_view(player);
+        }
         if role == Role::Player {
             self.set_global("frametime", Slot::from_f32(double_to_float(frametime)));
             self.set_time(self.clock());
@@ -233,15 +243,78 @@ impl ServerCall<'_, '_, '_> {
             self.run(prethink)?;
             self.run_think(player, frametime)?;
         }
-        let result = self.player_move(id, role, cmd)?;
-        self.server.quakeworld.pmove = result.pmove;
-        self.apply_move(id, role, &result, touched)
+        let moved = self.player_move(id, role, cmd)?;
+        self.apply_move(id, role, &moved, touched)
+    }
+
+    /// The buttons that every engine has a field for, and FTE's others (FTEBI-21.42).
+    pub(crate) fn press_buttons(&mut self, player: usize, buttons: u8) {
+        self.set_float(player, "button0", f32::from(buttons & 1));
+        self.set_float(player, "button2", f32::from((buttons & 2) >> 1));
+        match self.server.rules.commands {
+            MoveRules::QuakeWorld => {}
+            MoveRules::Fteqw => self.press_fte_buttons(player, buttons),
+        }
+    }
+
+    /// "show 1/3 the pitch angle and all the roll angle" of where the player looks, in its model.
+    pub(crate) fn show_view(&mut self, player: usize) {
+        let mut angles = self.angles(player, "angles");
+        if self.float(player, "fixangle") == 0.0 {
+            let [pitch, yaw, _] = self.angles(player, "v_angle");
+            let sign = self.server.builtins.engine().mesh_signs().pitch();
+            angles[0] = sign * pitch / PITCH_SHARE;
+            angles[1] = yaw;
+        }
+        angles[2] = self.calc_roll(angles, self.vector(player, "velocity")) * ROLL_SCALE;
+        self.set_angles(player, "angles", angles);
+    }
+
+    /// Whether a client plays or watches. Only QuakeWorld's watch.
+    pub(crate) fn role_of(&self, id: ClientId) -> Role {
+        let slot = self.server.clients.get(id);
+        match slot.map(ClientSlot::lifecycle) {
+            Some(Lifecycle::QuakeWorld(client)) => client.role,
+            Some(Lifecycle::Quake(_) | Lifecycle::Hexen2(_)) | None => Role::Player,
+        }
+    }
+
+    /// `sv.time`, which a command is run at.
+    pub(crate) fn command_time(&self) -> f64 {
+        match self.server.rules.commands {
+            MoveRules::QuakeWorld => self.clock(),
+            MoveRules::Fteqw => self.server.frames.now.max(self.clock()),
+        }
+    }
+
+    /// `SV_SetMoveVars` (QW-7.3, FTEBI-21.60): the movement settings, read once when the level
+    /// spawns, `entgravity` 1.
+    pub(crate) fn set_move_vars(&mut self) {
+        let rules = self.server.rules.commands;
+        let settings = match rules {
+            MoveRules::QuakeWorld => MoveSettings::default(),
+            MoveRules::Fteqw => self.level_settings(),
+        };
+        self.server.movevars = MoveVars {
+            gravity: self.setting(Setting::Gravity),
+            stopspeed: self.setting(Setting::StopSpeed),
+            maxspeed: self.setting(Setting::MaxSpeed),
+            spectatormaxspeed: self.setting(Setting::SpectatorMaxSpeed),
+            accelerate: self.setting(Setting::Accelerate),
+            airaccelerate: self.setting(Setting::AirAccelerate),
+            wateraccelerate: self.setting(Setting::WaterAccelerate),
+            friction: self.setting(Setting::Friction),
+            waterfriction: self.setting(Setting::WaterFriction),
+            entgravity: 1.0,
+            rules,
+            settings,
+        };
     }
 
     /// The player's move from its edict and its client (QW-11.3): its box's centre at the
     /// player hull's, the level's movement settings with the client's gravity and top speed,
     /// and the solid entities within 256 units of it, by `AddLinksToPmove`.
-    fn player_move(&self, id: ClientId, role: Role, cmd: MoveCmd) -> Result<Moved, RunError> {
+    fn player_move(&mut self, id: ClientId, role: Role, cmd: MoveCmd) -> Result<Moved, RunError> {
         let player = id.edict();
         let (oldbuttons, entgravity, maxspeed) = self
             .server
@@ -257,50 +330,57 @@ impl ServerCall<'_, '_, '_> {
             .model(1.0)
             .copied()
             .ok_or_else(|| self.error(CollisionError::PushWithoutBsp))?;
-        let mut pm = PlayerMove::new(collision, world, &self.server.quakeworld.pmove);
+        let mut pm = PlayerMove::new(
+            PhysEnts::new(collision, world),
+            &self.server.quakeworld.pmove,
+        );
         let (origin, mins) = (self.vector(player, "origin"), self.vector(player, "mins"));
         pm.origin = origin + (mins - PLAYER_MINS);
         pm.velocity = self.vector(player, "velocity");
         pm.angles = self.angles(player, "v_angle");
-        pm.role = role;
+        pm.kind = Kind::quake_worlds(role, self.float(player, "health"));
         pm.waterjumptime = self.float(player, "teleport_time");
         pm.cmd = cmd;
-        pm.life = if self.float(player, "health") <= 0.0 {
-            Life::Dead
-        } else {
-            Life::Alive
-        };
         pm.oldbuttons = oldbuttons;
         pm.vars = MoveVars {
             entgravity,
             maxspeed,
-            ..self.server.quakeworld.movevars
+            ..self.server.movevars
         };
         let reach = Bounds::new(
             pm.origin.map(|o| o - PMOVE_REACH),
             pm.origin.map(|o| o + PMOVE_REACH),
         );
-        self.add_links_to_pmove(player, reach, &mut pm.physents)
+        self.add_links_to_pmove(player, reach, &mut pm.around.list)
             .map_err(|e| self.error(e))?;
         pm.player_move().map_err(|e| self.error(e))?;
         let pmove = self.server.quakeworld.pmove.after(&pm);
-        Ok(Moved {
-            pmove,
-            origin: pm.origin,
+        let moved = Moved {
+            origin: pm.origin - (mins - PLAYER_MINS),
             velocity: pm.velocity,
             angles: pm.angles,
+            down: DOWN,
+            safe: None,
             oldbuttons: pm.oldbuttons,
             waterjumptime: pm.waterjumptime,
             waterlevel: pm.waterlevel,
             watertype: pm.watertype,
             ground: pmove.ground(),
-            touched: pm
+            met: pm
                 .touches
                 .iter()
-                .filter_map(|&n| pm.physents.get(n))
-                .map(|pe| pe.info)
+                .filter_map(|touch| {
+                    let body = pm.around.list.get(touch.physent)?;
+                    Some(Met {
+                        ent: body.info,
+                        touches: true,
+                        velocity: touch.velocity,
+                    })
+                })
                 .collect(),
-        })
+        };
+        self.server.quakeworld.pmove = pmove;
+        Ok(moved)
     }
 
     /// `AddLinksToPmove` (QW-11.3): the solid entities linked where their bounds meet
@@ -362,29 +442,11 @@ impl ServerCall<'_, '_, '_> {
         touched: &mut BTreeSet<usize>,
     ) -> Result<(), RunError> {
         let player = id.edict();
-        if let Some(state) =
-            self.server
-                .clients
-                .get_mut(id)
-                .and_then(|slot| match slot.lifecycle_mut() {
-                    Lifecycle::QuakeWorld(client) => Some(&mut **client),
-                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
-                })
-        {
-            state.oldbuttons = moved.oldbuttons;
+        if let Some(slot) = self.server.clients.get_mut(id) {
+            slot.set_oldbuttons(moved.oldbuttons);
         }
         self.set_float(player, "teleport_time", moved.waterjumptime);
-        self.set_float(player, "waterlevel", f32::from(moved.waterlevel));
-        self.set_float(player, "watertype", int_to_float(moved.watertype));
-        let flags = float_to_int(self.float(player, "flags"));
-        if let Some(ground) = moved.ground {
-            self.set_float(player, "flags", int_to_float(flags | FL_ONGROUND));
-            self.set_entity(player, "groundentity", ground);
-        } else {
-            self.set_float(player, "flags", int_to_float(flags & !FL_ONGROUND));
-        }
-        let mins = self.vector(player, "mins");
-        self.set_vector(player, "origin", moved.origin - (mins - PLAYER_MINS));
+        self.put_player(player, moved);
         self.set_vector(player, "velocity", moved.velocity);
         self.set_angles(player, "v_angle", moved.angles);
         if role == Role::Spectator {
@@ -393,7 +455,7 @@ impl ServerCall<'_, '_, '_> {
         // "link into place and touch triggers"
         self.link_and_touch(player)?;
         // "touch other objects"
-        for &n in &moved.touched {
+        for &Met { ent: n, .. } in &moved.met {
             let touch = self.function(n, "touch");
             if touch == 0 || touched.contains(&n) {
                 continue;
@@ -407,6 +469,23 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
+    /// Where a move leaves a player, what it is in and what it stands on.
+    fn put_player(&mut self, player: usize, moved: &Moved) {
+        self.set_float(player, "waterlevel", f32::from(moved.waterlevel));
+        self.set_float(player, "watertype", int_to_float(moved.watertype));
+        let flags = self.flags(player);
+        if let Some(ground) = moved.ground {
+            self.set_flags(player, flags | FL_ONGROUND);
+            self.set_entity(player, "groundentity", ground);
+        } else {
+            self.set_flags(player, flags & !FL_ONGROUND);
+        }
+        if let Some(safe) = moved.safe {
+            self.set_vector(player, "oldorigin", safe);
+        }
+        self.set_vector(player, "origin", moved.origin);
+    }
+
     /// `SV_PostRunCmd` (QW-11.4): a player's `PlayerPostThink` and the missile it made; a
     /// spectator's `SpectatorThink` when the progs has one.
     fn post_run_cmd(&mut self, id: ClientId, role: Role) -> Result<(), RunError> {
@@ -417,10 +496,13 @@ impl ServerCall<'_, '_, '_> {
                 think => think,
             },
         };
-        self.set_time(self.clock());
+        self.set_time(self.command_time());
         let value = self.value_of(id.edict());
         self.set_global("self", Slot::from_i32(value));
-        self.run(think)?;
+        match self.server.rules.commands {
+            MoveRules::Fteqw if think == 0 => {}
+            MoveRules::QuakeWorld | MoveRules::Fteqw => self.run(think)?,
+        }
         if role == Role::Player {
             self.run_newmis(0.0)?;
         }
@@ -433,16 +515,27 @@ struct Moved {
     origin: Vec3,
     velocity: Vec3,
     angles: [f32; 3],
+    /// The way that the player falls.
+    down: Vec3,
+    /// The last place where it was not stuck, when the program is told of it.
+    safe: Option<Vec3>,
     oldbuttons: u8,
     waterjumptime: f32,
     waterlevel: u8,
     watertype: i32,
     /// The edict stood on.
     ground: Option<usize>,
-    /// The edicts touched, in order.
-    touched: Vec<usize>,
-    /// pmove.c's globals as the move leaves them.
-    pmove: PmoveGlobals,
+    /// What it met, in order.
+    met: Vec<Met>,
+}
+
+/// An entity that a player's move met.
+struct Met {
+    ent: usize,
+    /// Whether its `touch` runs.
+    touches: bool,
+    /// How fast the player went when they met.
+    velocity: Vec3,
 }
 
 #[cfg(test)]

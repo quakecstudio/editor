@@ -409,10 +409,13 @@ impl ServerCall<'_, '_, '_> {
                 message.write_bytes(&told);
             }
             message.write_bytes(&effects);
-            message.write_byte(SVC_SETANGLE);
-            message.write_angle(angles[0]);
-            message.write_angle(angles[1]);
-            message.write_angle(0.0);
+            // FTE has told it where to look as it entered (FTEBI-21.58).
+            if !keeps_what_it_is_told {
+                message.write_byte(SVC_SETANGLE);
+                message.write_angle(angles[0]);
+                message.write_angle(angles[1]);
+                message.write_angle(0.0);
+            }
         }
         let msglen = self.server.messages.sizes.msglen;
         let mut data = self.server.messages.message(msglen, Overflow::Allowed);
