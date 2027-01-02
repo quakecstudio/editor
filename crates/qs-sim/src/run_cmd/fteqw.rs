@@ -32,7 +32,8 @@ use crate::player::fteqw::PMF_LADDER;
 use crate::player::motion::JUMP_SPEED;
 use crate::player::{FL_WATERJUMP, UserCmd, angle_vectors, move_angle, wire_short};
 use crate::pmove::{
-    BUTTON_JUMP, Coordinates, DOWN, Kind, MoveCmd, MoveSettings, MoveVars, PlayerMove, PmoveGlobals,
+    BUTTON_JUMP, Coordinates, DOWN, HALF, Kind, MoveCmd, MoveSettings, MoveVars, PlayerMove,
+    PmoveGlobals,
 };
 use crate::protocol::SVC_SETANGLE;
 use crate::server::{FL_ONGROUND, ServerCall};
@@ -379,7 +380,10 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
                 self.set_named_global(&format!("input_{device}_{name}"), [Slot::ZERO]);
             }
             for name in ["origin", "velocity", "angles", "avelocity"] {
-                self.set_named_global(&format!("input_{device}_{name}"), [Slot::ZERO; 3]);
+                self.set_named_global(
+                    &format!("input_{device}_{name}"),
+                    Vec3::ZERO.get().map(Slot::from_f32),
+                );
             }
         }
     }
@@ -956,7 +960,7 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         let id = self.client_of(n);
         let number = |call: &Self, name| call.named_global(name).as_f32();
         let vector = |call: &Self, name| call.named_global_vector(name).unwrap_or(Vec3::ZERO);
-        let lasts = f64::from(number(self, "input_timelength")) * MS_PER_SECOND + 0.5;
+        let lasts = f64::from(number(self, "input_timelength")) * MS_PER_SECOND + HALF;
         let mut left = u32::try_from(double_to_int(lasts)).unwrap_or(0);
         let angles = vector(self, "input_angles").get();
         let moves = vector(self, "input_movevalues").get();

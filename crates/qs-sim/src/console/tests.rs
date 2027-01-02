@@ -1073,7 +1073,7 @@ fn fog_is_the_clients_command() {
 fn dprint_prints_only_for_a_developer() {
     let source = "void(string a, string b) dprint = #25;\n\
         void() StartFrame = { dprint(\"two\", \" parts\\n\"); };\n";
-    let mut run = player(&ledge(), "", "", source);
+    let mut run = player(&ledge(), "setorigin(self, '0 0 24');", "", source);
     run.connect();
     printed(&mut run);
     run.frames(1, 0.1).unwrap();
@@ -1081,4 +1081,21 @@ fn dprint_prints_only_for_a_developer() {
     console(&mut run, "developer 1\n");
     run.frames(1, 0.1).unwrap();
     assert_eq!(printed(&mut run), ["two parts"]);
+}
+
+// spec PHYS-8.7: a developer is told of a player that was stuck, and of one that still is
+#[test]
+fn a_developer_is_told_of_a_stuck_player() {
+    let told = |at: &str, old: &str| {
+        let put = format!("setorigin(self, '{at}'); self.oldorigin = '{old}';");
+        let mut run = player(&ledge(), &put, "", "");
+        run.connect();
+        console(&mut run, "developer 1\n");
+        run.frames(1, 0.01).unwrap();
+        printed(&mut run)
+    };
+    assert!(told("50 0 24", "0 0 0").is_empty());
+    assert_eq!(told("50 0 20", "60 5 40"), ["Unstuck."]);
+    assert_eq!(told("50 0 20", "0 0 0"), ["Unstuck."]);
+    assert_eq!(told("50 0 -100", "0 0 0"), ["player is stuck."]);
 }

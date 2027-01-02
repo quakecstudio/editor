@@ -61,6 +61,7 @@ fn marked(world: &World) -> usize {
 
 // spec FTEBI-21.16: what moves the players is said by the program, the game, the number of players
 // and the setting. The limit of a speed shows it.
+// spec PRULE-2.1: and by whether the server has more than one slot
 // spec PRULE-2.2: where the frames move them each part of a speed is held by itself
 #[test]
 fn a_program_says_what_moves_the_players() {
@@ -537,6 +538,7 @@ fn a_program_loaded_again_has_its_own_end_frame() {
     assert_eq!(run.world.float(TICKER, "frags"), before + 10.0);
 }
 
+// spec PRULE-2.15: what ends a frame
 // spec FTEBI-21.68: `EndFrame` runs for the world once all has moved, at the time the frame ends
 #[test]
 fn end_frame_runs_last() {

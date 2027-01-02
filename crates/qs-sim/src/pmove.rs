@@ -82,8 +82,9 @@ const NUDGES: [f32; 3] = [0.0, -1.0 / 8.0, 1.0 / 8.0];
 const NUDGE_FURTHER: f32 = 2.0 / 8.0;
 /// `pmove.cmd.msec * 0.001`, a millisecond in seconds (QW-10.1).
 const MSEC: f64 = 0.001;
-/// `(player_mins[2] + player_maxs[2])*0.5`: the middle of the player's box (QW-10.6).
-const HALF: f64 = 0.5;
+/// `(player_mins[2] + player_maxs[2])*0.5`: the middle of the player's box (QW-10.6). It is also what
+/// a number has added before its part after the point is cut, to go to the nearest.
+pub(crate) const HALF: f64 = 0.5;
 /// The water level with the waist under, from which the player swims (QW-10.6).
 const WATERLEVEL_WAIST: u8 = 2;
 /// The water level with the eyes under (QW-10.6).

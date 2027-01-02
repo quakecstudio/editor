@@ -42,6 +42,7 @@ import tomllib
 # gives its class by crate.
 GAME_TYPES = {
     ("qs-bsp", "BspFormat"): "rule",
+    ("qs-sim", "MoveRules"): "rule",
     ("qs-mdl", "MdlRules"): "rule",
     ("qc-progs", "Definitions"): "rule",
     ("qc-progs", "Game"): {"qs-game": "choice", "*": "rule"},

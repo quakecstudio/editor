@@ -21,7 +21,7 @@ use qs_sim::protocol::quakeworld::{
     TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNING2, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3,
     U_COLORMAP, U_MODEL, U_MOREBITS, U_ORIGIN1, U_REMOVE,
 };
-use qs_sim::quakeworld_client::{MoveCmd, NetAdr, Show, Shown};
+use qs_sim::quakeworld_client::{MoveCmd, MoveRules, NetAdr, Show, Shown};
 use qs_units::{Axis, Vec3};
 
 use super::{QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
@@ -701,6 +701,39 @@ fn the_server_cannot_set_a_star_key_in_the_serverinfo() {
         .string("72");
     read(&mut client, 0.0, msg).unwrap();
     assert_eq!(qw(&client).serverinfo(), b"\\maxfps\\72");
+}
+
+// spec PRULE-2.27: the client moves its player by the settings that FTE's server tells it in the
+// serverinfo, and one of another server by none
+#[test]
+fn the_serverinfo_has_the_settings_of_a_move() {
+    let told = || {
+        Msg::default()
+            .byte(SVC_SERVERINFO)
+            .string("pm_airstep")
+            .string("1")
+            .byte(SVC_SERVERINFO)
+            .string("pm_stepheight")
+            .string("24")
+    };
+    let on = |client: Client| {
+        let mut client = client;
+        read(&mut client, 0.0, serverdata(0)).unwrap();
+        let before = qw(&client).prediction.movevars;
+        read(&mut client, 0.0, told()).unwrap();
+        let after = qw(&client).prediction.movevars;
+        (before, after)
+    };
+    let client = || Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
+    let (before, after) = on(client().on_fteqw_server());
+    assert_eq!(before.rules, MoveRules::Fteqw);
+    assert!(!before.settings.air_step && after.settings.air_step);
+    assert_eq!(after.settings.step_height.to_bits(), 24_f32.to_bits());
+    assert_ne!(before.settings.step_height.to_bits(), 24_f32.to_bits());
+    assert_eq!(after.gravity.to_bits(), before.gravity.to_bits());
+    let (before, after) = on(client());
+    assert_eq!(after.rules, MoveRules::QuakeWorld);
+    assert_eq!(after.settings, before.settings);
 }
 
 /// The last packet the client sent ends `clc_delta` from `sequence`.

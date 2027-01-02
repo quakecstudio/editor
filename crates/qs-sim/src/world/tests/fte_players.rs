@@ -10,6 +10,7 @@ use super::{
     P, PLAYER_SIZE, Running, compile_for_fteqw, ledge, ledge_over, moved, quake_on, running_from,
 };
 use crate::fixtures::{CONTENTS_SOLID, MapSpec, node, plane};
+use crate::player::angle_vectors;
 use crate::{LoadOptions, MaxPlayers, UserCmd};
 
 /// The contents of a ladder, which FTE reads in a map of Half-Life's.
@@ -363,6 +364,34 @@ fn a_jump_is_the_engines_and_comes_before_friction() {
     let [across, _, up] = after(0);
     assert!(across < 299.0, "{across}");
     assert_eq!(up, 0.0);
+}
+
+// spec FTEBI-21.56: the model of a player on a wall stands on it, and leans the way it looks
+#[test]
+fn a_model_stands_on_the_wall() {
+    let spec = Spec {
+        put: "self.gravitydir = '1 0 0'; setorigin(self, '0 0 100');",
+        more: ".vector gravitydir;",
+        settings: &BY_COMMANDS,
+        ..Spec::default()
+    };
+    let stands = |yaw: f32| {
+        let cmd = UserCmd {
+            angles: [0.0, yaw, 0.0],
+            ..UserCmd::default()
+        };
+        let run = moved(&mut spec.on(&ledge()), cmd, 1, TIC).vector(P, "angles");
+        // A model's pitch is upside down.
+        let [pitch, yaw, roll] = run;
+        let (ahead, _, up) = angle_vectors([-pitch, yaw, roll]);
+        (ahead, up)
+    };
+    let (ahead, up) = stands(90.0);
+    assert!(ahead.y() > 0.999 && up.x() < -0.999, "{ahead:?} {up:?}");
+    // It looks halfway off the wall, and leans less than that.
+    let (ahead, up) = stands(135.0);
+    assert!((-0.7..-0.1).contains(&ahead.x()), "{ahead:?}");
+    assert!(up.x() < -0.7, "{up:?}");
 }
 
 // spec FTEBI-21.57: a client of a NetQuake program finds what the entity had, and the engine

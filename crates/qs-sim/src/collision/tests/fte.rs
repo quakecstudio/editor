@@ -173,6 +173,7 @@ fn an_entity_in_many_leaves_is_seen_from_everywhere() {
     assert!(host.collision.in_pvs(1, &[1, 0, 0, 0, 0, 0]));
 }
 
+// spec PRULE-2.24: where an entity is linked
 // spec FTEBI-21.6: what is not solid is listed too, unless the setting says not to
 #[test]
 fn what_is_not_solid_is_listed_by_a_setting() {
@@ -284,6 +285,7 @@ fn asks_for(hull: f32) -> TestHost {
     host
 }
 
+// spec PRULE-2.22: the hull of a mover
 // spec FTEBI-21.2: an entity asks for a hull of the map in its `hull`, which a program's own move
 // does not use
 #[test]

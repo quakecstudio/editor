@@ -628,6 +628,62 @@ fn a_jump_is_once_a_press() {
     assert_eq!(jump(Some(0), 0, Kind::Dead), (0.0, BUTTON_JUMP, Some(0)));
 }
 
+// spec PRULE-2.27: `pm_ktjump` gives a player that falls a share of the speed of a jump
+#[test]
+fn a_falling_player_jumps_as_high_by_a_setting() {
+    let jump = |kt_jump, falls: f32| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.vars.rules = MoveRules::Fteqw;
+                pm.vars.settings.kt_jump = kt_jump;
+                // The ground does not take the speed into it away.
+                pm.vars.settings.keeps_ground = true;
+                pm.onground = Some(0);
+                pm.velocity = Vec3::new(0.0, 0.0, falls);
+            },
+            |pm| {
+                pm.cmd.buttons = BUTTON_JUMP;
+                pm.check_jump();
+                pm.velocity.z()
+            },
+        )
+    };
+    assert_eq!(jump(0.0, -100.0), 170.0);
+    assert_eq!(jump(0.5, -100.0), 220.0);
+    assert_eq!(jump(1.0, -100.0), 270.0);
+    assert_eq!(
+        jump(1.0, 30.0),
+        300.0,
+        "a player that rises keeps its speed"
+    );
+}
+
+// spec PRULE-2.27: with `pm_slidyslopes` a player that stands on a slope slides down it
+#[test]
+fn a_player_slides_down_a_slope_by_a_setting() {
+    let goes = |slidy_slopes| {
+        let mut slope = MapSpec::default();
+        slope.planes[1] = plane([0.6, 0.0, 0.8], STANDING.z() * 0.8, 3);
+        with_move(
+            &slope,
+            |pm| {
+                pm.vars.rules = MoveRules::Fteqw;
+                pm.vars.settings.slide_fix = true;
+                pm.vars.settings.slidy_slopes = slidy_slopes;
+                pm.origin = STANDING.with_z(STANDING.z() + 0.1);
+                pm.cmd.msec = 50;
+            },
+            |pm| {
+                pm.player_move().unwrap();
+                pm.origin.x()
+            },
+        )
+    };
+    assert_eq!(goes(false), 0.0);
+    assert!(goes(true) > 0.1, "{}", goes(true));
+}
+
 // spec QW-10.7: in deep liquid the button swims up, by the liquid
 #[test]
 fn the_jump_button_swims_up() {

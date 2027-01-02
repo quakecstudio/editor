@@ -12,6 +12,7 @@
 use qc_progs::GameProfile;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
+use super::HALF;
 use crate::clients::Role;
 use crate::player::motion::STEP_HEIGHT;
 
@@ -191,7 +192,9 @@ impl Coordinates {
     pub(super) fn nearest(self, part: f32) -> f32 {
         match self {
             Self::Any => part,
-            Self::Eighths => (part * EIGHTHS + 0.5_f32.copysign(part)).trunc() / EIGHTHS,
+            Self::Eighths => {
+                (part * EIGHTHS + double_to_float(HALF).copysign(part)).trunc() / EIGHTHS
+            }
         }
     }
 }
@@ -201,7 +204,7 @@ const EIGHTHS: f32 = 8.0;
 
 /// `floor(x*8 + 0.5)/8.0`: a place beyond a portal (FTEBI-21.49).
 pub(crate) fn to_eighth(part: f32) -> f32 {
-    let steps = f64::from(part * EIGHTHS) + 0.5;
+    let steps = f64::from(part * EIGHTHS) + HALF;
     double_to_float(steps.floor() / f64::from(EIGHTHS))
 }
 

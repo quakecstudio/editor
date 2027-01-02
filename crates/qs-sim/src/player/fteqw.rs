@@ -167,7 +167,7 @@ impl ServerCall<'_, '_, '_> {
         if self.float(n, "health") <= 0.0 && role == Role::Player {
             return Ok(());
         }
-        self.show_view(n);
+        self.turn_model(n, self.angles(n, "v_angle"));
         if self.flags(n) & FL_WATERJUMP != 0 {
             self.water_jump(n);
             return Ok(());
@@ -196,12 +196,15 @@ impl ServerCall<'_, '_, '_> {
 
     /// `SV_AirMove` of a player as it stands or falls.
     fn run_or_fall(&mut self, n: usize, cmd: &UserCmd, frametime: f64) -> Result<(), RunError> {
-        let ground = if self.flags(n) & FL_ONGROUND == 0 {
+        self.air_move(n, cmd, self.ground_of(n), frametime)
+    }
+
+    fn ground_of(&self, n: usize) -> Ground {
+        if self.flags(n) & FL_ONGROUND == 0 {
             Ground::Off
         } else {
             Ground::On
-        };
-        self.air_move(n, cmd, ground, frametime)
+        }
     }
 
     /// Where a player that does not walk wishes to go.
@@ -282,7 +285,7 @@ impl ServerCall<'_, '_, '_> {
     pub(super) fn walk_up_and_down(&mut self, n: usize, frametime: f64) -> Result<(), RunError> {
         let down = self.gravity_way(n);
         self.check_velocity(n);
-        let stood = self.flags(n) & FL_ONGROUND != 0;
+        let stood = self.ground_of(n);
         self.set_flags(n, self.flags(n) & !FL_ONGROUND);
         let start = self.walked(n);
         let blocked = self.fly_move(n, double_to_float(frametime), &mut None)?;
@@ -310,7 +313,7 @@ impl ServerCall<'_, '_, '_> {
                 self.wall_friction(n, &wall);
             }
         } else if !self.is_on("sv_gameplayfix_stepdown")
-            || !stood
+            || stood == Ground::Off
             || -falling > 0.0
             || self.flags(n) & FL_ONGROUND != 0
             || self.float(n, "waterlevel") >= WATER_TO_WAIST
@@ -332,7 +335,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Whether a player that ran into a wall at `velocity` tries to step onto it.
-    fn may_step(&self, n: usize, velocity: Vec3, stood: bool) -> bool {
+    fn may_step(&self, n: usize, velocity: Vec3, stood: Ground) -> bool {
         if velocity.x().abs() < STEP_PROGRESS && velocity.y().abs() < STEP_PROGRESS {
             return false;
         }
@@ -340,7 +343,7 @@ impl ServerCall<'_, '_, '_> {
             MoveType::Fly | MoveType::FlyWorldOnly => true,
             MoveType::Walk => {
                 let steps_in_air = self.number_when_set("pm_airstep").unwrap_or(0.0) != 0.0;
-                steps_in_air || stood || self.float(n, "waterlevel") != 0.0
+                steps_in_air || stood == Ground::On || self.float(n, "waterlevel") != 0.0
             }
             _ => false,
         }

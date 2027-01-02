@@ -227,6 +227,18 @@ impl ServerCall<'_, '_, '_> {
         calc_roll(angles, velocity, roll)
     }
 
+    /// "show 1/3 the pitch angle and all the roll angle" of `looks` in the player's model. It leans
+    /// by the way that the model faced before (PHYS-9.1, FTEBI-21.38).
+    fn turn_model(&mut self, ent: usize, looks: [f32; 3]) {
+        let mut angles = self.angles(ent, "angles");
+        angles[2] = self.calc_roll(angles, self.vector(ent, "velocity")) * MODEL_ROLL;
+        if self.float(ent, "fixangle") == 0.0 {
+            angles[0] = -looks[0] / MODEL_PITCH;
+            angles[1] = looks[1];
+        }
+        self.set_angles(ent, "angles", angles);
+    }
+
     /// `SV_ReadClientMove`: the command as it arrives, its angles through `MSG_WriteAngle`
     /// and its moves through `MSG_WriteShort`, then `v_angle`, the buttons and the impulse
     /// (PHYS-9.6); a Hexen II client's angles through Hexen II's `MSG_WriteAngle` (H2-17.9).
@@ -295,14 +307,7 @@ impl ServerCall<'_, '_, '_> {
         }
         let v_angle =
             Vec3::from(self.angles(ent, "v_angle")) + Vec3::from(self.angles(ent, "punchangle"));
-        let v_angle = v_angle.get();
-        let mut angles = self.angles(ent, "angles");
-        angles[2] = self.calc_roll(angles, self.vector(ent, "velocity")) * MODEL_ROLL;
-        if self.float(ent, "fixangle") == 0.0 {
-            angles[0] = -v_angle[0] / MODEL_PITCH;
-            angles[1] = v_angle[1];
-        }
-        self.set_angles(ent, "angles", angles);
+        self.turn_model(ent, v_angle.get());
         if self.flags(ent) & FL_WATERJUMP != 0 {
             self.water_jump(ent);
             return Ok(());
@@ -714,7 +719,7 @@ impl ServerCall<'_, '_, '_> {
         let old = self.vector(ent, "oldorigin");
         self.set_vector(ent, "origin", old);
         if !stuck(self)? {
-            // "Unstuck."
+            self.con_dprintf(b"Unstuck.\n")?;
             return self.link_and_touch(ent);
         }
         let most = match self.server.rules.walk {
@@ -726,14 +731,14 @@ impl ServerCall<'_, '_, '_> {
                 for j in [-1.0, 0.0, 1.0] {
                     self.set_vector(ent, "origin", org + Vec3::new(i, j, int_to_float(z)));
                     if !stuck(self)? {
+                        self.con_dprintf(b"Unstuck.\n")?;
                         return self.link_and_touch(ent);
                     }
                 }
             }
         }
-        // "player is stuck."
         self.set_vector(ent, "origin", org);
-        Ok(())
+        self.con_dprintf(b"player is stuck.\n")
     }
 
     /// `SV_WallFriction` (PHYS-8.5).
