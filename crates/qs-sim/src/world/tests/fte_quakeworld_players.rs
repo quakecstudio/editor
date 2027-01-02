@@ -6,6 +6,7 @@ use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 
 use super::P;
 use crate::pmove::MoveCmd;
+use crate::run_cmd::fteqw::Turn;
 use crate::world::quakeworld::tests::{
     checked_models, first, quake_world_progs_with, settled_with, sign_on,
 };
@@ -78,6 +79,35 @@ fn a_silent_players_last_command_goes_on() {
     assert_eq!(world.float(P, "armorvalue"), 7.0);
 }
 
+// spec FTEBI-21.45: the frames of a client that sends nothing run its command as its own do, so it
+// goes ever faster
+#[test]
+fn a_silent_player_speeds_up() {
+    let bytes = program("");
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = world_of(&progs, &[]);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    world.with_call(&progs, |call| {
+        let cmd = MoveCmd {
+            msec: 10,
+            moves: [200, 0, 0],
+            ..MoveCmd::default()
+        };
+        call.client_move(first(), [cmd; 3], 0).unwrap();
+        // The frames take a player over whose command could not run as it came.
+        let slot = call.server.clients.get_mut(first()).unwrap();
+        slot.fte.commands.turn = Turn::Waits;
+        for _ in 0..5 {
+            call.server.builtins.engine_mut().clock += 0.02;
+            call.server.frames.now += 0.02;
+            call.physics(0.02, &[]).unwrap();
+        }
+    });
+    // A command of 10 milliseconds makes it go at 20.
+    let speed = world.vector(P, "velocity")[0];
+    assert!(speed > 60.0, "{speed}");
+}
+
 // spec FTEBI-21.59: as many frames run as bring the server up to its clock, `sv_limittics` at
 // most, each `sv_maxtic` long at most and `sv_mintic` at least
 #[test]
@@ -111,6 +141,49 @@ fn a_server_catches_up_in_frames() {
     frames_of(&mut slow, 0.0);
     let runs = [0.02, 0.02, 0.02, 0.02].map(|length| frames_of(&mut slow, length));
     assert_eq!(runs, [0.0, 0.0, 1.0, 0.0]);
+}
+
+// spec FTEBI-21.59: a part of time is left for the next frame when it is under `sv_mintic`, and cut
+// in parts only when it is over `sv_maxtic`
+#[test]
+fn a_frame_lasts_as_long_as_it_may() {
+    let bytes = program(
+        "entity(entity e) nextent = #47;\nvoid() StartFrame = { local entity e; \
+         e = nextent(world); e.frags = e.frags * 100 + frametime * 64; };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    // How long each frame is, in parts of 64 of a second, as the digits of a number. Its clock is
+    // ahead by `ahead`.
+    let frames = |settings: &[(&str, &str)], ahead: f64, length: f64| {
+        let mut world = world_of(&progs, settings);
+        sign_on(&mut world, &progs, first(), "\\name\\a");
+        world.server.builtins.engine_mut().clock = 8.0;
+        world.server.frames.ran_to = 8.0 - ahead;
+        world.set_float_field(P, "frags", 0.0);
+        world.frame(&progs, length).unwrap();
+        (world.float(P, "frags"), world.server.frames.ran_to)
+    };
+    let least = [("sv_mintic", "0.0625"), ("sv_maxtic", "0.125")];
+    assert_eq!(frames(&least, 0.0, 0.0625), (4.0, 8.0625));
+    assert_eq!(frames(&least, 0.0, 0.046_875), (0.0, 8.0));
+    assert_eq!(frames(&least, 0.0, 0.125), (8.0, 8.125));
+    assert_eq!(frames(&least, 0.0, 0.1875), (804.0, 8.1875));
+    assert_eq!(frames(&least, -1.0, 0.0625), (0.0, 8.0625));
+    let once = [least[0], least[1], ("sv_limittics", "1")];
+    assert_eq!(frames(&once, 0.0, 0.25), (808.0, 8.25));
+    assert_eq!(frames(&once, 0.0, 0.5), (8.0, 8.5));
+    let any = [("sv_mintic", "0"), ("sv_maxtic", "0")];
+    assert_eq!(frames(&any, 0.0, 0.5), (32.0, 8.5));
+}
+
+// spec FTEBI-21.59: a level begins with its clock a frame ahead
+#[test]
+fn a_level_begins_a_frame_behind_its_clock() {
+    let bytes = program("");
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let world = world_of(&progs, &[]);
+    let ahead = world.server.builtins.engine().clock - world.server.frames.ran_to;
+    assert!((ahead - 0.1).abs() < 0.0001, "{ahead}");
 }
 
 // spec FTEBI-25.12: a player whom the frames move answers with its moves too, and does not go there

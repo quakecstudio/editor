@@ -1758,4 +1758,5 @@ fn a_rebuilt_map_keeps_the_model_list_and_other_bsps() {
 }
 
 mod fte;
+mod fte_player;
 mod hexen2;

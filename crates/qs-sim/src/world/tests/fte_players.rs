@@ -5,12 +5,14 @@
 
 use qc_progs::{Engine, Progs, ReadOptions};
 use qs_bsp::ClipNode;
+use qs_units::Vec3;
 
 use super::{
     P, PLAYER_SIZE, Running, compile_for_fteqw, ledge, ledge_over, moved, quake_on, running_from,
 };
 use crate::fixtures::{CONTENTS_SOLID, MapSpec, node, plane};
 use crate::player::angle_vectors;
+use crate::pmove::Crossing;
 use crate::{LoadOptions, MaxPlayers, UserCmd};
 
 /// The contents of a ladder, which FTE reads in a map of Half-Life's.
@@ -528,4 +530,88 @@ fn a_short_frame_is_a_frame() {
     run.frames(3, 0.001).unwrap();
     assert_eq!(run.world.float(P, "frags"), 3.0);
     assert_eq!(run.world.float(P, "ammo_shells"), 0.001);
+}
+
+// spec FTEBI-21.40: a command that comes while the game is paused moves nobody
+#[test]
+fn a_paused_players_command_does_nothing() {
+    let moves = |paused| {
+        let spec = Spec {
+            put: "setorigin(self, '0 0 24');",
+            settings: &BY_COMMANDS,
+            ..Spec::default()
+        };
+        let mut run = spec.on(&ledge());
+        run.world.server.paused = paused;
+        moved(&mut run, ahead(200.0), 2, TIC).vector(P, "velocity")[0] > 0.0
+    };
+    assert_eq!([false, true].map(moves), [true, false]);
+}
+
+/// A portal that sends what goes into it to '200 0 50', turned as `turn` says.
+fn portal(turn: &str) -> String {
+    format!(
+        ".vector(vector, vector) camera_transform;\n\
+         vector(vector from, vector facing) far = {{ self.frags = self.frags + 1; {turn} \
+         return '200.07 0 50'; }};\n"
+    )
+}
+
+// spec FTEBI-21.49: a player comes out of a portal at an eighth of a unit, turned as the portal
+// turns it, or not at all where it does not fit
+#[test]
+fn a_portal_turns_a_player() {
+    // What goes along x goes along y.
+    const SIDEWAYS: &str = "v_forward = '0 1 0' * v_forward_x - '1 0 0' * v_forward_y + \
+        '0 0 1' * v_forward_z; v_right = '0 1 0' * v_right_x - '1 0 0' * v_right_y + \
+        '0 0 1' * v_right_z;";
+    /// What goes down goes along x.
+    const TIPPED: &str = "v_up = '-1 0 0' * v_up_z;";
+    let crosses = |turn: &str, speed: f32, fits: bool| {
+        let more = portal(turn);
+        let spec = Spec {
+            put: "local entity e = spawn(); e.camera_transform = far; self.owner = e;",
+            more: &more,
+            ..Spec::default()
+        };
+        let mut run = spec.on(&ledge());
+        let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
+        let down = Vec3::new(0.0, 0.0, -1.0);
+        let goes = Vec3::new(speed, 0.0, 0.0);
+        run.world.with_call(&progs, |call| {
+            let portal = P + 1;
+            let was = call.global("self").as_i32();
+            let crossing = Crossing {
+                from: Vec3::new(0.0, 0.0, 50.0),
+                rest: goes * 0.5,
+                velocity: goes,
+                angles: [10.0, 0.0, 0.0],
+                down,
+            };
+            let mut tried = None;
+            let beyond = call.cross_portal(portal, crossing, |_, place| {
+                tried = Some(place);
+                Ok(fits)
+            });
+            assert_eq!(tried, Some(Vec3::new(200.125, 0.0, 50.0)));
+            assert_eq!(call.global("self").as_i32(), was);
+            beyond.unwrap()
+        })
+    };
+    assert!(crosses(SIDEWAYS, 100.0, false).is_none());
+    let beyond = crosses(SIDEWAYS, 100.0, true).unwrap();
+    assert_eq!(beyond.from, Vec3::new(200.125, 0.0, 50.0));
+    assert_eq!(beyond.velocity, Vec3::new(0.0, 100.0, 0.0));
+    assert_eq!(beyond.rest, Vec3::new(0.0, 50.0, 0.0));
+    assert_eq!(beyond.down, Vec3::new(0.0, 0.0, -1.0));
+    let [pitch, yaw, _] = beyond.angles;
+    assert!(
+        (pitch - 10.0).abs() < 0.1 && (yaw - 90.0).abs() < 0.1,
+        "{beyond:?}"
+    );
+
+    // One that comes out another way up goes at 200 at least.
+    let speed = |before| crosses(TIPPED, before, true).unwrap().velocity;
+    assert_eq!(speed(100.0), Vec3::new(200.0, 0.0, 0.0));
+    assert_eq!(speed(300.0), Vec3::new(300.0, 0.0, 0.0));
 }
