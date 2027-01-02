@@ -456,6 +456,22 @@ fn a_rule_of_the_game_is_told() {
     assert_eq!(who(&sent, b"sv_gravity"), NONE);
 }
 
+// spec FTEBI-34.14: so is one that the game has no setting for until someone sets it
+#[test]
+fn a_rule_that_is_new_to_the_game_is_told() {
+    let bytes = quake_world_progs_with("", "");
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = quakeworld(&progs);
+    let value = |world: &World| {
+        let info = world.server.builtins.engine().cvars.info();
+        info.blob_for_key(InfoTable::Server, b"coop")
+    };
+    assert_eq!(value(&world), None);
+    world.console("set coop 1\n");
+    world.execute_console(&progs);
+    assert_eq!(value(&world), Some(b"1".to_vec()));
+}
+
 // spec FTEBI-34.11: a name keeps its colours and loses what would spoil a line
 #[test]
 fn a_name_keeps_its_colors() {

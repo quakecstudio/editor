@@ -98,7 +98,7 @@ impl HostState {
         }
         if options.profile.starts_as_fte() {
             for name in FTE_SERVERINFO {
-                if cvars.text(name).is_some() && cvars.server_info_name(name).is_none() {
+                if cvars.server_info_name(name).is_none() {
                     cvars.tell_clients(name);
                 }
             }

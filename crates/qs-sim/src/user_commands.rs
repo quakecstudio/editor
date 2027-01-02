@@ -322,7 +322,8 @@ impl ServerCall<'_, '_, '_> {
             b"kill" => self.kill(ent)?,
             b"name" => self.name(ent, &words)?,
             b"color" => self.color(ent, &words)?,
-            b"playerclass" if self.game().has_player_classes() => self.player_class(ent, &words)?,
+            // The names above have it for a game with classes.
+            H2_PLAYERCLASS => self.player_class(ent, &words)?,
             b"pause" => self.pause(ent)?,
             b"say" => self.say(ent, &words, SayTo::All),
             b"say_team" => self.say(ent, &words, SayTo::Team),
