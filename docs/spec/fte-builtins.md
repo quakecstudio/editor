@@ -65,6 +65,9 @@ them, a kind at a time. Until then `ex_localsound`, `ex_finaleFinished`, `ex_Che
   The manifest's commands then set some of them for the game that was found (FTEBI-53.1). For Quake they set
   `com_parseutf8` to 0, and for Hexen II to -1. `lang` starts empty, where FTE gives it the computer's language.
 - **FTEBI-2.2** A server has room for 16384 models and 4096 sounds, number 0 of each included.
+- **FTEBI-2.3** What a program writes for everyone, for `multicast` or for those who come in later has room for 65536
+  bytes, and a program that writes more ends. What may be lost has the size of its protocol (NET-6.11). FTE gives it
+  1024 bytes, which is the size of id's protocol alone. In a game of QuakeWorld's every message has QuakeWorld's size.
 - **FTEBI-2.4** An error that a builtin raises itself ends the server with the message. When the setting `developer`
   is not 0 the message is printed instead, the call gives 0, and the program goes on.
 - **FTEBI-2.5** `dprint` prints only when the setting `developer` is not 0.
@@ -78,6 +81,7 @@ them, a kind at a time. Until then `ex_localsound`, `ex_finaleFinished`, `ex_Che
 
   | The name | Its second name |
   | --- | --- |
+  | `bgmvolume` | `musicvolume` |
   | `com_fullgamename` | `fs_gamename` |
   | `com_protocolname` | `com_gamename` |
   | `fs_basepath` | `fs_basedir` |
@@ -91,9 +95,15 @@ them, a kind at a time. Until then `ex_localsound`, `ex_finaleFinished`, `ex_Che
   | `pm_edgefriction` | `edgefriction` |
   | `pm_stepheight` | `sv_stepheight` |
   | `pr_maxedicts` | `max_edicts` |
+  | `s_doppler` | `snd_doppler` |
+  | `s_doppler_max` | `snd_doppler_max` |
+  | `s_doppler_min` | `snd_doppler_min` |
+  | `s_localvolume` | `snd_localvolume` |
+  | `s_nominaldistance` | `snd_soundradius` |
   | `sv_gameplayfix_multiplethinks` | `sv_gameplayfix_multiplethinksperframe` |
   | `sv_nqplayerphysics` | `sv_nomsec` |
   | `sv_progs` | `progs` |
+  | `volume` | `s_volume` |
 - **FTEBI-2.10** `pr_maxedicts` is how many entities the next level has room for. Ours has room for 32000 at most
   (NET-6.12), where FTE has as many as the setting says.
 
@@ -750,11 +760,76 @@ the first program that has the name, and -3 the last. A game has one program her
 
 ## FTEBI-23 Names added late
 
-**Source:** `server/sv_init.c`, `SV_ModelIndex`.
+**Source:** `server/sv_init.c`, `SV_ModelIndex`; `server/sv_send.c`, `SV_StartSound`; `server/pr_cmds.c`,
+`PF_precache_sound_Internal`.
 
+- **FTEBI-23.1** A sound that starts and is not in the list is added to it, and the console says
+  `WARNING: SV_StartSound: sound` and the name, and `not precached`. Each client is told of it (FTEBI-30.3) before it is
+  sent the sound. When the list is full nothing is heard.
 - **FTEBI-23.2** A model that a field names and that is not in the list is added to it, the clients are told of it
   (FTEBI-30.3), and a developer reads `WARNING: SV_ModelIndex: model` and the name, and `not precached`. When the list
   is full the model's number is the length of the list.
+
+## FTEBI-24 Messages that a program writes
+
+**Source:** `server/sv_send.c`, `SV_MulticastProtExt`, `SV_MulticastCB`, `SV_FlushBroadcasts`; `server/pr_cmds.c`,
+`PF_multicast`, `QWWriteDest`, `NQWriteDest`, `Write_GetClient`, `PF_Write_BoundForNetwork`, `PF_WriteCoord`,
+`PF_WritePicture`, `PF_WriteString2`, `PF_WriteEntity`; `common/common.c`, `MSG_WriteUInt64`, `MSG_WriteInt64`,
+`MSG_WriteDouble`, `MSG_WriteEntity`, `MSG_WriteULEB128`, `MSG_WriteDir`.
+
+FTE's server writes each message twice, for clients of QuakeWorld and of NetQuake, and converts one into the other. Ours
+has clients of the game's own kind only, so it writes a message once.
+
+- **FTEBI-24.1** A message reaches real clients that are in the game. A bot is sent none.
+- **FTEBI-24.2** A client is sent what happens at a place when that place may be seen or heard from its eyes. The map's
+  visibility decides it. Everyone is sent it when the place is in the solid or the map has no visibility.
+- **FTEBI-24.3** A client closer than 1024 units hears what happens at a place, whatever the visibility.
+- **FTEBI-24.4** `dimension_send` is a set of bits, and a client is sent the message when its `dimension_see` has one of
+  them. A program without the global, or with 0 in it, sends to the first eight dimensions. A message for one client
+  goes there whatever the dimension.
+- **FTEBI-24.5** `sv_nopvs` sends each message to everyone. In a game that is not QuakeWorld's, what may be heard
+  reaches everyone too. FTE computes which places hear each other in deathmatch and coop, and does not in a game for one
+  player.
+- **FTEBI-24.6** `multicast` sends what the program wrote for `MSG_MULTICAST`, and does nothing when that is empty. Its
+  second parameter says who gets the message:
+
+  | Number | Who | May be lost |
+  | --- | --- | --- |
+  | 0, 3 | everyone | 0 |
+  | 1, 4 | who may hear the place | 1 |
+  | 2, 5 | who may see the place | 2 |
+  | 6, 7 | `msg_entity`, and the spectators that follow it | 6 |
+  | 8 | everyone, and each client that enters later | no |
+  | 9, 10 | `msg_entity` alone | 9 |
+
+  Any other number ends the program's run. With `sv_csqcdebug` a message for the client program has its length after its
+  first byte.
+- **FTEBI-24.7** A message that may be lost waits for the client's next datagram, and is dropped when it does not fit
+  there.
+- **FTEBI-24.8** The first parameter of a `Write` builtin is where it writes:
+  - 0, `MSG_BROADCAST`, is everyone, and may be lost.
+  - 1, `MSG_ONE`, is the client in `msg_entity`. Nothing is written when that is no client.
+  - 2, `MSG_ALL`, is everyone.
+  - 3, `MSG_INIT`, is each client as it enters. It is refused after the level has started.
+  - 4, `MSG_MULTICAST`, waits for `multicast`.
+  - 5, `MSG_CSQC`, is what `SendEntity` tells a client program. Anywhere else it ends the program's run.
+  - Any other number is refused with "WriteDest: bad destination".
+- **FTEBI-24.9** While `pr_nonetaccess` is set the `Write` builtins write nothing.
+- **FTEBI-24.10** These parts of a message are FTE's own:
+  - An entity takes two bytes. An entity from number 32768 up takes three.
+  - `WriteInt64` and `WriteUInt64` take one to nine bytes. The first byte starts with as many set bits as bytes follow
+    it. A number with a sign has the sign in its lowest bit.
+  - `WriteDouble` takes eight bytes, and `WriteFloat` four, the lowest first.
+  - `WriteUnterminatedString` writes a text without the 0 at its end.
+  - `WritePicture` writes the picture's name and a length of 0, so the client reads its own copy.
+- **FTEBI-24.11** A number that does not fit its part loses its high bits. A developer reads a warning with the number,
+  the range and what is left of it.
+- **FTEBI-24.12** The builtins of the QuakeTest table that write to one client take the client as their first parameter.
+  The ones that write to everyone take only the value, and what they write may be lost.
+- **FTEBI-24.13** What a program writes to everyone between two frames, such as in `ConsoleCmd`, is sent with the next
+  frame. id's server empties that buffer at the start of a frame, and FTE's empties it after sending.
+- **FTEBI-24.14** A coordinate in eighths goes to the nearest eighth, and an angle in one byte to the nearest of its 256
+  steps. A half goes away from 0. id's server drops the rest (NET-1.1).
 
 ## FTEBI-25 Texts for the players
 
@@ -794,6 +869,41 @@ the first program that has the name, and -3 the last. A game has one program her
   Moving right takes the choice, which sets the client's `impulse`. The client does not move.
 - **FTEBI-25.13** In a program of Quake's, what `ClientConnect` and `PutClientInServer` send to the client that comes in
   reaches it, after the names, the light styles and the counts of the level. id's server drops it there (NET-2.4).
+  What may be lost (FTEBI-25.6) does not reach it.
+
+## FTEBI-26 Sounds
+
+**Source:** `server/sv_send.c`, `SV_StartSound`, `SV_SoundMulticast`, `SVQ1_StartSound`; `server/pr_cmds.c`, `PF_sound`,
+`PF_pointsound`, `PF_StopSound`, `PF_localsound_qex`, `PF_ambientsound`.
+
+- **FTEBI-26.1** A sound's volume is 0 to 255 and its channel 0 to 255. The console says of any other that it is wrong,
+  and nothing is heard. A developer is told of an attenuation below 0 or from 4 up, and the sound plays. A sample
+  without a name does nothing.
+- **FTEBI-26.2** The sound of an entity comes from the middle of its box. In a QuakeWorld game it comes from the origin,
+  unless the entity is a brush model. The sound of a brush model is not lost.
+- **FTEBI-26.3** The clients that may hear the place are sent the sound. All are sent it in each of these cases:
+  - The sound may not be lost.
+  - It does not fade, because its attenuation is 0.
+  - The sample was not in the list, so that the client must learn it.
+  - `sv_phs` is 0.
+
+  The sound may be lost, unless its flags or `sv_reliable_sound` say otherwise. A client's own `rsnd` key comes before
+  that setting.
+- **FTEBI-26.4** The message has a set of bits for the parts that follow it. Volume 255 and attenuation 1 are left out.
+  These parts are FTE's own: the flags that a client is told, a pitch in hundredths, a time in thousandths of a second,
+  and a speed in eighths. A QuakeWorld message has no room for them, nor for a channel from 8 up, an entity from 2048 up
+  or a sound past number 255. FTE sends its own message, number 55, for those. Ours does the same where Hexen II's
+  message has no room: for FTE's own parts, a channel from 8 up, an entity from 4096 up or a sound past number 511.
+- **FTEBI-26.5** `sound` may be given a pitch, flags and an offset after the attenuation. In a QuakeWorld program
+  without flags the bit 8 of the channel asks for a message that is not lost. The offset is a whole number of seconds,
+  because FTE keeps it in an `int`.
+- **FTEBI-26.6** `pointsound` is a sound of the world at a place. `stopsound` is a sound without a number, which ends
+  what the entity plays on the channel.
+- **FTEBI-26.7** `ex_localsound` plays a sound for one client, as loud wherever the client is. FTE gives it the volume 1
+  of 255, though its own description says full volume. Ours plays it at full volume.
+- **FTEBI-26.8** `ambientsound` is told to each client as it enters. A sound past number 255 has a message of its own,
+  and is not sent by the protocol of id's NetQuake. A sound that is not in the list is an error on the console: "no
+  precache".
 
 ## FTEBI-30 The lists of names
 

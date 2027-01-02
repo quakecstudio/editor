@@ -91,13 +91,15 @@ const PARTICLE: u32 = 48;
 /// `PF_aim`: the start's height above the origin and the straight trace's length (WORLD-8.8).
 const AIM_EYE: f32 = 20.0;
 const AIM_RANGE: f32 = 2048.0;
-/// A builtin's parameters, `OFS_PARM0` to `OFS_PARM5`, by number.
+/// A builtin's parameters, `OFS_PARM0` to `OFS_PARM7`, by number.
 pub(crate) const PARM0: u16 = 0;
 pub(crate) const PARM1: u16 = 1;
 pub(crate) const PARM2: u16 = 2;
 pub(crate) const PARM3: u16 = 3;
 pub(crate) const PARM4: u16 = 4;
 pub(crate) const PARM5: u16 = 5;
+pub(crate) const PARM6: u16 = 6;
+pub(crate) const PARM7: u16 = 7;
 /// `dprint`, a console print, which a user command's redirect sends its client (QW-13.2).
 pub(crate) const DPRINT: u32 = 25;
 /// `logfrag`, QuakeWorld's (QW-20.1).
@@ -525,7 +527,7 @@ impl Server {
         let mut call = ServerCall::in_builtin(context, self);
         let unreliable = after.unreliable > before.unreliable;
         match number {
-            SOUND if unreliable => call.hexen2_sound(),
+            SOUND if unreliable => call.hexen2_sound(&call.called_sound()),
             H2_STOPSOUND if unreliable => call.hexen2_channel_sound_call(ChannelSound::Stop),
             H2_UPDATESOUNDPOS if unreliable => {
                 call.hexen2_channel_sound_call(ChannelSound::Position);

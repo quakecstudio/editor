@@ -15,7 +15,7 @@ use qs_units::Vec3;
 
 use super::{
     P, PLAYER_SIZE, Running, bsp_file, compile_hexen2, entity, ledge, ledge_over, plane, pool,
-    run_on, running_from,
+    run_on, running_from, unlisted,
 };
 use crate::LoadOptions;
 use crate::collision::test_entity_position;
@@ -386,12 +386,7 @@ fn hexen2_splashes_with_its_own_sound() {
     };
     let mut run = hexen2_on(&spec, &source, &entity("monster", "0 0 60", ""), Vec::new());
     run.frames(10, 0.1).unwrap();
-    let sounds = run.world.take_sounds();
-    let splashes = sounds
-        .iter()
-        .filter(|s| s.sample == "misc/hith2o.wav")
-        .count();
-    assert_eq!(splashes, 1, "{sounds:?}");
+    assert_eq!(unlisted(&run, "misc/hith2o.wav"), 1);
 }
 
 // spec H2-12.9: Hexen II lands with fx/thngland.wav, and a monster lands without it
@@ -402,23 +397,15 @@ fn hexen2_lands_with_its_own_sound() {
         "void() thing = {{ self.movetype = 4; self.solid = 3; {PLAYER_SIZE} \
          setorigin(self, self.origin); }};\n"
     );
-    let entities = [
-        entity("thing", "50 0 100", ""),
-        entity("thing", "-50 0 100", "\"flags\" \"32\"\n"),
-    ]
-    .concat();
-    let mut run = hexen2_run(&source, &entities);
-    run.frames(10, 0.1).unwrap();
-    assert_eq!(run.world.float(FIRST, "flags"), ON_GROUND);
-    let sounds = run.world.take_sounds();
-    let landed = |n| {
-        sounds
-            .iter()
-            .any(|s| s.sample == "fx/thngland.wav" && s.entity == n)
-    };
-    assert!(landed(FIRST), "{sounds:?}");
-    assert!(!landed(FIRST + 1), "{sounds:?}");
-    assert!(!sounds.iter().any(|s| s.sample == "demon/dland2.wav"));
+    for (flags, landed) in [(0, 1), (32, 0)] {
+        let entities = entity("thing", "50 0 100", &format!("\"flags\" \"{flags}\"\n"));
+        let mut run = hexen2_run(&source, &entities);
+        run.frames(10, 0.1).unwrap();
+        let on_ground = ON_GROUND + f32::from(u8::try_from(flags).unwrap());
+        assert_eq!(run.world.float(FIRST, "flags"), on_ground);
+        assert_eq!(unlisted(&run, "fx/thngland.wav"), landed);
+        assert_eq!(unlisted(&run, ""), landed, "no other sound");
+    }
 }
 
 // spec H2-11.4: a trigger in the clipping list stops the server, naming its classname

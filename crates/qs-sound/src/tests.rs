@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use qs_units::Vec3;
 
 use crate::{
-    Ambient, Listener, ListenerLeaf, Loaded, LoopPaint, Mixer, MixerSpec, Random, Reader,
+    Ambient, Listener, ListenerLeaf, Loaded, LoopPaint, Mixer, MixerSpec, Playing, Random, Reader,
     SND_FIRST_STATIC, SND_MAX_CHANNELS, SND_MAX_DYNAMIC_CHANNELS, SND_MAX_NAME, SND_MAX_SFX,
     SND_NUM_AMBIENTS, SamplePos, SfxId, SoundData, SoundEntity, SoundError, SoundTable, Start,
     Width, track_files,
@@ -111,6 +111,7 @@ fn start(entnum: i32, entchannel: i32, sfx: SfxId, origin: [f32; 3]) -> Start {
         origin: Vec3::from(origin),
         fvol: 1.0,
         attenuation: 1.0,
+        playing: Playing::default(),
     }
 }
 
@@ -261,7 +262,7 @@ fn resampling_decimates_and_repeats() {
         Some(5),
     );
     let sound = qs_wav::s_load_sound(&bytes).unwrap();
-    let data = SoundData::resample(&sound, 11025);
+    let data = SoundData::resample(&sound, 11025).unwrap();
     assert_eq!(data.length(), 4);
     assert_eq!(data.loopstart(), Some(2));
     assert_eq!(data.width(), Width::Eight);
@@ -272,7 +273,7 @@ fn resampling_decimates_and_repeats() {
         [0, 20, 40, 60, 0]
     );
     let slow = wav(5512, 8, 1, &[128, 138, 148], None);
-    let data = SoundData::resample(&qs_wav::s_load_sound(&slow).unwrap(), 11025);
+    let data = SoundData::resample(&qs_wav::s_load_sound(&slow).unwrap(), 11025).unwrap();
     // stepscale 0.49995: 3 / 0.49995 is 6.0006, fracstep 127, so samples 0,0,0,1,1,2.
     assert_eq!(data.length(), 6);
     assert_eq!(data.loopstart(), None);
@@ -283,7 +284,7 @@ fn resampling_decimates_and_repeats() {
         [0, 0, 0, 10, 10, 20]
     );
     let same = wav(11025, 16, 1, &sixteen_bit(), None);
-    let data = SoundData::resample(&qs_wav::s_load_sound(&same).unwrap(), 11025);
+    let data = SoundData::resample(&qs_wav::s_load_sound(&same).unwrap(), 11025).unwrap();
     assert_eq!(data.width(), Width::Sixteen);
     assert_eq!(data.sample_16(SamplePos::new(1)), Some(-1000));
     assert_eq!(data.sample_8(SamplePos::new(1)), None);
@@ -292,6 +293,19 @@ fn resampling_decimates_and_repeats() {
         Some(0),
         "past the end is silence"
     );
+}
+
+// spec SND-1.7: a file that would fill the memory is refused
+#[test]
+fn a_file_that_is_too_slow_is_refused() {
+    sfx::check_longest();
+    let slow = wav(1, 8, 1, &vec![128; 10_000], None);
+    let sound = qs_wav::s_load_sound(&slow).unwrap();
+    let why = SoundData::resample(&sound, 11025).unwrap_err();
+    assert!(why.to_string().contains("more than"));
+    let mut table = SoundTable::new(11025, Box::new(move |_| Some(slow.clone())));
+    let id = table.precache("slow.wav").unwrap();
+    assert!(matches!(table.loaded(id), Some(Loaded::Refused(_))));
 }
 
 // spec SND-2.1: nothing starts under nosound, and the master volume is fvol * 255 truncated

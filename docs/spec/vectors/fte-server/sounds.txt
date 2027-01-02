@@ -1,0 +1,10 @@
+WARNING: SV_StartSound: sound misc/late.wav not precached
+1
+WARNING: SV_StartSound: sound misc/late2.wav not precached
+SV_StartSound: attenuation = 4.000000SV_StartSound: attenuation = -1.000000SV_StartSound: channel = 256SV_StartSound: channel = -1SV_StartSound: volume = -255SV_StartSound: channel = 300tried to localsound to a non-client
+no precache: misc/none.wav
+0
+Write*: value 256 is outside of the required 0 to 255 range, truncating to 0
+Write*: value -129 is outside of the required 0 to 255 range, truncating to 127
+Write*: value 200 is outside of the required -128 to 127 range, truncating to -56
+Write*: value 70000 is outside of the required -32768 to 32767 range, truncating to 4464

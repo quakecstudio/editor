@@ -15,6 +15,8 @@
 //! `qc-builtins` checks the call and counts its bytes; a `mirror_` function here then writes them.
 
 use qc_builtins::engine_state::Precache;
+use qc_edict::EdictNumber;
+use qc_progs::Game;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
 
@@ -39,6 +41,20 @@ const PARTICLE_DIR_SCALE: f32 = 16.0;
 const LARGE_SOUND_ENTITY: i32 = 8192;
 /// The channels a sound's short carries, `channel >= 8` (BUILTIN-18.47).
 const SOUND_CHANNELS: i32 = 8;
+
+/// `MAX_DATAGRAM-16`: how full the datagram may be for a sound.
+const SOUND_SLACK: usize = 16;
+
+/// What `SV_StartSound` is given.
+#[derive(Clone, Debug)]
+pub(crate) struct SoundStart {
+    pub(crate) entity: EdictNumber,
+    pub(crate) channel: i32,
+    pub(crate) sample: Vec<u8>,
+    /// 0 to 255.
+    pub(crate) volume: i32,
+    pub(crate) attenuation: f32,
+}
 
 impl ServerCall<'_, '_, '_> {
     /// The joined text of the string parameters from `first` (BUILTIN-7.3); with a
@@ -187,16 +203,69 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
+    /// The sound that the program's call of `sound` asks for.
+    pub(crate) fn called_sound(&self) -> SoundStart {
+        SoundStart {
+            entity: EdictNumber::new(self.edict_of(self.vm.parm_raw(PARM0))),
+            channel: float_to_int(self.vm.parm_float(PARM1)),
+            sample: self.string_text(self.vm.parm_raw(PARM2)),
+            // BUILTIN-18.41: vkQuake plays a louder sound at 255; the others refuse it.
+            volume: float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE)
+                .min(DEFAULT_SOUND_PACKET_VOLUME),
+            attenuation: self.vm.parm_float(PARM4),
+        }
+    }
+
+    /// `SV_StartSound` for a sound that the server itself starts (NET-5.2).
+    pub(crate) fn start_sound(&mut self, sound: &SoundStart) -> Result<(), RunError> {
+        if self.server.builtins.engine().profile.starts_as_fte() {
+            return self.start_sound_fte(sound);
+        }
+        let game = self.game();
+        let precached = match game {
+            Game::QuakeWorld => return self.start_sound_quakeworld(sound),
+            Game::Quake => "precacheed",
+            Game::Hexen2 => "precached",
+        };
+        let datagram = &self.server.messages.datagram;
+        let before = datagram.len();
+        if before > datagram.max().saturating_sub(SOUND_SLACK) {
+            return Ok(());
+        }
+        let name = String::from_utf8_lossy(&sound.sample).into_owned();
+        let engine = self.server.builtins.engine();
+        let number = engine.precache_index(Precache::Sound, &name);
+        if number.is_none_or(|number| number == 0) {
+            let told = format!("SV_StartSound: {name} not {precached}\n");
+            return self.con_printf(told.as_bytes());
+        }
+        match game {
+            Game::Hexen2 => self.hexen2_sound(sound),
+            Game::Quake | Game::QuakeWorld => self.start_sound_quake(sound),
+        }
+        let written = self.server.messages.datagram.len().saturating_sub(before);
+        let count = &mut self.server.builtins.engine_mut().buffers.unreliable;
+        *count = count.saturating_add(written);
+        Ok(())
+    }
+
     /// `sound`'s bytes to the unreliable datagram (BUILTIN-12.3), once `qc-builtins` has
     /// accepted the call.
     pub(crate) fn mirror_sound(&mut self) {
-        let ent = self.edict_of(self.vm.parm_raw(PARM0));
-        let channel = float_to_int(self.vm.parm_float(PARM1));
-        let sample = self.string_text(self.vm.parm_raw(PARM2));
-        // BUILTIN-18.41: vkQuake plays a louder sound at 255; the others refuse it.
-        let volume = float_to_int(self.vm.parm_float(PARM3) * VOLUME_SCALE).min(i32::from(u8::MAX));
-        let attenuation = self.vm.parm_float(PARM4);
-        let name = String::from_utf8_lossy(&sample).into_owned();
+        self.start_sound_quake(&self.called_sound());
+    }
+
+    /// The bytes of `SV_StartSound` to the unreliable datagram (BUILTIN-12.3).
+    fn start_sound_quake(&mut self, sound: &SoundStart) {
+        let SoundStart {
+            entity: ent,
+            channel,
+            ref sample,
+            volume,
+            attenuation,
+        } = *sound;
+        let ent = ent.index();
+        let name = String::from_utf8_lossy(sample).into_owned();
         let Some(sound_num) = self
             .server
             .builtins
@@ -379,7 +448,7 @@ impl ServerCall<'_, '_, '_> {
                 | ProtocolVersion::Hexen2 => {}
             }
         }
-        let mut out = messages.message(messages.sizes().signon, Overflow::Fatal);
+        let mut out = messages.message(messages.sizes.signon, Overflow::Fatal);
         if bits == 0 {
             out.write_byte(SVC_SPAWNSTATIC);
         } else {

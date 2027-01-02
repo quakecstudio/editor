@@ -228,9 +228,8 @@ impl Run {
         };
         let not_hit = self.not_hit(setup)?;
         self.world.frame(progs, FRAME).map_err(PlayError::World)?;
-        // No one reads what the game sends or sounds.
+        // No one reads what the game sends.
         drop(self.world.take_messages(id));
-        drop(self.world.take_sounds());
         let asked = self.world.take_host_command();
         if let Some(HostCommand::Restart(_)) = asked {
             return Ok(FrameResult::Restart);

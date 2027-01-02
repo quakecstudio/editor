@@ -368,9 +368,8 @@ fn a_step_mover_lands_hard_by_the_levels_gravity() {
     frames(&mut world, &progs, 3);
     let s = entity(&global(&world, &progs, "s"));
     assert_eq!(float(&field(&world, &progs, s, "flags")), 512.0, "landed");
-    let sounds = world.take_sounds();
-    assert_eq!(sounds.len(), 1);
-    assert_eq!(sounds[0].sample, "demon/dland2.wav");
+    let printed = world.take_console_output();
+    assert_eq!(printed, [b"SV_StartSound: demon/dland2.wav not precacheed"]);
 }
 
 /// The pushers' progs: `func_slider` moves east at 48 units a second, its `blocked` counting,

@@ -7,14 +7,17 @@
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_rlight.c, R_UpdateLightStyle
 
 //! What FTE's server tells a client besides its game's own messages: names added to the lists
-//! after the level's start (FTEBI-30.3), and the colours of light styles (FTEBI-32.2).
+//! after the level's start (FTEBI-30.3), the colours of light styles (FTEBI-32.2), and sounds.
+
+mod sounds;
 
 use std::collections::BTreeMap;
 
 use qc_vm::convert::int_to_float;
 use qs_sim::protocol::fteqw::{
     PRECACHE_EFFECT, PRECACHE_SOUND, STYLE_COLORS, STYLE_TINT_SCALE, STYLE_TINTED, STYLE_WIDE,
-    SVC_LIGHTSTYLECOL, SVC_MODELLIST_SHORT, SVC_PRECACHE, SVC_SOUNDLIST_SHORT,
+    SVC_LIGHTSTYLECOL, SVC_MODELLIST_SHORT, SVC_PRECACHE, SVC_SOUND_EXTENDED, SVC_SOUNDLIST_SHORT,
+    SVC_STATIC_SOUND_EXTENDED,
 };
 use qs_units::Vec3;
 
@@ -112,6 +115,15 @@ impl Client {
             Ok(SVC_MODELLIST_SHORT) => {
                 let before = r.short() & SHORT_BITS;
                 self.parse_modellist(before, r, models, events)?;
+                return Ok(None);
+            }
+            Ok(SVC_SOUND_EXTENDED) => {
+                let sound = self.read_sound(r)?;
+                events.push(self.started(sound));
+                return Ok(None);
+            }
+            Ok(SVC_STATIC_SOUND_EXTENDED) => {
+                events.push(Self::read_static_sound(r)?);
                 return Ok(None);
             }
             _ => {}

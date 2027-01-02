@@ -66,6 +66,9 @@ the server clock (SND-5.5).
   `(b - 128) << 8`, a 16-bit one as its little-endian value; the output is the 16-bit value
   for width 2 and `sample >> 8` for width 1. With `stepscale == 1` and width 1 the output is
   `b - 128` directly, the same value.
+- **SND-1.7** Ours refuses a sound that would have more than 67,108,864 samples at the output rate.
+  At 48,000 samples a second that is over 20 minutes. A file says its own rate, so a small one with
+  a rate of 1 could take up all the memory. id's engine and FTEQW have no such check.
 
 ### Constants
 
@@ -312,3 +315,59 @@ QuakeSpasm does.
 | `SND_MAX_RAW_SAMPLES` | 8192 | `q_sound.h`, `MAX_RAW_SAMPLES` |
 | `SND_CD_RATE` | 44100 | the CD audio format |
 | `SND_CD_SECTOR` | 2352 | the CD audio format |
+
+## SND-7 The sounds of FTEQW
+
+**Source:** fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, `engine/client/snd_dma.c`,
+`S_StartSound`, `S_UpdateSoundCard`, `S_UpdateSound`, `SND_PickChannel`, `SND_Spatialize`,
+`S_StopSoundCard`, `S_StaticSound`, `S_UpdateAmbientSounds`, `S_LocalSound2`;
+`engine/client/snd_mix.c`, `S_PaintChannels`;
+`engine/client/snd_mem.c`, `S_LoadSoundWorker`, `ResampleSfx`.
+
+The preview host plays an FTEQW project's sounds by these rules. A place in a sound counts 64ths of
+a sample.
+
+### Behaviour
+
+- **SND-7.1** A sound's file is looked for as `sound/<name>`, then as `<name>`. When the file is
+  missing in one of the two places, the same path is tried there with the extension `wav`, then
+  `ogg`. A name that starts with `../` says the whole path after these three characters. A name that
+  starts with `*` has no file. Up to 8192 sounds are known, with names of up to 1023 characters.
+- **SND-7.2** A file is Ogg Vorbis when it starts with `OggS`, and else a WAV file as in WAV-4. Both
+  may have two channels. The samples keep their width. A file with a lower rate than the output is
+  made to fit it by mixing each two samples that a new one is between. The last
+  `output rate / file rate` samples are not mixed. A file with a higher rate gives the sample before
+  each place.
+- **SND-7.3** There are as many channels as there are sounds. A sound takes the channel that has the
+  same entity and the same channel number, unless this number is 0. The number has no meaning beyond
+  that, and -1 is a number like the others. A sound with the flag 128 does not start while another
+  sound plays on its channel. FTE does not start it either when that other sound has ended and
+  nothing else has taken the channel. That is a bug, and ours starts it.
+- **SND-7.4** A channel's volume in one ear is
+  `int (master * (1 - distance * attenuation / s_nominaldistance) * (1 ± side) * volume)`, held
+  inside 0 to 255. `side` is the direction's part along the listener's right. There are three
+  exceptions:
+  - The sound of the entity that the player looks from has `int (master * s_localvolume * volume)`
+    in both ears.
+  - A sound with the flag 4, or of attenuation 0, has no `1 ± side`.
+  - A sound with the flag 16 does not have `volume`.
+
+  `mastervolume` is a factor of every sound's volume, and of the music's.
+- **SND-7.5** A sound with the flag 64 moves with its entity, and stays where it was when the entity
+  is gone. With `s_doppler` other than 0, the rate of a sound that is not in the exceptions of
+  SND-7.4 becomes `1 + s_doppler * speed / 9000`, held inside `s_doppler_min` and `s_doppler_max`.
+  `speed` is the part of the two velocities along the direction from the listener to the sound.
+- **SND-7.6** A sound with a rate moves on by that many 64ths of a sample for each output sample. A
+  rate of 0 is 1. Between two samples, a sound of one channel and 16 bits is a mix of them. Other
+  sounds have the sample before the place. At its end, a sound goes back to its loop's start, or to
+  its own start with the flag 2, or it stops. A sound that nobody hears still moves on.
+- **SND-7.7** A sound may start some seconds into itself. Below 0, it starts that many seconds
+  later. When an identical sound has started in the same frame, the new one is late by up to a tenth
+  of a second. FTE's own mixer drops a late sound at once, because it compares the place below 0 as
+  a number without a sign. Its code says that such a sound is to start later, and ours does so.
+- **SND-7.11** A sound of the map plays all the time, whether its file has a loop or not.
+  `cl_staticsounds` is a part of its volume. It is mixed with the first channel that plays the same
+  sound. The sounds of the listener's surroundings fade out when the listener is outside of the map.
+  How loud these are changes as in SND-4.3, but is kept with its fraction. So they fade as fast at
+  any frame rate.
+  A sound of the client itself is as loud in both ears, and plays on channel 256 of no entity.

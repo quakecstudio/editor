@@ -77,6 +77,30 @@ fn coordinates_by_protocol() {
     );
 }
 
+// spec FTEBI-24.14: FTE's server rounds to the nearest step, and what id's drops is none of it
+#[test]
+fn ftes_server_rounds() {
+    let fte = Protocol::NETQUAKE.written_by_fte();
+    for (place, steps) in [
+        (1.9, 15),
+        (1.99, 16),
+        (-1.99, -16),
+        (0.0625, 1),
+        (-0.0625, -1),
+    ] {
+        assert_eq!(fte.coord(place), WireCoord::Short(steps), "{place}");
+    }
+    for (angle, steps) in [(269.99, 192), (359.9, 0), (-89.9, 192), (1.0, 1)] {
+        assert_eq!(fte.angle(angle), WireAngle::Byte(steps), "{angle}");
+    }
+    assert_eq!(Protocol::NETQUAKE.angle(269.99), WireAngle::Byte(191));
+    assert_eq!(fte.angle16(-0.003), WireAngle::Short(65535));
+    assert_eq!(
+        Protocol::RMQ.written_by_fte().coord(1.99),
+        WireCoord::Long(32)
+    );
+}
+
 // spec NET-6.2: 15's angle byte is id's ((int)f*256/360)&255; 666's Q_rint(f*256/360)&255;
 // 999's short Q_rint(f*65536/360)&65535; a float with PRFL_FLOATANGLE; MSG_WriteAngle16 is
 // the short unless the float

@@ -255,7 +255,7 @@ impl EntScale {
 }
 
 /// `MSG_WriteCoord16`'s and id's eighths of a unit (NET-1.1, NET-6.2).
-const COORD16_SCALE: f32 = 8.0;
+pub(crate) const COORD16_SCALE: f32 = 8.0;
 /// `PRFL_INT32COORD`'s sixteenths of a unit, `Q_rint (f * 16)` (NET-6.2).
 const COORD32_SCALE: f32 = 16.0;
 /// `MSG_WriteCoord24`'s fraction byte, `(int)(f*255)%255` (NET-6.2).
@@ -416,6 +416,28 @@ impl ProtocolFlags {
 pub struct Protocol {
     version: ProtocolVersion,
     flags: ProtocolFlags,
+    rounding: Rounding,
+}
+
+/// What becomes of the part of a coordinate or an angle that a message has no room for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Rounding {
+    /// As the version of the protocol says.
+    #[default]
+    Own,
+    /// It goes to the nearest step, as FTE writes each game's messages (FTEBI-24.14).
+    Nearest,
+}
+
+/// How a protocol makes the steps of a coordinate or an angle from a float.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Steps {
+    /// id's: what is left is dropped (NET-1.1).
+    Dropped,
+    /// uHexen2's and FTE's: the nearest, in floats (H2-13.1, FTEBI-24.14).
+    Nearest,
+    /// QuakeSpasm's: the flags say (NET-6.2).
+    Flagged,
 }
 
 /// How one coordinate is sent (NET-6.2).
@@ -447,22 +469,26 @@ impl Protocol {
     pub const NETQUAKE: Self = Self {
         version: ProtocolVersion::NetQuake,
         flags: ProtocolFlags::NONE,
+        rounding: Rounding::Own,
     };
     /// FitzQuake's 666 (NET-6.1).
     pub const FITZQUAKE: Self = Self {
         version: ProtocolVersion::FitzQuake,
         flags: ProtocolFlags::NONE,
+        rounding: Rounding::Own,
     };
     /// RMQ's 999 with the flags QuakeSpasm's `SV_SpawnServer` gives it, `PRFL_INT32COORD |
     /// PRFL_SHORTANGLE` (NET-6.1).
     pub const RMQ: Self = Self {
         version: ProtocolVersion::Rmq,
         flags: ProtocolFlags::INT32_COORD.with(ProtocolFlags::SHORT_ANGLE),
+        rounding: Rounding::Own,
     };
     /// Hexen II's 19 (H2-13.1).
     pub const HEXEN2: Self = Self {
         version: ProtocolVersion::Hexen2,
         flags: ProtocolFlags::NONE,
+        rounding: Rounding::Own,
     };
 
     /// The protocol `version` with `flags`; flags only mean something to 999, and are none
@@ -470,13 +496,37 @@ impl Protocol {
     #[must_use]
     pub const fn new(version: ProtocolVersion, flags: ProtocolFlags) -> Self {
         match version {
-            ProtocolVersion::Rmq => Self { version, flags },
+            ProtocolVersion::Rmq => Self {
+                version,
+                flags,
+                rounding: Rounding::Own,
+            },
             ProtocolVersion::NetQuake | ProtocolVersion::FitzQuake | ProtocolVersion::Hexen2 => {
                 Self {
                     version,
                     flags: ProtocolFlags::NONE,
+                    rounding: Rounding::Own,
                 }
             }
+        }
+    }
+
+    /// The protocol as FTE's server writes it (FTEBI-24.14).
+    #[must_use]
+    pub(crate) const fn written_by_fte(self) -> Self {
+        Self {
+            rounding: Rounding::Nearest,
+            ..self
+        }
+    }
+
+    const fn steps(self) -> Steps {
+        match (self.version, self.rounding) {
+            (ProtocolVersion::NetQuake, Rounding::Own) => Steps::Dropped,
+            (ProtocolVersion::NetQuake, Rounding::Nearest) | (ProtocolVersion::Hexen2, _) => {
+                Steps::Nearest
+            }
+            (ProtocolVersion::FitzQuake | ProtocolVersion::Rmq, _) => Steps::Flagged,
         }
     }
 
@@ -485,10 +535,7 @@ impl Protocol {
     /// client reads them under any.
     #[must_use]
     pub const fn with_version(self, version: ProtocolVersion) -> Self {
-        Self {
-            version,
-            flags: self.flags,
-        }
+        Self { version, ..self }
     }
 
     /// Its version.
@@ -518,14 +565,10 @@ impl Protocol {
     /// `Q_rint(f*8)`.
     #[must_use]
     pub fn coord(self, f: f32) -> WireCoord {
-        if self.is_netquake() {
-            return WireCoord::Short(float_to_int(f * COORD16_SCALE));
-        }
-        match self.version {
-            ProtocolVersion::Hexen2 => {
-                return WireCoord::Short(raven_round(f * RAVEN_COORD_SCALE));
-            }
-            ProtocolVersion::NetQuake | ProtocolVersion::FitzQuake | ProtocolVersion::Rmq => {}
+        match self.steps() {
+            Steps::Dropped => return WireCoord::Short(float_to_int(f * COORD16_SCALE)),
+            Steps::Nearest => return WireCoord::Short(raven_round(f * RAVEN_COORD_SCALE)),
+            Steps::Flagged => {}
         }
         if self.flags.has(ProtocolFlags::FLOAT_COORD) {
             WireCoord::Float(f)
@@ -546,21 +589,21 @@ impl Protocol {
     /// 255`.
     #[must_use]
     pub fn angle(self, f: f32) -> WireAngle {
-        if self.is_netquake() {
-            return WireAngle::Byte(
-                float_to_int(f)
-                    .wrapping_mul(ID_ANGLE_STEPS)
-                    .wrapping_div(ID_FULL_TURN)
-                    & BYTE_MASK,
-            );
-        }
-        match self.version {
-            ProtocolVersion::Hexen2 => {
+        match self.steps() {
+            Steps::Dropped => {
+                return WireAngle::Byte(
+                    float_to_int(f)
+                        .wrapping_mul(ID_ANGLE_STEPS)
+                        .wrapping_div(ID_FULL_TURN)
+                        & BYTE_MASK,
+                );
+            }
+            Steps::Nearest => {
                 return WireAngle::Byte(
                     raven_round(f * (RAVEN_BYTE_STEPS / RAVEN_TURN)) & BYTE_MASK,
                 );
             }
-            ProtocolVersion::NetQuake | ProtocolVersion::FitzQuake | ProtocolVersion::Rmq => {}
+            Steps::Flagged => {}
         }
         if self.flags.has(ProtocolFlags::FLOAT_ANGLE) {
             WireAngle::Float(f)
@@ -593,13 +636,13 @@ impl Protocol {
     /// `Q_rint(f * 65536.0 / 360.0) & 65535` as a short.
     #[must_use]
     pub fn angle16(self, f: f32) -> WireAngle {
-        match self.version {
-            ProtocolVersion::Hexen2 => {
+        match self.steps() {
+            Steps::Nearest => {
                 return WireAngle::Short(
                     raven_round(f * (RAVEN_SHORT_STEPS / RAVEN_TURN)) & SHORT_MASK,
                 );
             }
-            ProtocolVersion::NetQuake | ProtocolVersion::FitzQuake | ProtocolVersion::Rmq => {}
+            Steps::Dropped | Steps::Flagged => {}
         }
         if self.flags.has(ProtocolFlags::FLOAT_ANGLE) {
             WireAngle::Float(f)

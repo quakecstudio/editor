@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use qs_client::Event;
-use qs_sound::{MusicStream, Output, Random, Read, Repeat};
+use qs_sound::{MusicStream, Output, Random, Read, Repeat, SoundRules};
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -201,7 +201,13 @@ fn a_track_with_no_cd_plays_its_ogg_file() {
         ("music/track02.ogg", DATA1, TONE),
         ("music/track05.ogg", DATA1, b"not ogg"),
     ]);
-    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    let mut audio = Audio::open(
+        Box::new(|_: &str| None),
+        SoundRules::Id,
+        Device::None,
+        None,
+        files,
+    );
     let TrackFile::Found(stream) = audio.track_file(2) else {
         panic!("track 2's file");
     };
@@ -235,7 +241,13 @@ fn hexen2_plays_its_music_by_name() {
         ("music/casa2.ogg", DATA1, b"not ogg"),
         ("music/casa1.mp3", DATA1, TONE),
     ]);
-    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    let mut audio = Audio::open(
+        Box::new(|_: &str| None),
+        SoundRules::Id,
+        Device::None,
+        None,
+        files,
+    );
     audio.set_bgmtype(BgmType::Midi, ExtMusic::On);
     let music = |audio: &mut Audio, name: &[u8]| {
         audio.handle(&[Event::Music(b"casa1".to_vec())], &mut NoRand);
@@ -259,6 +271,7 @@ fn hexen2_plays_its_music_by_name() {
 fn casa1_from(files: &[(&'static str, MusicPlace, &'static [u8])], extmusic: ExtMusic) -> Audio {
     let mut audio = Audio::open(
         Box::new(|_: &str| None),
+        SoundRules::Id,
         Device::None,
         None,
         music_files(files),
@@ -321,7 +334,13 @@ fn only_the_chosen_song_file_is_read() {
         ("music/casa1.ogg", DATA1, TONE),
         ("midi/casa1.mid", MOD, SONG),
     ]);
-    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    let mut audio = Audio::open(
+        Box::new(|_: &str| None),
+        SoundRules::Id,
+        Device::None,
+        None,
+        files,
+    );
     audio.set_bgmtype(BgmType::Midi, ExtMusic::On);
     audio.handle(&[Event::Music(b"casa1".to_vec())], &mut NoRand);
     assert_eq!(audio.playing, Playing::Song);
@@ -346,6 +365,7 @@ fn midi_only_still_plays_midi() {
 fn bgmtype_cd_plays_no_midi() {
     let mut audio = Audio::open(
         Box::new(|_: &str| None),
+        SoundRules::Id,
         Device::None,
         None,
         music_files(&[("midi/casa1.mid", DATA1, SONG)]),
@@ -362,7 +382,13 @@ fn music_under(bgmtype: BgmType) -> Audio {
         ("music/track02.ogg", DATA1, TONE),
         ("music/casa1.ogg", DATA1, TONE),
     ]);
-    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    let mut audio = Audio::open(
+        Box::new(|_: &str| None),
+        SoundRules::Id,
+        Device::None,
+        None,
+        files,
+    );
     audio.set_bgmtype(bgmtype, ExtMusic::On);
     audio
 }
@@ -562,6 +588,7 @@ fn short_wav() -> Vec<u8> {
 fn a_disconnect_stops_every_sound() {
     let mut audio = Audio::open(
         Box::new(|_: &str| Some(short_wav())),
+        SoundRules::Id,
         Device::None,
         None,
         Box::new(NoMusic),
@@ -583,6 +610,7 @@ fn a_disconnect_stops_every_sound() {
 fn a_late_sound_has_its_number() {
     let mut audio = Audio::open(
         Box::new(|name: &str| (name == "sound/late.wav").then(short_wav)),
+        SoundRules::Id,
         Device::None,
         None,
         Box::new(NoMusic),

@@ -7,15 +7,19 @@
 
 //! What FTEQW's server tells its clients that id's does not, and its builtins that do it: names
 //! added to the lists late ([`names`]), coloured light styles ([`lights`]), texts and prompts
-//! ([`texts`]), and the boxes of models ([`models`]).
+//! ([`texts`]), the boxes of models ([`models`]), messages that the program writes itself
+//! ([`writing`], [`sending`]), and sounds ([`sounds`]).
 
 mod format;
 mod lights;
 mod models;
 mod names;
 mod saved;
+mod sending;
+mod sounds;
 mod texts;
 mod waiting;
+mod writing;
 
 pub(crate) use saved::split_saved;
 pub(crate) use texts::MoveUse;
@@ -33,10 +37,11 @@ use self::waiting::Subject;
 use super::quakeworld::Delivery;
 use super::{Message, Overflow};
 use crate::clients::{ClientId, ClientSlot, SlotKind};
+use crate::protocol::Protocol;
 use crate::server::ServerCall;
 
 /// `sv.nqmulticast.maxsize`: the longest message.
-const LONGEST_MESSAGE: usize = 65536;
+pub(super) const LONGEST_MESSAGE: usize = 65536;
 
 /// What FTEQW's server keeps of a level for its clients, beside what id's does.
 #[derive(Clone, Debug, Default)]
@@ -73,6 +78,8 @@ impl ServerCall<'_, '_, '_> {
             .or_else(|| self.light_builtin(function))
             .or_else(|| self.text_builtin(function))
             .or_else(|| self.model_builtin(function))
+            .or_else(|| self.write_builtin(function))
+            .or_else(|| self.sound_builtin(function))
     }
 
     /// Runs `function`, which the program has for client `id` as it comes in. While that is
@@ -138,10 +145,19 @@ impl ServerCall<'_, '_, '_> {
 
     /// The message that `write` writes, in the server's protocol.
     fn message_of(&self, write: impl FnOnce(&mut Message)) -> Vec<u8> {
-        let messages = &self.server.messages;
-        let mut message = messages.message(LONGEST_MESSAGE, Overflow::Fatal);
+        let mut message =
+            Message::new(LONGEST_MESSAGE, Overflow::Fatal).with_protocol(self.message_protocol());
         write(&mut message);
         message.take()
+    }
+
+    /// The protocol that says how a message has coordinates and angles. QuakeWorld's has them as
+    /// id's first one does.
+    fn message_protocol(&self) -> Protocol {
+        match self.game() {
+            Game::QuakeWorld => Protocol::NETQUAKE.written_by_fte(),
+            Game::Quake | Game::Hexen2 => self.server.messages.protocol,
+        }
     }
 
     /// Sends client `id` the message `message`.

@@ -74,6 +74,19 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
+    /// Tells client `id` of `subject` now when it waits for that, so that what is sent next may
+    /// name it.
+    pub(super) fn tell_now(&mut self, id: ClientId, subject: Subject) -> Result<(), RunError> {
+        let slot = self.server.clients.get_mut(id);
+        if !slot.is_some_and(|slot| slot.fte.waiting.remove(&subject)) {
+            return Ok(());
+        }
+        match self.message_about(subject) {
+            Some(message) => self.send(id, Delivery::Reliable, &message),
+            None => Ok(()),
+        }
+    }
+
     /// Whether client `id`'s message is less than half full, and none waits for room before it.
     fn has_room(&self, id: ClientId) -> bool {
         let slot = self.server.clients.get(id);

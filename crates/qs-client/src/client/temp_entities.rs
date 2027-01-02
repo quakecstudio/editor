@@ -9,6 +9,7 @@
 use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
 use qs_sim::protocol::{EntAlpha, EntScale};
+use qs_sound::Playing;
 use qs_units::Vec3;
 
 use crate::client::error::ParseError;
@@ -207,6 +208,7 @@ impl Client {
             origin: pos,
             volume: 1.0,
             attenuation: 1.0,
+            playing: Playing::default(),
         })
     }
 

@@ -43,6 +43,7 @@ use qs_sim::protocol::quakeworld::{
 };
 use qs_sim::quakeworld_client::MoveVars;
 use qs_sim::{ParseRules, next_line, tokenize};
+use qs_sound::Playing;
 use qs_units::Vec3;
 
 /// `PRINT_CHAT`: a print that plays `misc/talk.wav` and is drawn in the high characters.
@@ -188,7 +189,7 @@ impl Client {
                 }
                 SVC_SOUND => {
                     let sound = Self::parse_sound_quakeworld(&mut r)?;
-                    events.push(Event::Sound(sound));
+                    events.push(self.started(sound));
                 }
                 SVC_STOPSOUND => {
                     let i = r.short();
@@ -555,6 +556,7 @@ impl Client {
             origin,
             volume: double_to_float(f64::from(volume) / SOUND_VOLUME_FULL),
             attenuation,
+            playing: Playing::default(),
         })
     }
 

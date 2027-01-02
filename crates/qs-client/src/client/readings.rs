@@ -172,6 +172,15 @@ impl Client {
         self.level.viewentity
     }
 
+    /// How fast the player goes, `cl.velocity`; QuakeWorld's as it is predicted.
+    #[must_use]
+    pub fn own_velocity(&self) -> Vec3 {
+        match &self.state {
+            GameState::QuakeWorld(qw) => qw.predicted_velocity(),
+            GameState::Quake | GameState::Hexen2(_) => self.player.velocity,
+        }
+    }
+
     /// `cl.cdtrack`, the track `svc_cdtrack` named (RRE-3).
     #[must_use]
     pub const fn cdtrack(&self) -> i32 {

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use qs_bsp::PathId;
+use qs_sound::SoundRules;
 use qs_vfs::{StdFs, Vfs};
 
 use super::files::{GameFiles, Ranker, Reader};
@@ -92,7 +93,18 @@ impl Args {
             }
         };
         let read = Rc::clone(&files.read);
-        let audio = Audio::open(Box::new(move |name: &str| read(name)), output, cd, music);
+        let rules = if self.profile.starts_as_fte() {
+            SoundRules::Fteqw
+        } else {
+            SoundRules::Id
+        };
+        let audio = Audio::open(
+            Box::new(move |name: &str| read(name)),
+            rules,
+            output,
+            cd,
+            music,
+        );
         // H2-18.16: only Hexen II plays MIDI songs, on the SoundFont read while the map loads.
         match self.profile.game() {
             qc_progs::Game::Hexen2 => {

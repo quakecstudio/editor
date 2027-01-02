@@ -4,13 +4,17 @@
 //! with. The window and the run with no window each hold one, and play it by the same methods:
 //! the player's move, the console's commands, the settings, and what the server sent.
 
-use qs_client::{Client, DemoFrameError, Event, GameState, KeyDest, QuakeWorld, Scores};
+use qs_bsp::Submodel;
+use qs_client::{
+    Client, DemoFrameError, Event, GameState, KeyDest, QuakeWorld, Scores, SoundEntity,
+};
 use qs_render::{Camera, MapMesh, Play, SurfaceSettings};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
+use qs_units::{Bounds, Vec3};
 
 use crate::args::Args;
-use crate::audio::Audio;
+use crate::audio::{Audio, Hearing};
 use crate::demos::{DemoHost, Demos, Started};
 use crate::game::{Game, PendingSwap};
 use crate::load::{ClientLink, GameFiles, WorldMesh};
@@ -207,6 +211,37 @@ impl PlayedLevel {
             | ClientCommand::UnbindAll => {}
         }
         Vec::new()
+    }
+
+    /// Mixes the sound of a frame of `frametime` seconds, heard from `origin` by one who looks along
+    /// `angles`.
+    pub(crate) fn mix(&mut self, origin: Vec3, angles: [f32; 3], frametime: f64) {
+        let bsp = self.bsp.bsp();
+        let client = &self.client;
+        let place = |entity: SoundEntity| {
+            let number = usize::try_from(entity.get()).ok()?;
+            let sent = client.sent_entities();
+            let sent = sent.iter().find(|sent| sent.number == number)?;
+            // The place of a brush model is often 0 0 0, so its middle is where it is heard.
+            let model = client.model_name(sent.model).and_then(Submodel::parse);
+            let model = model.and_then(|model| bsp.models.get(model.get()));
+            Some(model.map_or(sent.origin, |model| {
+                let bounds = Bounds::new(Vec3::from(model.mins), Vec3::from(model.maxs));
+                sent.origin + bounds.centre()
+            }))
+        };
+        let viewer = i32::try_from(client.viewentity()).unwrap_or(0);
+        self.audio.update(
+            bsp,
+            &Hearing {
+                origin,
+                angles,
+                viewer: SoundEntity::new(viewer),
+                velocity: client.own_velocity(),
+                places: &place,
+            },
+            frametime,
+        );
     }
 
     /// The settings as the console and the menus left them (CON-7.4), read into the client, the

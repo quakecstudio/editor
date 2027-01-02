@@ -414,7 +414,7 @@ impl ServerCall<'_, '_, '_> {
             message.write_angle(angles[1]);
             message.write_angle(0.0);
         }
-        let msglen = self.server.messages.sizes().msglen;
+        let msglen = self.server.messages.sizes.msglen;
         let mut data = self.server.messages.message(msglen, Overflow::Allowed);
         self.write_clientdata(client.edict(), &mut data, Inventory::InMessage)?;
         let Some(slot) = self.server.clients.get_mut(client) else {
@@ -431,6 +431,7 @@ impl ServerCall<'_, '_, '_> {
     /// local client answered each stage at once, so the datagrams start with the next
     /// frame.
     pub(crate) fn begin(&mut self, client: ClientId) {
+        let is_fte = self.server.builtins.engine().profile.starts_as_fte();
         let Some(slot) = self.server.clients.get_mut(client) else {
             return;
         };
@@ -440,6 +441,10 @@ impl ServerCall<'_, '_, '_> {
         slot.sendsignon = false;
         if !slot.message.is_empty() {
             slot.send_message();
+        }
+        // FTEBI-25.13: what may be lost is, before the client is in the game.
+        if is_fte {
+            slot.datagram.clear();
         }
     }
 

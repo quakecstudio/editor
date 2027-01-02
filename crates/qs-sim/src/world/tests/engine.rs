@@ -12,7 +12,7 @@ use qs_bsp::{ClipNode, Node};
 
 /// Two open leaves either side of x = 0: leaf 1 behind (x <= 0), leaf 2 in front; `rows` is
 /// what each sees, leaf 1's then leaf 2's.
-fn two_rooms(rows: [u8; 2]) -> MapSpec {
+pub(super) fn two_rooms(rows: [u8; 2]) -> MapSpec {
     MapSpec {
         planes: vec![plane([1.0, 0.0, 0.0], 0.0, 0)],
         nodes: vec![Node {

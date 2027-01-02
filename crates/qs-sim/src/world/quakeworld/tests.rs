@@ -91,7 +91,18 @@ pub(crate) fn settled_with(
     files: crate::ModelFiles,
     options: LoadOptions,
 ) -> World {
-    let mut map = bsp(&MapSpec::default());
+    settled_on(&MapSpec::default(), progs, players, files, options)
+}
+
+/// [`settled_with`] on the map `spec`.
+pub(crate) fn settled_on(
+    spec: &MapSpec,
+    progs: &Progs<'_>,
+    players: i32,
+    files: crate::ModelFiles,
+    options: LoadOptions,
+) -> World {
+    let mut map = bsp(spec);
     map.entity_lump = b"{\n\"classname\" \"worldspawn\"\n}\n";
     let mut world = World::load(
         progs,

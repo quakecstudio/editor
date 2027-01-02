@@ -18,7 +18,7 @@ use std::borrow::Cow;
 
 use qc_builtins::FatalError;
 use qc_builtins::engine_state::{MessageDest, PlayedProtocol, PlayedServer, Precache};
-use qc_progs::Game;
+use qc_progs::{Game, GameProfile};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins as _, ErrorKind, RunError};
@@ -39,6 +39,7 @@ mod pvs;
 mod quakeworld;
 mod signon;
 
+pub(crate) use builtins::SoundStart;
 pub(crate) use fteqw::{FteClient, FteLevel, MoveUse, split_saved};
 pub(crate) use hexen2::Inventory;
 pub use message::{Message, Overflow};
@@ -129,6 +130,8 @@ pub(crate) struct ServerMessages {
     pub(crate) crc: ProgsCrc,
     /// `sv.protocol` and `sv.protocolflags` (NET-6.1).
     pub(crate) protocol: Protocol,
+    /// The sizes of the server's buffers (NET-6.1, FTEBI-2.3).
+    sizes: BufferSizes,
     /// Each edict's `ent->alpha`, QuakeSpasm's byte beside the fields, by edict number
     /// (NET-6.8); an edict past the end is `ENTALPHA_DEFAULT`.
     pub(crate) alphas: Vec<EntAlpha>,
@@ -198,6 +201,7 @@ impl ServerMessages {
             game: GameKind::Standard,
             crc,
             protocol: Protocol::NETQUAKE,
+            sizes: BufferSizes::of(Protocol::NETQUAKE),
             alphas: Vec::new(),
             thinks: Vec::new(),
             send_intervals: Vec::new(),
@@ -229,13 +233,24 @@ impl ServerMessages {
 
     /// Every buffer written in `protocol` from now on, at its sizes (NET-6.1); called before
     /// anything is written.
-    pub(crate) fn set_protocol(&mut self, protocol: Protocol) {
-        self.protocol = protocol;
+    pub(crate) fn set_protocol(&mut self, protocol: Protocol, profile: GameProfile) {
+        let is_fte = profile.starts_as_fte();
+        self.protocol = if is_fte {
+            protocol.written_by_fte()
+        } else {
+            protocol
+        };
         let sizes = BufferSizes::of(protocol);
-        self.datagram = self.message(sizes.datagram, Overflow::Fatal);
-        self.reliable_datagram = self.message(sizes.datagram, Overflow::Fatal);
-        self.signon = self.message(sizes.signon, Overflow::Fatal);
-        self.multicast = self.message(sizes.datagram, Overflow::Fatal);
+        self.sizes = if is_fte { sizes.for_fte() } else { sizes };
+        let overflow = if is_fte {
+            Overflow::Allowed
+        } else {
+            Overflow::Fatal
+        };
+        self.datagram = self.message(self.sizes.datagram, overflow);
+        self.reliable_datagram = self.message(self.sizes.shared, Overflow::Fatal);
+        self.signon = self.message(self.sizes.signon, Overflow::Fatal);
+        self.multicast = self.message(self.sizes.shared, Overflow::Fatal);
     }
 
     /// The server as vkQuake's builtins are told of it, with the game folders `game_names`
@@ -247,7 +262,7 @@ impl ServerMessages {
             ProtocolVersion::Rmq => PlayedProtocol::Rmq,
             ProtocolVersion::Hexen2 => return None,
         };
-        let sizes = self.sizes();
+        let sizes = self.sizes;
         Some(PlayedServer {
             datagram: sizes.datagram,
             signon: sizes.signon,
@@ -258,18 +273,13 @@ impl ServerMessages {
 
     /// A client's own datagram at the protocol's size (BUILTIN-18.48).
     pub(crate) fn new_client_datagram(&self) -> Message {
-        self.message(self.sizes().datagram, Overflow::Allowed)
+        self.message(self.sizes.datagram, Overflow::Allowed)
     }
 
     /// A client's reliable message at the protocol's size, which may overflow
     /// (`SV_ConnectClient`'s `allowoverflow = true`).
     pub(crate) fn new_client_message(&self) -> Message {
-        self.message(self.sizes().msglen, Overflow::Allowed)
-    }
-
-    /// The sizes of the server's buffers in its protocol (NET-6.1).
-    fn sizes(&self) -> BufferSizes {
-        BufferSizes::of(self.protocol)
+        self.message(self.sizes.msglen, Overflow::Allowed)
     }
 
     /// A new buffer of `max` bytes in the server's protocol.
@@ -456,6 +466,11 @@ impl ServerCall<'_, '_, '_> {
     pub(crate) fn send_client_messages(&mut self) -> Result<(), RunError> {
         self.tell_centres()?;
         self.tell_waiting()?;
+        let datagram = &mut self.server.messages.datagram;
+        // FTEBI-24.7: one that overflowed has the end of a message, and is not sent.
+        if datagram.overflowed() {
+            datagram.clear();
+        }
         self.update_to_reliable_messages();
         for id in self.server.clients.max().ids() {
             let Some(slot) = self.server.clients.get(id) else {
@@ -566,9 +581,11 @@ fn set_at<T: Copy + Default>(table: &mut Vec<T>, n: usize, value: T) {
 }
 
 /// The sizes of the server's buffers (NET-1.2, NET-6.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct BufferSizes {
     datagram: usize,
+    /// What every client is sent and may not be lost, and what waits for `multicast`.
+    shared: usize,
     msglen: usize,
     signon: usize,
 }
@@ -584,19 +601,32 @@ impl BufferSizes {
         match protocol.version() {
             ProtocolVersion::NetQuake => Self {
                 datagram: NET_MAX_DATAGRAM,
+                shared: NET_MAX_DATAGRAM,
                 msglen: NET_MAX_MSGLEN,
                 signon: NET_SIGNON_SIZE,
             },
             ProtocolVersion::Hexen2 => Self {
                 datagram: hexen2::H2_NET_MAXMESSAGE,
+                shared: hexen2::H2_NET_MAXMESSAGE,
                 msglen: hexen2::H2_MAX_MSGLEN,
                 signon: hexen2::H2_NET_MAXMESSAGE,
             },
             ProtocolVersion::FitzQuake | ProtocolVersion::Rmq => Self {
                 datagram: FITZ_MAX_DATAGRAM,
+                shared: FITZ_MAX_DATAGRAM,
                 msglen: FITZ_MAX_MSGLEN,
                 signon: FITZ_SIGNON_SIZE,
             },
+        }
+    }
+
+    /// The sizes in FTE, where only what may be lost has the protocol's (FTEBI-2.3).
+    const fn for_fte(self) -> Self {
+        Self {
+            shared: fteqw::LONGEST_MESSAGE,
+            msglen: fteqw::LONGEST_MESSAGE,
+            signon: fteqw::LONGEST_MESSAGE,
+            ..self
         }
     }
 }

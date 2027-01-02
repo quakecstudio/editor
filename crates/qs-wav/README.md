@@ -5,14 +5,16 @@ Mixing and playing are in [`qs-sound`](../qs-sound/README.md).
 
 - **Layer:** L0 formats. It depends on no other crate here.
 - **Spec sections:** [`wav.md`](../../docs/spec/wav.md).
-- **Ported from:** id's `snd_mem.c`.
+- **Ported from:** id's `snd_mem.c`, and FTEQW's for its own reader.
 
-Everything is in `src/lib.rs`:
+id's reader is in `src/lib.rs`:
 
 - `get_wavinfo` reads a file's header, as id's `GetWavinfo` does.
 - `s_load_sound` also checks that the engine can play the sound: one channel, and samples of 1 or 2 bytes. It gives a
   `Sound`, which borrows the file's bytes.
 - `s_load_sound_path` gives a sound's path. The engine looks only under `sound/`.
+
+FTEQW's reader is in `src/fteqw.rs`. It also takes two channels and samples of other sizes.
 
 ## Tests
 

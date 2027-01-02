@@ -4,6 +4,8 @@
 //! updated once a host frame from the player's eye as `S_Update` is (SND-3 to SND-5), and its
 //! frames played on the system's sound device through `cpal`.
 
+mod fteqw;
+
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
@@ -16,11 +18,12 @@ use qc_progs::Game;
 use qs_bsp::{Bsp, PathId};
 use qs_client::{Event, SoundRef, SoundStart};
 use qs_sound::{
-    CueSheet, CueTrack, Listener, ListenerLeaf, MidiStream, Mixer, MixerSpec, Music, MusicStream,
-    NullOutput, OggStream, Output, RRE_MUSIC_DIR, Random, Read, Repeat, SND_CD_RATE, SfxId,
+    CueSheet, CueTrack, ListenerLeaf, MidiStream, Mixer, MixerSpec, Music, MusicStream, NullOutput,
+    OggStream, Output, RRE_MUSIC_DIR, Random, Read, Repeat, SND_CD_RATE, SfxId, SoundRules,
     SoundTable, Start, track_files,
 };
-use qs_units::Vec3;
+
+pub(crate) use fteqw::Hearing;
 
 /// A 16-bit sample's scale to a float from -1 to 1.
 const SAMPLE_SCALE: f32 = 32768.0;
@@ -406,10 +409,11 @@ impl MusicStream for CdTrackStream {
 }
 
 impl Audio {
-    /// The sound of a map whose files `read` reads, on `output`, silent when it does not
-    /// open, with its music from the CD image `cd` or the files `music_files` reads.
+    /// The sound of a map whose files `read` reads, mixed by `rules`, on `output`, silent when it
+    /// does not open, with its music from the CD image `cd` or the files `music_files` reads.
     pub(crate) fn open(
         read: qs_sound::Reader,
+        rules: SoundRules,
         output: Device,
         cd: Option<CdImage>,
         music_files: Box<dyn MusicFiles>,
@@ -432,9 +436,10 @@ impl Audio {
                 )
             }
         };
-        let mut table = SoundTable::new(speed, read);
+        let mut table = SoundTable::new(speed, read).with_rules(rules);
         let mut mixer = Mixer::new(MixerSpec {
             speed,
+            rules,
             ..MixerSpec::default()
         });
         mixer.precache_ambients(&mut table);
@@ -532,14 +537,14 @@ impl Audio {
         }
     }
 
-    /// `S_Update` for a host frame of `frametime` seconds, the listener at `origin` looking
-    /// along `angles` in the map `bsp` (SND-4.3, SND-4.4, SND-5.6).
-    pub(crate) fn update(&mut self, bsp: &Bsp<'_>, origin: Vec3, angles: [f32; 3], frametime: f64) {
-        let listener = Listener::looking(origin, angles);
+    /// `S_Update` for a host frame of `frametime` seconds in the map `bsp`, heard as `hearing`
+    /// says (SND-4.3, SND-4.4, SND-5.6).
+    pub(crate) fn update(&mut self, bsp: &Bsp<'_>, hearing: &Hearing<'_>, frametime: f64) {
+        let listener = self.listen(hearing);
         // `S_UpdateAmbientSounds`: `Mod_PointInLeaf (listener_origin, cl.worldmodel)`
         // (BSP-21.1).
         let leaf = bsp
-            .point_in_leaf(origin.get())
+            .point_in_leaf(listener.origin.get())
             .and_then(|leaf| bsp.leafs.get(leaf))
             .map_or(ListenerLeaf::Outside, |leaf| {
                 ListenerLeaf::In(leaf.ambient_level)
@@ -550,7 +555,8 @@ impl Audio {
             Sink::Capture(captured) => captured,
         };
         // `BGM_Update` before `S_Update` (SND-6.2).
-        for message in self.music.update(&mut self.mixer, self.music_volume) {
+        let volume = self.music_volume * self.mixer.master_volume();
+        for message in self.music.update(&mut self.mixer, volume) {
             tracing::info!(%message, "music");
         }
         self.mixer
@@ -686,14 +692,16 @@ impl Audio {
         }
     }
 
-    /// Hexen II's `bgmtype` and `bgm_extmusic` (H2-26.10, H2-27.14) as `world`'s settings
-    /// hold them: read before a loaded map's first events, so the song the map names plays by
-    /// the type the startup configuration left, and again each frame and after the menus.
+    /// The settings of FTEQW's mixer (SND-7), and Hexen II's `bgmtype` and `bgm_extmusic`
+    /// (H2-26.10, H2-27.14), as `world`'s settings hold them: read before a loaded map's first
+    /// events, so the song the map names plays by the type the startup configuration left, and
+    /// again each frame and after the menus.
     pub(crate) fn follow_settings(&mut self, world: &qs_sim::World) {
         self.set_bgmtype(
             BgmType::read(world.setting_text("bgmtype")),
             ExtMusic::read(world.setting("bgm_extmusic")),
         );
+        self.follow_fteqw_settings(world);
     }
 
     const fn set_bgmtype(&mut self, bgmtype: BgmType, extmusic: ExtMusic) {
@@ -792,6 +800,7 @@ impl Audio {
                 origin: start.origin,
                 fvol: start.volume,
                 attenuation: start.attenuation,
+                playing: start.playing,
             },
         );
     }
