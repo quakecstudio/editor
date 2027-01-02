@@ -212,3 +212,6 @@ impl Finder<'_, '_> {
             })
     }
 }
+
+#[cfg(test)]
+mod tests;
