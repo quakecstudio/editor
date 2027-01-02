@@ -254,6 +254,23 @@ fn only_a_vector_has_parts() {
     assert_eq!(fitted.slot("same"), SLOTS + 3);
 }
 
+// spec FTEVM-24.9: a vector has three parts, and what follows it is a field of its own
+#[test]
+fn what_follows_a_vector_is_no_part_of_it() {
+    let spec = Spec {
+        fields: &[
+            ("color", VECTOR, 1),
+            ("last", FLOAT, 3),
+            ("after", FLOAT, 4),
+        ],
+        ..Spec::default()
+    };
+    let fitted = spec.added();
+    let color = fitted.slot("color");
+    assert_eq!(fitted.slot("last"), color + 2);
+    assert_eq!(fitted.slot("after"), SLOTS);
+}
+
 // spec FTEVM-24.12: a field takes the slots of its type
 #[test]
 fn a_field_takes_the_slots_of_its_type() {

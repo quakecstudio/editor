@@ -14,7 +14,7 @@ use qc_types::Slot;
 
 use super::{RawState, read_state};
 use crate::world::tests::{ledge, player_from, player_progs};
-use crate::{LoadOptions, QcValue};
+use crate::{LoadOptions, NamedValue, QcValue};
 
 /// A raw state with nothing in it but `num_edicts` edicts, whose entity values name edict 3
 /// and whose strings read `text`.
@@ -77,4 +77,10 @@ fn entities_and_strings_are_read_through_the_source() {
     assert_eq!(field("owner"), Some(QcValue::Entity(3)));
     assert_eq!(field("classname"), Some(QcValue::String(b"text".to_vec())));
     assert_eq!(field("health"), Some(QcValue::Float(0.0)));
+    let names = |globals: &[NamedValue]| globals.iter().map(|v| v.name.clone()).collect();
+    let (read, inspected): (Vec<String>, Vec<String>) = (
+        names(&state.globals),
+        names(&run.world.named_globals(&progs)),
+    );
+    assert_eq!(read, inspected);
 }
