@@ -689,3 +689,28 @@ fn a_player_pushes_another() {
     assert_eq!(pushed("0", P), [1.0, 0.0, 0.0]);
     assert_eq!(pushed("100", P + 1), [300.0, 400.0, 0.0]);
 }
+
+// spec FTEBI-21.46: `runstandardplayerphysics` takes its time from a jump out of the water
+#[test]
+fn a_programs_move_goes_on_with_a_jump() {
+    let mut run = entered(Spec {
+        more: "float input_timelength; void() begins = { input_timelength = 0.05; };",
+        settings: &BY_COMMANDS,
+        ..Spec::default()
+    });
+    with_call(&mut run, |call| {
+        call.server.builtins.engine_mut().clock = 10.0;
+        call.set_float(P, "teleport_time", 12.0);
+        let raised = call.vector(P, "origin") + Vec3::new(0.0, 0.0, 40.0);
+        call.set_vector(P, "origin", raised);
+        call.set_vector(P, "velocity", Vec3::new(0.0, 0.0, 300.0));
+        let begins = call.function_named(b"begins");
+        call.run(begins).unwrap();
+        let player = call.value_of(P);
+        call.vm.set_parm(PARM0, Slot::from_i32(player));
+        call.runclientphys().unwrap();
+        // The clock stands still, and 50 milliseconds of the jump are over.
+        let ends = call.float(P, "teleport_time");
+        assert!((ends - 11.95).abs() < 0.001, "{ends}");
+    });
+}
