@@ -17,16 +17,16 @@ use std::collections::BTreeMap;
 use qc_progs::{Game, Progs};
 use qc_types::{PROGS_OFS_PARM0, Slot};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{RunError, ServerState};
+use qc_vm::{ProgramNumber, RunError, ServerState};
 use qs_bytes::stdio::{Conversion, Scan, format_f};
 use qs_vfs::MissionPack;
 
 use super::save::{MAX_LIGHTSTYLES, SAVEGAME_VERSION, SaveError, next_block};
 use super::{SpawnWatch, Spawner, World};
 use crate::clients::{ClientId, ClientParms, NUM_SPAWN_PARMS};
-use crate::messages::split_saved;
+use crate::messages::{split_block, split_saved};
 use crate::server::ServerCall;
-use crate::spawn::{ParseRules, Parser, Token};
+use crate::spawn::{ParseRules, Parser, SpawnError, Token};
 
 /// `FL_ARCHIVE_OVERRIDE` (`server.h`): an edict `SaveGamestate` does not write.
 const FL_ARCHIVE_OVERRIDE: i32 = 1_048_576;
@@ -359,7 +359,13 @@ impl World {
                 let effects = self.server.builtins.engine().effects.save();
                 out.extend_from_slice(effects.map_err(SaveError::Effects)?.as_bytes());
                 out.extend_from_slice(b"-1\n");
-                self.write_globals(progs, &mut out)?;
+                if self.profile().runs_fte_vm() {
+                    let engine = self.server.builtins.engine_mut();
+                    let first = ProgramNumber::FIRST;
+                    out.extend(engine.globals_text(&mut self.machine, progs, first));
+                } else {
+                    self.write_globals(progs, &mut out)?;
+                }
                 self.machine.edicts().num_edicts()
             }
             GamestateScope::Clients => self.maxplayers().get().saturating_add(1),
@@ -382,14 +388,30 @@ impl World {
             };
             if write {
                 out.extend_from_slice(format!("{n}\n").as_bytes());
-                self.write_edict(progs, n, &mut out)?;
+                if self.profile().runs_fte_vm() {
+                    out.extend(self.fte_edict_text(progs, EdictNumber::new(n)));
+                } else {
+                    self.write_edict(progs, n, &mut out)?;
+                }
             }
         }
         match scope {
-            GamestateScope::Level(_) => out.extend_from_slice(&self.server.saved_lines()),
+            GamestateScope::Level(_) => {
+                out.extend(self.server.saved_lines());
+                out.extend(self.call(progs).added_text());
+            }
             GamestateScope::Clients => {}
         }
         Ok(out)
+    }
+
+    /// What FTE keeps of edict `number`: nothing of a free one (FTEVM-24.13).
+    fn fte_edict_text(&mut self, progs: &Progs<'_>, number: EdictNumber) -> Vec<u8> {
+        if self.machine.edicts().is_free(number) == Some(true) {
+            return b"{\n}\n".to_vec();
+        }
+        let engine = self.server.builtins.engine_mut();
+        engine.entity_text(&mut self.machine, progs, number)
     }
 
     /// `LoadGamestate` after the host has spawned `state.map` at `state.skill` with the
@@ -420,7 +442,11 @@ impl World {
         self.server.builtins.engine_mut().effects = effects;
         let (edicts, lines) = split_saved(scan.rest());
         // The names first, since an entity may have a model that was added late (FTEBI-30.12).
-        self.call(progs).restore_lines(lines);
+        let mut call = self.call(progs);
+        call.restore_lines(lines);
+        // The programs too, since an entity may have a function of one.
+        call.restore_added(lines)
+            .map_err(|error| SaveError::Run(error.to_string()))?;
         self.read_edicts(progs, edicts, mode, None)?;
         let time = f64::from(state.time);
         match mode {
@@ -677,7 +703,11 @@ impl World {
             if let [Conversion::Int(number)] = read.as_slice() {
                 entnum = Some(*number);
             }
-            let (block, after) = next_block(scan.rest())?;
+            let (block, after) = if self.profile().runs_fte_vm() {
+                split_block(scan.rest())
+            } else {
+                next_block(scan.rest())?
+            };
             rest = after;
             let mut parser = Parser::new(block, ParseRules::of(self.game()));
             match parser.next_token() {
@@ -691,7 +721,15 @@ impl World {
             }
             match entnum {
                 Some(-1) => {
-                    self.parse_globals(progs, &mut parser)?;
+                    if self.profile().runs_fte_vm() {
+                        let engine = self.server.builtins.engine_mut();
+                        let first = ProgramNumber::FIRST;
+                        let text = parser.rest();
+                        let read = engine.read_globals(&mut self.machine, progs, first, text);
+                        read.ok_or(SaveError::Parse(SpawnError::EofInEntity))?;
+                    } else {
+                        self.parse_globals(progs, &mut parser)?;
+                    }
                     let startspot = self.make_string(self.startspot.clone().into_bytes());
                     self.set_global("startspot", Slot::from_i32(startspot));
                 }
@@ -723,10 +761,18 @@ impl World {
         if n != 0 {
             self.machine.edicts_mut().clear_edict(edict);
         }
-        let mut spawner = Spawner::new(self, progs, ServerState::Loading, SpawnWatch::Unwatched);
-        let init = parser
-            .parse_saved_edict(&mut spawner, edict)
-            .map_err(SaveError::Parse)?;
+        let init = if self.profile().runs_fte_vm() {
+            let engine = self.server.builtins.engine_mut();
+            let read = engine.read_entity(&mut self.machine, progs, edict, parser.rest());
+            read.ok_or(SaveError::Parse(SpawnError::EofInEntity))?;
+            self.machine.edicts().is_free(edict) == Some(false)
+        } else {
+            let mut spawner =
+                Spawner::new(self, progs, ServerState::Loading, SpawnWatch::Unwatched);
+            parser
+                .parse_saved_edict(&mut spawner, edict)
+                .map_err(SaveError::Parse)?
+        };
         if !init {
             self.machine.edicts_mut().mark_free(edict);
         }

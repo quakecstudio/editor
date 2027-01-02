@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use qc_edict::{EdictNumber, FtePlace};
 use qc_progs::{Def, Progs};
 use qc_types::{EntityRef, Etype, Slot, ValueType};
-use qc_vm::{Machine, StringValue};
+use qc_vm::{Machine, ProgramNumber, StringValue};
 
 use crate::debug::Profile;
 
@@ -139,8 +139,8 @@ impl World {
         let mut reload = Reload {
             old,
             new,
-            old_defs: Defs::of(old),
-            new_defs: Defs::of(new),
+            old_defs: Defs::of(old, &self.machine),
+            new_defs: Defs::of(new, &machine),
             start: &start,
             from: &self.machine,
             to: &mut machine,
@@ -216,7 +216,8 @@ struct Defs {
 }
 
 impl Defs {
-    fn of(progs: &Progs<'_>) -> Self {
+    /// The definitions of `progs`, which `machine` runs.
+    fn of(progs: &Progs<'_>, machine: &Machine) -> Self {
         let mut locals: Vec<(usize, usize)> = progs
             .functions()
             .iter()
@@ -236,7 +237,7 @@ impl Defs {
                 .rev()
                 .any(|&(start, end)| ofs >= start && ofs < end)
         };
-        let all = definitions(progs, progs.global_defs().iter());
+        let all = definitions(progs, machine.global_defs(progs, ProgramNumber::FIRST));
         let mut counts: HashMap<&str, usize> = HashMap::new();
         for (name, _, _) in &all {
             let count = counts.entry(name.as_str()).or_insert(0);
@@ -330,7 +331,7 @@ fn last_before(defs: &[(String, ValueType, usize)], slot: usize) -> Option<(&str
 /// components: a name ending in `_x`, `_y` or `_z` whose stem is a vector's.
 fn definitions(
     progs: &Progs<'_>,
-    defs: impl Iterator<Item = Def>,
+    defs: impl IntoIterator<Item = Def>,
 ) -> Vec<(String, ValueType, usize)> {
     let mut all = Vec::new();
     for def in defs {

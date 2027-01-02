@@ -11,7 +11,7 @@
 
 use qc_progs::Op;
 use qc_progs::opcode::Opcode;
-use qc_progs::{Def as DefRecord, FteParts, PROGS_DEF_SAVEGLOBAL, ProgsFile};
+use qc_progs::{Def as DefRecord, FteParts, PROGS_DEF_SAVEGLOBAL, PROGS_DEF_SHARED, ProgsFile};
 use qc_sema::{DefId, MemberShape, ModuleIndex, StructShape};
 use qc_types::{Etype, Slot};
 use qs_bytes::crc::crc_block;
@@ -525,9 +525,6 @@ const TRANSLATED_PREFIX: &str = "dotranslate_";
 /// The bit of a pointer global's word that marks it a relocated address (FTEF-21.36).
 const GLOBAL_ADDRESS: u32 = 1 << 31;
 
-/// `DEF_SHARED`: the programs of one machine have the global in common (FTEF-19.95).
-const DEF_SHARED: u32 = 1 << 14;
-
 /// FTEQCC's `ev_struct`, the type an element of an array of structs is written with
 /// (`progslib.h`'s `etype_t`).
 const EV_STRUCT: u32 = 14;
@@ -660,7 +657,7 @@ pub(crate) fn progs(
         let shared = etype != Etype::Field && def.id.is_some_and(|id| index.is_shared(id));
         let type_bits = saving.bits(def.ty.type_number(index));
         global_defs.push(DefRecord {
-            type_bits: type_bits | if shared { DEF_SHARED } else { 0 },
+            type_bits: type_bits | if shared { PROGS_DEF_SHARED } else { 0 },
             ofs: def.ofs,
             s_name: program.copy_string(&latin1_encode(&def.name))?,
         });

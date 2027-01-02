@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qc_builtins::BuiltinNumber;
 use qc_progs::opcode::Opcode;
-use qc_progs::{Function, Op, Progs, Statement};
+use qc_progs::{Def, Function, Op, Progs, Statement};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::ServerState;
 
@@ -624,7 +624,7 @@ impl<'a, 'p> Drawer<'a, 'p> {
         // A slot two definitions of one drawn type name, FTEQCC's merged constants, holds no
         // variable; a definition of another type at the slot changes nothing.
         let mut named_by: BTreeMap<(u32, Option<Etype>), usize> = BTreeMap::new();
-        for def in progs.global_defs().iter() {
+        for def in progs.global_defs().iter().map(Def::without_shared) {
             if scalar(def.def_type()) {
                 let count = named_by
                     .entry((def.ofs, drawable(def.def_type())))
@@ -659,7 +659,7 @@ impl<'a, 'p> Drawer<'a, 'p> {
             .collect();
         let mut types = BTreeMap::new();
         let mut names = BTreeMap::new();
-        for def in progs.global_defs().iter() {
+        for def in progs.global_defs().iter().map(Def::without_shared) {
             types.entry(def.ofs).or_insert_with(|| def.def_type());
             if let Some(name) = progs.string(def.s_name) {
                 names.entry(def.ofs).or_insert_with(|| name.to_vec());

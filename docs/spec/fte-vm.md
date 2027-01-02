@@ -549,24 +549,41 @@ and files add them.
   In these cases the game ends:
   - It has a new field, and the entities have been made (`Allocated too many additional fields after
     ents were inited.`).
-  - A global in a file of FTE's format names a field that nothing has (FTEVM-24.10).
+  - A global in a file of a 32-bit layout names a field that nothing has (FTEVM-24.10).
 - **FTEVM-24.8** The engine's own globals are the first program's: `self`, `time`, `v_forward`, the
   ones that a trace writes, and the rest. An added program reads those that it does not share with
   `externvalue`.
 - **FTEVM-24.9** Some fields of an added program get a place by more than their name:
   - Two fields with one number in the program share their place, and so does a field with the number
-    of a part of a vector.
+    of a part of a vector. The second half of a 64-bit field is no such part: a field with its number
+    is a new one.
   - A field whose type is not the one that the entities' field of that name has is a new field.
     `Field type mismatch on "%s". %i != %i` is printed, with the type that was there first. There
     are two exceptions. A float with the name of a vector is the vector's first part, and a float
     `message` prints nothing.
 - **FTEVM-24.10** A global of type field in an added program takes the new number of the field that
-  it is named after. One that is named after no field takes the new number of the field whose old
-  number it holds. Any other keeps its value in a program of id's format. In one of FTE's format it
-  must be 0.
+  it is named after. In a 16-bit layout, id's or FTE's, a dot at the start of the global's name is
+  passed over. In a 32-bit one it is part of the name. A global that is named after no field takes the
+  new number of the field whose old number it holds. Any other keeps its value in a 16-bit layout, and
+  in a 32-bit one it must be 0.
 - **FTEVM-24.11** A game whose program has added others is not saved in id's format (PHYS-10.5), which
   has the globals of one program only (`PR_SaveEnts`, "Make sure there is only 1 progs loaded."). FTE
-  then writes a format of its own. Ours refuses to save.
+  then writes a format of its own. Ours refuses to save. A hub still keeps the levels of such a game
+  (FTEVM-24.13).
+- **FTEVM-24.12** A shared global, and a field of an added program, take the slots that FTE's table
+  `type_size` (`qclib/qcc_cmdlib.c`) has for their type. A vector and a variant take 3, and a 64-bit
+  number takes 2. A structure, a union, an accessor, an enumeration, a typedef and a bit field take
+  none. Every other type takes 1.
+- **FTEVM-24.13** A level that a hub keeps (H2-16) has the globals of every program. FTE's level cache
+  has them so (`server/savegame.c`, `SV_SaveLevelCache`; `PR_SaveEnts`). Ours has Hexen II's file with
+  these differences under FTE:
+  - The globals of the first program and the entities are written as FTE writes them (FTEBI-16.8,
+    FTEBI-16.5). A free entity is an empty block.
+  - After the lines of FTEBI-30.12 comes, for each added program, the line `progs`, its number and its
+    file in quotes, and then its globals.
+
+  When the level is loaded, a program that the start of the level has not added is added. Then each one
+  gets its globals, and the entities are read after that.
 
 ## FTEVM-25 Allocated memory
 

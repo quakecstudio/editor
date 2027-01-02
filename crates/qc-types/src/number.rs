@@ -9,15 +9,15 @@
 use crate::{DefType, Etype, Slot};
 
 /// The type number of `ev_integer`, from `etype_t` in `engine/qclib/progslib.h`.
-const EV_INTEGER: u16 = 8;
+pub(crate) const EV_INTEGER: u16 = 8;
 /// The type number of `ev_uint`, from `etype_t` in `engine/qclib/progslib.h`.
-const EV_UINT: u16 = 9;
+pub(crate) const EV_UINT: u16 = 9;
 /// The type number of `ev_int64`, from `etype_t` in `engine/qclib/progslib.h`.
-const EV_INT64: u16 = 10;
+pub(crate) const EV_INT64: u16 = 10;
 /// The type number of `ev_uint64`, from `etype_t` in `engine/qclib/progslib.h`.
-const EV_UINT64: u16 = 11;
+pub(crate) const EV_UINT64: u16 = 11;
 /// The type number of `ev_double`, from `etype_t` in `engine/qclib/progslib.h`.
-const EV_DOUBLE: u16 = 12;
+pub(crate) const EV_DOUBLE: u16 = 12;
 
 /// A number type of FTE's (FTEVM-19.1). A definition of one is [`DefType::Unknown`] to id's engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

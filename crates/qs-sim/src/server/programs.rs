@@ -25,9 +25,8 @@ const ENGINE_VERSION: f32 = 10700.0;
 const LONGEST_NAME: usize = 128;
 /// `MAXADDONS`: the settings `addon0` and on, each with the name of a program.
 const ADDONS: usize = 16;
-/// The file that lists programs, and the buffer that it is read to.
+/// The file that lists programs.
 const MOD_LIST: &str = "mod.gam";
-const MOD_GAM: usize = 2048;
 /// How much of `mod.gam` is passed over from where the list's name starts: the length of
 /// `extraqwprogs=`, also for the shorter `extraprogs=`.
 const LIST_STARTS: usize = 13;
@@ -63,7 +62,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// The number of the program that was loaded from the file `name`.
-    fn loaded_as(&self, name: &str) -> Option<ProgramNumber> {
+    pub(crate) fn loaded_as(&self, name: &str) -> Option<ProgramNumber> {
         if self.server.builtins.engine().fte.program == name {
             return Some(ProgramNumber::FIRST);
         }
@@ -74,7 +73,7 @@ impl ServerCall<'_, '_, '_> {
 
     /// `PR_LoadProgs` and `PR_ProgsAdded`: adds the program in the file `name`. `None` when it
     /// cannot be added, which the console says why.
-    fn load_program(&mut self, name: &str) -> Result<Option<ProgramNumber>, RunError> {
+    pub(crate) fn load_program(&mut self, name: &str) -> Result<Option<ProgramNumber>, RunError> {
         let Some(bytes) = (self.server.files)(name) else {
             return Ok(None);
         };
@@ -267,10 +266,9 @@ impl ServerCall<'_, '_, '_> {
             Game::QuakeWorld => b"extraqwprogs=",
             Game::Quake | Game::Hexen2 => b"extraprogs=",
         };
-        let Some(mut text) = (self.server.files)(MOD_LIST) else {
+        let Some(text) = (self.server.files)(MOD_LIST) else {
             return Vec::new();
         };
-        text.truncate(MOD_GAM);
         let Some(at) = text.windows(key.len()).position(|part| part == key) else {
             return Vec::new();
         };

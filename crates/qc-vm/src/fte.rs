@@ -60,6 +60,16 @@ use crate::ops::Control;
 /// `PR_CleanUpStatements16` and 32 (FTEVM-3.3).
 pub(crate) const FTE_GLOBAL_SLACK: usize = 3;
 
+/// What `prstack_t` has of a caller besides what id's has.
+#[derive(Clone, Copy, Debug, Default)]
+struct Caller {
+    /// `pushed`: the words it had pushed.
+    pushed: i32,
+    /// `progsnum`: the program that goes on after the return. It is the first one when a builtin
+    /// started the run, whichever program called the builtin (FTEVM-24.6).
+    program: ProgramNumber,
+}
+
 /// What FTE's virtual machine keeps between runs besides what id's does.
 #[derive(Debug)]
 pub(crate) struct FteState {
@@ -78,8 +88,8 @@ pub(crate) struct FteState {
     named: BTreeMap<i32, u32>,
     /// Words `OP_PUSH` has taken in the current function, `prinst.spushed` (FTEVM-13.9).
     spushed: i32,
-    /// `prstack_t.pushed` of each frame of the call stack: what the caller had pushed.
-    pushed: Vec<i32>,
+    /// What each frame of the call stack keeps of its caller.
+    callers: Vec<Caller>,
     /// The global `cycle_wrapped`, when the program has one (FTEVM-16.3).
     cycle_wrapped: Option<i32>,
     /// The word the program watches (FTEVM-22).
@@ -99,7 +109,7 @@ impl Clone for FteState {
             heap: self.heap.clone(),
             named: self.named.clone(),
             spushed: self.spushed,
-            pushed: self.pushed.clone(),
+            callers: self.callers.clone(),
             cycle_wrapped: self.cycle_wrapped,
             watch: self.watch.clone(),
             is_stopping: self.is_stopping,
@@ -114,7 +124,7 @@ impl Clone for FteState {
         self.heap.clone_from(&source.heap);
         self.named.clone_from(&source.named);
         self.spushed = source.spushed;
-        self.pushed.clone_from(&source.pushed);
+        self.callers.clone_from(&source.callers);
         self.cycle_wrapped = source.cycle_wrapped;
         self.watch.clone_from(&source.watch);
         self.is_stopping = source.is_stopping;
@@ -124,7 +134,7 @@ impl Clone for FteState {
 impl FteState {
     /// The state after an error ended every run: no function is active (VM-19.6).
     pub(crate) fn reset_depth(&mut self) {
-        self.pushed.clear();
+        self.callers.clear();
         self.spushed = 0;
         self.is_stopping = false;
     }

@@ -784,3 +784,53 @@ fn bytes_that_are_not_there_encode_to_nothing() {
     );
     assert_eq!(said(&run), ["Zm8=.", ".", "."]);
 }
+
+// spec FTEVM-24.6: a shared global keeps its value when a builtin that an added program calls runs
+// another function of that program
+#[test]
+fn a_builtin_runs_a_function_with_the_shared_globals() {
+    const HELD: &str = "shared float common;\n";
+    let added = addon(&format!(
+        "{HELD}void() inner = {{ say(strcat(\"+in \", ftos(common))); common += 1; }};\n\
+         void() outer = {{ common = 5; externcall(1, \"inner\"); say(strcat(\"+out \", ftos(common))); }};\n"
+    ));
+    let run = level(
+        &format!(
+            "{HELD}void() ticker = {{\n\
+               void() outer = externvalue(addprogs(\"more.dat\"), \"outer\");\n\
+               common = 1; outer(); say(strcat(\"+\", ftos(common)));\n\
+             }};\n"
+        ),
+        &[("more.dat", &added)],
+        &[],
+    );
+    assert_eq!(said(&run), ["in 5", "out 6", "6"], "{}", console(&run));
+}
+
+// spec FTEBI-52.6: the list is found however long `mod.gam` is
+#[test]
+fn a_long_list_of_programs_is_read() {
+    const BEFORE: usize = 5000;
+    let added = addon("void(float before) init = { say(\"+there\"); };\n");
+    let list = format!("// {}\nextraprogs=xxa.dat;\n", "x".repeat(BEFORE));
+    let run = level(
+        "void() ticker = {};\n",
+        &[("a.dat", &added), ("mod.gam", list.as_bytes())],
+        &[],
+    );
+    assert_eq!(said(&run), ["there"], "{}", console(&run));
+}
+
+// spec FTEVM-24.6: what reads the globals of a program knows the type of a shared one
+#[test]
+fn a_shared_global_is_read_by_its_type() {
+    let run = level(
+        "shared float common;\nvoid() ticker = { common = 7; };\n",
+        &[],
+        &[],
+    );
+    let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
+    let globals = run.world.named_globals(&progs);
+    let common = globals.iter().find(|global| global.name == "common");
+    assert_eq!(common.unwrap().value, QcValue::Float(7.0));
+}

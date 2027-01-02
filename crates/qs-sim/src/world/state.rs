@@ -29,6 +29,10 @@ pub trait RawState {
     fn def_name(&self, progs: &Progs<'_>, def: Def) -> Option<Vec<u8>> {
         progs.string(def.s_name).map(<[u8]>::to_vec)
     }
+    /// The definition of every global of the program.
+    fn global_defs(&self, progs: &Progs<'_>) -> Vec<Def> {
+        progs.global_defs().iter().collect()
+    }
     /// The definition of every field that an edict has.
     fn field_defs(&self, progs: &Progs<'_>) -> Vec<Def> {
         progs.field_defs().iter().collect()
@@ -67,9 +71,8 @@ pub fn read_state(progs: &Progs<'_>, raw: &impl RawState) -> State {
 
 /// Every named global `raw` holds, as [`State::globals`] lists them.
 pub(super) fn read_globals(progs: &Progs<'_>, raw: &impl RawState) -> Vec<NamedValue> {
-    progs
-        .global_defs()
-        .iter()
+    raw.global_defs(progs)
+        .into_iter()
         .filter_map(|def| {
             let (name, kind, first) = named(progs, raw, def)?;
             if matches!(kind, ValueType::Id(Etype::Function | Etype::Field)) {

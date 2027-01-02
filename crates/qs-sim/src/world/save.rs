@@ -16,7 +16,7 @@ use qc_edict::EdictNumber;
 use qc_progs::{Game, Progs};
 use qc_types::{EntityRef, Etype, Number, Slot, ValueType};
 
-use qc_vm::ServerState;
+use qc_vm::{InProgram, ProgramNumber, ServerState};
 use qs_bytes::stdio::format_f;
 
 use super::{SpawnWatch, Spawner, World};
@@ -181,7 +181,7 @@ impl World {
     /// # Errors
     ///
     /// [`SaveError::Multiplayer`] with more than one client slot, [`SaveError::DeadPlayer`]
-    /// while an active client's health is 0 or less, and
+    /// while an active client's health is 0 or less, [`SaveError::Added`] with added programs, and
     /// [`SaveError::BadValue`] for a value that names nothing.
     pub fn save_game(&self, progs: &Progs<'_>) -> Result<Vec<u8>, SaveError> {
         self.check_savable()?;
@@ -283,7 +283,8 @@ impl World {
     }
 
     /// `Host_Savegame_f`'s refusals (PHYS-10.5, H2-16.8): no client in the game, more than one
-    /// client slot (`if (svs.maxclients != 1)`), or an active client whose health is 0 or less.
+    /// client slot (`if (svs.maxclients != 1)`), or an active client whose health is 0 or less. A
+    /// game with added programs is refused too (FTEVM-24.11).
     pub(super) fn check_savable(&self) -> Result<(), SaveError> {
         if !self.is_spawned(ClientId::FIRST) {
             return Err(SaveError::NotPlaying);
@@ -297,7 +298,11 @@ impl World {
                 return Err(SaveError::DeadPlayer);
             }
         }
-        Ok(())
+        if self.added_programs().is_empty() {
+            Ok(())
+        } else {
+            Err(SaveError::Added)
+        }
     }
 
     /// `ED_ParseGlobals`: each key a global by name, `ED_FindGlobal`, its value through
@@ -320,7 +325,8 @@ impl World {
                 Token::Word(word) => word,
                 Token::End => return Err(SaveError::Parse(SpawnError::EofInEntity)),
             };
-            let Some(def) = progs.ed_find_global(&key) else {
+            let first = InProgram::Number(ProgramNumber::FIRST);
+            let Some(def) = self.machine.find_global(progs, &key, first) else {
                 continue;
             };
             let field = FieldDef {
@@ -370,11 +376,8 @@ impl World {
         progs: &Progs<'_>,
         out: &mut Vec<u8>,
     ) -> Result<(), SaveError> {
-        if !self.added_programs().is_empty() {
-            return Err(SaveError::Added);
-        }
         out.extend_from_slice(b"{\n");
-        for def in progs.global_defs().iter() {
+        for def in self.machine.global_defs(progs, ProgramNumber::FIRST) {
             if !def.is_save_global() {
                 continue;
             }

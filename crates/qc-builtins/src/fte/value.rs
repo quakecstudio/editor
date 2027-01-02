@@ -738,9 +738,9 @@ impl Values<'_, '_> {
             })
     }
 
-    /// `ED_ParseEdict`: sets the fields of entity `number` from the pairs of names and values at
-    /// the start of `text`, after its `{` (FTEBI-16.6).
-    fn read_pairs(&mut self, number: EdictNumber, text: &[u8]) -> Pairs {
+    /// `ED_ParseEdict`: has `set` take each pair of a name and a value at the start of `text`, after
+    /// its `{` (FTEBI-16.6).
+    fn read_pairs(&mut self, text: &[u8], mut set: impl FnMut(&mut Self, &[u8], Vec<u8>)) -> Pairs {
         let mut words = Cursor { text, at: 0 };
         let mut has_pair = false;
         let mut nest: u32 = 1;
@@ -774,7 +774,7 @@ impl Values<'_, '_> {
                 return self.unfinished("closing brace without data");
             }
             has_pair = true;
-            self.read_pair(number, &key, value);
+            set(self, &key, value);
         }
         Pairs::Read {
             length: words.at,
@@ -820,6 +820,24 @@ impl Values<'_, '_> {
         let read = self.read(FteType::of(field), &text, Reading::Strict);
         if let Some(value) = read {
             self.set_field(number, field, value);
+        }
+    }
+
+    /// Sets the global of program `number` that `key` names to the value `text`.
+    fn read_global(&mut self, number: ProgramNumber, key: &[u8], text: &[u8]) {
+        let within = InProgram::Number(number);
+        let Some(def) = self.machine.find_global(self.progs, key, within) else {
+            return;
+        };
+        let etype = FteType::of(def);
+        let Some(value) = self.read(etype, text, Reading::Strict) else {
+            return;
+        };
+        for (slot, value) in (def.ofs..).zip(value.slots(etype)) {
+            if let Ok(slot) = i32::try_from(slot) {
+                // The loader checks where a global is.
+                let _written = self.machine.set_global(slot, *value);
+            }
         }
     }
 
@@ -898,7 +916,10 @@ impl EngineState {
         text: &[u8],
     ) -> Option<usize> {
         let mut values = self.values(&mut *machine, progs);
-        match values.read_pairs(entity, text) {
+        let pairs = values.read_pairs(text, |values, key, text| {
+            values.read_pair(entity, key, text);
+        });
+        match pairs {
             Pairs::Unfinished => None,
             Pairs::Read { length, has_pair } => {
                 if !has_pair {
@@ -906,6 +927,36 @@ impl EngineState {
                 }
                 Some(length)
             }
+        }
+    }
+
+    /// The globals of program `number` that a saved game keeps, as text (FTEBI-16.8).
+    pub fn globals_text(
+        &mut self,
+        machine: &mut Machine,
+        progs: &Progs<'_>,
+        number: ProgramNumber,
+    ) -> Vec<u8> {
+        let text = self.values(machine, progs).globals_text(number);
+        [b"{\n", &*text, b"}\n"].concat()
+    }
+
+    /// Sets the globals of program `number` from the text after its `{`, and gives the length up to
+    /// the `}` and with it, `None` when there is no `}`.
+    pub fn read_globals(
+        &mut self,
+        machine: &mut Machine,
+        progs: &Progs<'_>,
+        number: ProgramNumber,
+        text: &[u8],
+    ) -> Option<usize> {
+        let mut values = self.values(machine, progs);
+        let pairs = values.read_pairs(text, |values, key, text| {
+            values.read_global(number, key, &text);
+        });
+        match pairs {
+            Pairs::Unfinished => None,
+            Pairs::Read { length, .. } => Some(length),
         }
     }
 }

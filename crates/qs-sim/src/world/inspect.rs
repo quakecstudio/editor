@@ -6,8 +6,8 @@
 use qc_edict::EdictNumber;
 use qc_progs::{Def, Progs};
 use qc_types::{EntityRef, Number, Slot, ValueType};
-use qc_vm::InProgram;
 use qc_vm::convert::float_to_int;
+use qc_vm::{InProgram, ProgramNumber};
 
 use super::World;
 use super::state::{RawState, State, read_globals, read_state, typed_value};
@@ -210,6 +210,10 @@ impl RawState for World {
     fn def_name(&self, progs: &Progs<'_>, def: Def) -> Option<Vec<u8>> {
         let name = self.machine.string(progs, def.s_name)?;
         Some(name.into_owned())
+    }
+
+    fn global_defs(&self, progs: &Progs<'_>) -> Vec<Def> {
+        self.machine.global_defs(progs, ProgramNumber::FIRST)
     }
 
     fn field_defs(&self, progs: &Progs<'_>) -> Vec<Def> {

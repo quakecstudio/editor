@@ -15,7 +15,7 @@ use super::operand::GlobalSlot;
 use super::program::FteStatement;
 use super::programs::ProgramNumber;
 use super::switch::Switch;
-use super::{FteRun, FteState};
+use super::{Caller, FteRun, FteState};
 use crate::error::{Divergence, ErrorKind, RunError};
 use crate::exec::Context;
 use crate::machine::{Frame, Machine};
@@ -64,9 +64,8 @@ impl FteRun<'_, '_> {
             return Ok(false);
         }
         self.machine.trace_flag = false;
-        // The engine runs its functions from the first program.
-        self.machine.switch_programs(ProgramNumber::FIRST, program);
-        self.enter_function(function, &callee)
+        // The engine and the builtins run functions from the first program.
+        self.enter_function(function, &callee, ProgramNumber::FIRST)
             .map_err(|mut error| {
                 // TRACE-4.7: an error before the first statement is the run's function's.
                 error.function = function;
@@ -133,11 +132,8 @@ impl FteRun<'_, '_> {
         // FTEVM-14.4: `PR_ExecuteCode` starts again after a call, with no switch.
         self.switch = Switch::default();
         if callee.first_statement > 0 {
-            self.machine.switch_programs(
-                ProgramNumber::of_function(self.machine.xfunction),
-                ProgramNumber::of_function(function),
-            );
-            self.enter_function(function, &callee)?;
+            let caller = ProgramNumber::of_function(self.machine.xfunction);
+            self.enter_function(function, &callee, caller)?;
             return Ok(Control::Next { builtin: None });
         }
         let number = callee.first_statement.wrapping_neg();
@@ -160,8 +156,16 @@ impl FteRun<'_, '_> {
     }
 
     /// `PR_EnterFunction` (FTEVM-15.5): saves the globals the function uses for its parameters
-    /// and locals, above what the caller has pushed, and gives it its parameters.
-    fn enter_function(&mut self, function: i32, callee: &Function) -> Result<(), RunError> {
+    /// and locals, above what the caller has pushed, and gives it its parameters. `caller` is the
+    /// program that runs until now.
+    fn enter_function(
+        &mut self,
+        function: i32,
+        callee: &Function,
+        caller: ProgramNumber,
+    ) -> Result<(), RunError> {
+        self.machine
+            .switch_programs(caller, ProgramNumber::of_function(function));
         if self.machine.stack.len() == FTE_MAX_STACK_DEPTH {
             return Err(self.fault(FteFault::StackOverflow {
                 function: self.name(callee.s_name),
@@ -193,12 +197,13 @@ impl FteRun<'_, '_> {
             function: self.machine.xfunction,
         });
         if let Some(FteState {
-            pushed: frames,
-            spushed,
-            ..
+            callers, spushed, ..
         }) = self.machine.fte.as_deref_mut()
         {
-            frames.push(pushed);
+            callers.push(Caller {
+                pushed,
+                program: caller,
+            });
             *spushed = 0;
         }
         self.machine.localstack_used = end;
@@ -238,11 +243,12 @@ impl FteRun<'_, '_> {
             // Entering the function read this global, so there is one.
             let _written = self.set_slot(GlobalSlot::new(to), value);
         }
-        let pushed = self.machine.fte.as_deref_mut().map_or(0, |fte| {
-            fte.spushed = fte.pushed.pop().unwrap_or(0);
-            fte.spushed
+        let caller = self.machine.fte.as_deref_mut().map_or_default(|fte| {
+            let caller = fte.callers.pop().unwrap_or_default();
+            fte.spushed = caller.pushed;
+            caller
         });
-        self.machine.localstack_used = isize::try_from(pushed)
+        self.machine.localstack_used = isize::try_from(caller.pushed)
             .ok()
             .and_then(|pushed| start.checked_add_signed(pushed.wrapping_neg()))
             .unwrap_or(0);
@@ -250,8 +256,7 @@ impl FteRun<'_, '_> {
             let returned = ProgramNumber::of_function(self.machine.xfunction);
             self.machine.xstatement = frame.statement;
             self.machine.xfunction = frame.function;
-            self.machine
-                .switch_programs(returned, ProgramNumber::of_function(frame.function));
+            self.machine.switch_programs(returned, caller.program);
         }
     }
 }

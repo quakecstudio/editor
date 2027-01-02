@@ -25,17 +25,6 @@ fn number(count: usize) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 
-/// `type_size`: the slots a value of the type `kind` takes.
-fn slots_of(kind: DefType) -> usize {
-    /// `ev_int64`, `ev_uint64` and `ev_double`.
-    const WIDE: core::ops::RangeInclusive<u16> = 10..=12;
-    match kind {
-        DefType::Known(etype) => etype.slot_count(),
-        DefType::Unknown(kind) if WIDE.contains(&kind) => 2,
-        DefType::Unknown(_) => 1,
-    }
-}
-
 /// `fdef_t`: a field, and its number in the program and in the engine.
 #[derive(Clone, Debug)]
 struct Field {
@@ -100,7 +89,7 @@ impl Fields {
 
     /// The field `name`, which is where `def` says.
     fn know(&mut self, name: &[u8], def: &Def) {
-        let end = def.ofs.saturating_add(number(slots_of(def.def_type())));
+        let end = def.ofs.saturating_add(number(def.def_type().slot_count()));
         self.end = self.end.max(end);
         self.known.push(Field {
             name: name.to_vec(),
@@ -154,7 +143,10 @@ impl Fields {
             };
             let old = value.bits();
             let name = name_of(&def);
-            let name = name.strip_prefix(b".").unwrap_or(name);
+            let name = match progs.format() {
+                Format::V6 | Format::Fte16 => name.strip_prefix(b".").unwrap_or(name),
+                Format::Fte32 | Format::Uhexen2 => name,
+            };
             // The first definition is the null one, which every program starts with.
             let named = field_defs
                 .iter()
@@ -169,8 +161,8 @@ impl Fields {
                 // A parameter or a local, which holds no field yet.
                 None if old == 0 => {}
                 None => match progs.format() {
-                    Format::V6 => {}
-                    Format::Fte16 | Format::Fte32 | Format::Uhexen2 => {
+                    Format::V6 | Format::Fte16 => {}
+                    Format::Fte32 | Format::Uhexen2 => {
                         return Err(NoSuchField {
                             global: name.to_vec(),
                             field: old,
@@ -223,7 +215,7 @@ impl Fields {
             in_program: Some(in_program),
             slot,
         });
-        self.end = self.end.max(slot.saturating_add(number(slots_of(kind))));
+        self.end = self.end.max(slot.saturating_add(number(kind.slot_count())));
 
         if kind != VECTOR {
             return slot;
@@ -240,8 +232,8 @@ impl Fields {
     fn shared(&self, in_program: u32) -> Option<u32> {
         self.known.iter().find_map(|field| {
             let part = in_program.checked_sub(field.in_program?)?;
-            let parts = number(slots_of(field.kind));
-            (part < parts).then(|| field.slot.saturating_add(part))
+            let is_there = part == 0 || (field.kind == VECTOR && part < number(PARTS.len()));
+            is_there.then(|| field.slot.saturating_add(part))
         })
     }
 }

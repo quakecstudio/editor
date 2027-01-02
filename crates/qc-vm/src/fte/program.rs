@@ -292,7 +292,7 @@ impl FteState {
             heap: Heap::default(),
             named: std::collections::BTreeMap::new(),
             spushed: 0,
-            pushed: Vec::new(),
+            callers: Vec::new(),
             cycle_wrapped: named(b"cycle_wrapped"),
             watch: None,
             is_stopping: false,

@@ -38,9 +38,6 @@ const PROGS_INDEX: u32 = 0xFF00_0000;
 /// How far up those bits are.
 const PROGS_SHIFT: u32 = 24;
 
-/// `DEF_SHARED`, `(1<<14)`: a global that the programs have in common (FTEVM-24.6).
-const DEF_SHARED: u32 = 1 << 14;
-
 /// Bytes in a slot.
 const SLOT_BYTES: u32 = 4;
 
@@ -381,10 +378,10 @@ impl AddedPrograms {
     /// `QC_AddSharedVar`: the globals of `progs` that it shares with the others by their type.
     pub(super) fn share(&mut self, progs: &Progs<'_>) {
         for def in progs.global_defs().iter() {
-            if def.type_bits & DEF_SHARED == 0 {
+            if !def.is_shared() {
                 continue;
             }
-            let slots = def_type(&def).etype().map_or(1, Etype::slot_count);
+            let slots = def_type(&def).slot_count();
             self.shares.extend((def.ofs..).take(slots));
         }
     }
@@ -422,8 +419,8 @@ impl AddedPrograms {
         };
         let slot = usize::try_from(within.checked_div(SLOT_BYTES)?).ok()?;
         (slot < program.slots()).then_some(())?;
-        let first = usize::try_from(program.first_slot).ok()?;
-        Some(AddedPlace::Global(first.checked_add(slot)?))
+        let slot = program.slot(i32::try_from(slot).ok()?);
+        Some(AddedPlace::Global(usize::try_from(slot).ok()?))
     }
 
     /// The strings of added program `number`.
@@ -451,14 +448,6 @@ impl AddedPrograms {
 fn def_type(def: &Def) -> DefType {
     let number = def.type_bits & DEF_TYPE_MASK;
     DefType::from_number(u16::try_from(number).unwrap_or(0))
-}
-
-/// `gd16[i].type &= ~DEF_SHARED;`: `def` as it is once the globals in common are known.
-const fn unshared(def: Def) -> Def {
-    Def {
-        type_bits: def.type_bits & !DEF_SHARED,
-        ..def
-    }
 }
 
 /// The bytes that a part of a program's memory of `bytes` takes up, `(srcsize+pad + 4)&~3`
@@ -538,12 +527,23 @@ impl Machine {
         all
     }
 
+    /// The first program's definition `def` of a global, as the machine's engine has it: only FTE
+    /// knows of globals in common (FTEVM-24.6).
+    const fn known(&self, def: Def) -> Def {
+        if self.fte.is_some() {
+            def.without_shared()
+        } else {
+            def
+        }
+    }
+
     /// The definitions of the globals of program `number`, whose slots and names are the
     /// machine's.
     #[must_use]
     pub fn global_defs(&self, progs: &Progs<'_>, number: ProgramNumber) -> Vec<Def> {
         if number == ProgramNumber::FIRST {
-            return progs.global_defs().iter().map(unshared).collect();
+            let defs = progs.global_defs().iter();
+            return defs.map(|def| self.known(def)).collect();
         }
         self.fte
             .as_deref()
@@ -556,7 +556,7 @@ impl Machine {
     pub fn find_global(&self, progs: &Progs<'_>, name: &[u8], within: InProgram) -> Option<Def> {
         self.programs_in(within).into_iter().find_map(|number| {
             if number == ProgramNumber::FIRST {
-                return progs.ed_find_global(name).map(unshared);
+                return progs.ed_find_global(name).map(|def| self.known(def));
             }
             let program = self.fte.as_deref()?.programs.get(number)?;
             let place = program.names.globals.get(name)?;
@@ -652,11 +652,7 @@ impl Machine {
     /// The slots of the machine's globals that are the globals of the program that runs, and how
     /// far its global 0 is from the machine's.
     pub(super) fn own_globals(&self) -> (i32, usize) {
-        let program = self
-            .fte
-            .as_deref()
-            .and_then(|fte| fte.programs.get(ProgramNumber::of_function(self.xfunction)));
-        program.map_or_else(
+        self.running().map_or_else(
             || (0, self.globals().len()),
             |program| (program.first_slot, program.numglobals),
         )
@@ -667,7 +663,7 @@ impl Machine {
         let ofs = u32::try_from(slot.number()).ok()?;
         let number = ProgramNumber::of_function(self.xfunction);
         match self.fte.as_deref()?.programs.get(number) {
-            None => progs.ed_global_at_ofs(ofs).map(unshared),
+            None => progs.ed_global_at_ofs(ofs).map(|def| self.known(def)),
             Some(program) => program
                 .global_defs
                 .iter()
@@ -687,10 +683,21 @@ impl Machine {
         }
     }
 
-    /// The machine's slot for global `slot` of the program that runs.
-    pub(super) fn own_slot(&self, slot: GlobalSlot) -> GlobalSlot {
+    /// The machine's slot for global `number` of the program that runs.
+    pub(super) fn own_slot(&self, number: i32) -> GlobalSlot {
         let (first, _) = self.own_globals();
-        GlobalSlot::new(moved(slot.number(), first))
+        GlobalSlot::new(moved(number, first))
+    }
+
+    /// The address of the globals of the program that runs, when `globals` is the first one's.
+    pub(super) fn own_address(&self, globals: u32) -> u32 {
+        self.running().map_or(globals, |program| program.globals_at)
+    }
+
+    /// The program that runs, when it is an added one.
+    fn running(&self) -> Option<&AddedProgram> {
+        let number = ProgramNumber::of_function(self.xfunction);
+        self.fte.as_deref()?.programs.get(number)
     }
 
     /// The address of slot `slot` of the machine's globals, which may be past the last one of the
@@ -897,7 +904,7 @@ impl Machine {
             ofs: i32::try_from(def.ofs)
                 .map_or(u32::MAX, |slot| moved(slot, first_slot).cast_unsigned()),
             s_name: to_address(def.s_name),
-            ..unshared(def)
+            ..def.without_shared()
         });
         let program = AddedProgram {
             name: name.to_owned(),

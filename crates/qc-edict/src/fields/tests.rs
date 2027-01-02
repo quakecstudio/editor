@@ -146,7 +146,7 @@ fn fields_are_found_by_name() {
             ("none", FIELD, 0),
             ("number", FLOAT, 5),
         ],
-        ..Spec::default()
+        format: Format::Fte16,
     };
     let fitted = spec.added();
     assert_eq!(fitted.result, Ok(()));
@@ -209,11 +209,55 @@ fn a_field_of_another_type_is_a_new_one() {
     );
 }
 
-// spec FTEVM-24.9: a field of a type of 64 bits takes two slots, and one of any other type that the
-// format does not name takes one
+// spec FTEVM-24.10: only the 16-bit layouts pass over the dot of a global's name
 #[test]
-fn a_wide_field_takes_two_slots() {
-    for (kind, slots) in [(8, 1), (9, 1), (10, 2), (12, 2), (13, 1)] {
+fn a_dot_is_passed_over_in_16_bits() {
+    let spec = |format, value| Spec {
+        fields: &[("health", FLOAT, 5)],
+        globals: if value == 0 {
+            &[(".health", FIELD, 0)]
+        } else {
+            &[(".health", FIELD, 9000)]
+        },
+        format,
+    };
+    for format in [Format::V6, Format::Fte16] {
+        assert_eq!(spec(format, 0).added().globals, [1], "{format:?}");
+    }
+    for format in [Format::Fte32, Format::Uhexen2] {
+        assert_eq!(spec(format, 0).added().globals, [0], "{format:?}");
+        let error = spec(format, 9000).added().result.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Global field var with no matching field \".health\", from offset 9000"
+        );
+    }
+}
+
+// spec FTEVM-24.9: the second half of a 64-bit field is no part of it, and a field that takes no
+// slot shares its number too
+#[test]
+fn only_a_vector_has_parts() {
+    let spec = Spec {
+        fields: &[
+            ("wide", DefType::Unknown(10), 1),
+            ("half", FLOAT, 2),
+            ("held", DefType::Unknown(14), 3),
+            ("same", FLOAT, 3),
+        ],
+        ..Spec::default()
+    };
+    let fitted = spec.added();
+    assert_eq!(fitted.slot("wide"), SLOTS);
+    assert_eq!(fitted.slot("half"), SLOTS + 2);
+    assert_eq!(fitted.slot("held"), SLOTS + 3);
+    assert_eq!(fitted.slot("same"), SLOTS + 3);
+}
+
+// spec FTEVM-24.12: a field takes the slots of its type
+#[test]
+fn a_field_takes_the_slots_of_its_type() {
+    for (kind, slots) in [(8, 1), (9, 1), (10, 2), (12, 2), (13, 3), (14, 0), (19, 1)] {
         let spec = Spec {
             fields: &[("wide", DefType::Unknown(kind), 1), ("next", FLOAT, 9)],
             ..Spec::default()
@@ -290,8 +334,8 @@ fn each_program_numbers_its_own_fields() {
     assert_eq!(globals.last().unwrap().bits(), named.1);
 }
 
-// spec FTEVM-24.10: a global that holds the number of no field keeps it in id's format, and stops a
-// program of FTE's format
+// spec FTEVM-24.10: a global that holds the number of no field keeps it in a 16-bit layout, and stops
+// a program of a 32-bit one
 #[test]
 fn a_global_may_name_no_field() {
     let spec = |format| Spec {
@@ -299,9 +343,11 @@ fn a_global_may_name_no_field() {
         globals: &[("lost", FIELD, 9000)],
         format,
     };
-    let fitted = spec(Format::V6).added();
-    assert_eq!((fitted.result, fitted.globals), (Ok(()), vec![9000]));
-    for format in [Format::Fte16, Format::Fte32] {
+    for format in [Format::V6, Format::Fte16] {
+        let fitted = spec(format).added();
+        assert_eq!((fitted.result, fitted.globals), (Ok(()), vec![9000]));
+    }
+    for format in [Format::Fte32, Format::Uhexen2] {
         let error = spec(format).added().result.unwrap_err();
         assert_eq!(
             error.to_string(),

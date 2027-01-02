@@ -11,9 +11,9 @@ use std::path::PathBuf;
 
 use qc_builtins::{EngineState, MockBuiltins};
 use qc_edict::{EdictCapacity, EdictNumber};
-use qc_progs::{GameProfile, Progs, ReadOptions};
+use qc_progs::{Def, GameProfile, Progs, ReadOptions};
 use qc_types::{EntityRef, Etype, Number, Slot, ValueType};
-use qc_vm::{Machine, NoObserver, ServerState};
+use qc_vm::{InProgram, Machine, NoObserver, ProgramNumber, ServerState};
 use qs_bridge::{number_from_json, number_to_json};
 use qs_sim::{FieldOffset, GlobalOffset, NamedValue, QcValue, RawState, State, read_state};
 use schemars::JsonSchema;
@@ -137,8 +137,12 @@ impl VmRunParams {
         let mut engine = EngineState::new(profile, "vm_run", 0, SEED);
         engine.number_builtins(&program, &mut machine);
         let mut builtins = MockBuiltins::with_engine(engine);
+        let global = |machine: &Machine, name: &str| {
+            let first = InProgram::Number(ProgramNumber::FIRST);
+            placed(machine.find_global(&program, name.as_bytes(), first)?)
+        };
         for (name, value) in &self.globals {
-            let (slot, kind) = named_def(&program, program.global_defs().iter(), name)
+            let (slot, kind) = global(&machine, name)
                 .ok_or_else(|| VmRunError::Bad(format!("no global is named {name}")))?;
             for (i, part) in slots(kind, value, name)?.into_iter().enumerate() {
                 let at = i32::try_from(slot.saturating_add(i)).map_err(|_| bad_slot(name))?;
@@ -152,7 +156,9 @@ impl VmRunParams {
                 .map_err(|e| VmRunError::Machine(e.to_string()))?
                 .number();
             for (name, value) in &self.self_fields {
-                let (slot, kind) = named_def(&program, program.field_defs().iter(), name)
+                let (slot, kind) = program
+                    .ed_find_field(name.as_bytes())
+                    .and_then(placed)
                     .ok_or_else(|| VmRunError::Bad(format!("no field is named {name}")))?;
                 for (i, part) in slots(kind, value, name)?.into_iter().enumerate() {
                     machine
@@ -165,7 +171,7 @@ impl VmRunParams {
                 .edicts()
                 .edict_num(i32::try_from(edict.index()).unwrap_or(0))
                 .map_err(|e| VmRunError::Machine(e.to_string()))?;
-            let (self_slot, _) = named_def(&program, program.global_defs().iter(), "self")
+            let (self_slot, _) = global(&machine, "self")
                 .ok_or_else(|| VmRunError::Bad("the program has no self".to_owned()))?;
             let at = i32::try_from(self_slot).map_err(|_| bad_slot("self"))?;
             machine
@@ -245,13 +251,8 @@ fn bad_slot(name: &str) -> VmRunError {
     VmRunError::Bad(format!("{name} could not be set"))
 }
 
-/// The first slot and type of the definition named `name` among `defs`.
-fn named_def(
-    program: &Progs<'_>,
-    mut defs: impl Iterator<Item = qc_progs::Def>,
-    name: &str,
-) -> Option<(usize, ValueType)> {
-    let def = defs.find(|def| program.string(def.s_name) == Some(name.as_bytes()))?;
+/// The first slot and type of `def`.
+fn placed(def: Def) -> Option<(usize, ValueType)> {
     Some((usize::try_from(def.ofs).ok()?, def.def_type().into()))
 }
 
@@ -352,6 +353,10 @@ impl RawState for Raw<'_> {
             .ok()
             .and_then(|slot| self.machine.global(slot).ok())
             .unwrap_or(Slot::ZERO)
+    }
+
+    fn global_defs(&self, progs: &Progs<'_>) -> Vec<Def> {
+        self.machine.global_defs(progs, ProgramNumber::FIRST)
     }
 
     fn field(&self, edict: EdictNumber, slot: FieldOffset) -> Slot {

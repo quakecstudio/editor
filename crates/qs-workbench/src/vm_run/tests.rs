@@ -17,7 +17,7 @@ use serde_json::json;
 
 use super::{VmRunError, VmRunParams};
 use crate::{Config, Workbench};
-use qc_progs::GameProfile;
+use qc_progs::{Engine, Game, GameProfile, PROGS_DEF_SHARED, Progs, write};
 
 /// id's system globals and fields (EDICT-2.1, EDICT-3.1), which the VM checks a program has,
 /// and an empty body for each function the engine calls.
@@ -175,4 +175,32 @@ fn errors_are_answered() {
         (params("Hurt", &[], &[])).run(progs, b"not a progs", GameProfile::default()),
         Err(VmRunError::Progs(_))
     ));
+}
+
+// spec FTEVM-24.6: a global that the programs have in common is set and listed by its type
+#[test]
+fn a_shared_global_has_its_type() {
+    let (output, bytes) = built("shared");
+    let program = Progs::read(&bytes).unwrap();
+    let mut file = program.to_file();
+    let shots = program.ed_find_global(b"shots").unwrap();
+    let mut defs = file.global_defs.iter_mut();
+    defs.find(|def| **def == shots).unwrap().type_bits |= PROGS_DEF_SHARED;
+    let bytes = write(&file).unwrap();
+    let fteqw = GameProfile::new(Game::Quake, Engine::Fteqw).unwrap();
+    let ran = params(
+        "W_FireShotgun",
+        &[("shots", json!(2))],
+        &[("ammo_shells", json!(5))],
+    )
+    .run(output, &bytes, fteqw)
+    .unwrap();
+    assert_eq!(ran.error, None);
+    let shots = ran.changes.iter().find(|c| c.place == "global shots");
+    assert_eq!(
+        shots.unwrap().after,
+        json!({ "type": "float", "value": 3.0 }),
+        "{:?}",
+        ran.changes
+    );
 }

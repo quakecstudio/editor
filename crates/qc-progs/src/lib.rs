@@ -42,9 +42,9 @@ pub use profile::{
 };
 pub use read::{HeaderCrc, Progs, ReadError, ReadOptions, StringSite, Table, TableIter};
 pub use records::{
-    Def, Format, Function, Header, PROGS_DEF_SAVEGLOBAL, PROGS_DEF_SIZE, PROGS_FUNCTION_SIZE,
-    PROGS_GLOBAL_SIZE, PROGS_HEADER_CRC, PROGS_HEADER_SIZE, PROGS_STATEMENT_SIZE,
-    PROGS_STRING_ALIGN, PROGS_VERSION, Record, Statement,
+    Def, Format, Function, Header, PROGS_DEF_SAVEGLOBAL, PROGS_DEF_SHARED, PROGS_DEF_SIZE,
+    PROGS_FUNCTION_SIZE, PROGS_GLOBAL_SIZE, PROGS_HEADER_CRC, PROGS_HEADER_SIZE,
+    PROGS_STATEMENT_SIZE, PROGS_STRING_ALIGN, PROGS_VERSION, Record, Statement,
 };
 pub use records::{
     FteHeader, PROGS_FTE_HEADER_SIZE, PROGS_FTE_LINE_SIZE, PROGS_FTE_SECONDARY16,

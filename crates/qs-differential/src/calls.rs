@@ -1077,7 +1077,7 @@ impl<'a, 'p> Program<'a, 'p> {
                 .zip(usize::try_from(def.ofs).ok())
         };
         let mut globals = Vec::new();
-        for def in progs.global_defs().iter() {
+        for def in progs.global_defs().iter().map(Def::without_shared) {
             // DIFF-12.10: a struct or union element is compared by its members.
             if matches!(def.def_type(), DefType::Unknown(EV_STRUCT | EV_UNION)) {
                 continue;

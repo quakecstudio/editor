@@ -26,7 +26,7 @@ mod texts;
 mod waiting;
 mod writing;
 
-pub(crate) use saved::split_saved;
+pub(crate) use saved::{split_block, split_saved};
 pub(crate) use texts::MoveUse;
 
 use std::collections::{BTreeMap, BTreeSet};
