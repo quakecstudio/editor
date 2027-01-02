@@ -40,7 +40,7 @@ mod quakeworld;
 mod signon;
 
 pub(crate) use builtins::SoundStart;
-pub(crate) use fteqw::{FteClient, FteLevel, MoveUse, split_saved};
+pub(crate) use fteqw::{FteClient, FteLevel, MoveUse, split_block, split_saved};
 pub(crate) use hexen2::Inventory;
 pub use message::{Message, Overflow};
 #[cfg(test)]

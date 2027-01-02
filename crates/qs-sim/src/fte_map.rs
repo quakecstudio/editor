@@ -10,9 +10,10 @@
 //! (FTEBI-22).
 
 use qc_builtins::fte::Function;
+use qc_progs::Def;
 use qc_types::{DefType, Etype, Slot};
-use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
+use qc_vm::{InProgram, ProgramNumber, RunError};
 use qs_units::Vec3;
 
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, PARM5};
@@ -258,8 +259,7 @@ impl ServerCall<'_, '_, '_> {
             self.set_named_global(&int, [as_int]);
             return;
         }
-        let def = self.vm.progs().ed_find_global(name.as_bytes());
-        let kind = def.map(|def| def.def_type());
+        let kind = self.global_named(name).map(|def| def.def_type());
         if kind == Some(DefType::Known(Etype::Float)) {
             self.set_named_global(name, [as_float]);
         } else if kind == Some(EV_INTEGER) {
@@ -267,10 +267,16 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
-    /// Where the program has a global that it names `name`.
+    /// The global that the program names `name`.
+    fn global_named(&self, name: &str) -> Option<Def> {
+        let first = InProgram::Number(ProgramNumber::FIRST);
+        let machine = self.vm.machine_view();
+        machine.find_global(self.vm.progs(), name.as_bytes(), first)
+    }
+
+    /// Where the program has it.
     fn global_at(&self, name: &str) -> Option<i32> {
-        let def = self.vm.progs().ed_find_global(name.as_bytes())?;
-        i32::try_from(def.ofs).ok()
+        i32::try_from(self.global_named(name)?.ofs).ok()
     }
 
     /// Sets the global that the program names `name`, when it has one (FTEBI-21.15).

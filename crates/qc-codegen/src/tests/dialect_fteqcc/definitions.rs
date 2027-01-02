@@ -428,6 +428,35 @@ fn designated_braces_place_each_member_s_value() {
     assert_eq!(words(&p, kv, 3), [4.0_f32, 5.0, 6.0].map(f32::to_bits));
 }
 
+// spec FTEF-19.95: a `shared` global's own record is marked, not a field's, an element's or a
+// member's
+#[test]
+fn a_shared_global_is_marked() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self;\nfloat a;\nshared float common;\nshared vector way;\n\
+         shared nosave float ns;\nshared void() h;\nshared .float fl;\n\
+         typedef struct { float x; vector y; } s_t;\nshared s_t gs;\nshared float arr[2];\n\
+         void() f = { a = common + way_x + ns + gs.x + arr[1]; self.fl = 1; h(); };\n",
+    );
+    let bits = |name: &str| {
+        let mut defs = p.global_defs.iter();
+        defs.find(|def| string(&p, def.s_name) == name)
+            .map(|def| def.type_bits)
+    };
+    for (name, expected) in [
+        ("a", 0x8002),
+        ("common", 0xc002),
+        ("way", 0xc003),
+        ("ns", 0x4002),
+        ("h", 0x4006),
+        ("fl", 0x5),
+        ("gs.x", 0x8002),
+        ("arr[1]", 0x8002),
+    ] {
+        assert_eq!(bits(name), Some(expected), "{name}");
+    }
+}
+
 // spec FTEF-19.82: a global is saved when FTEQCC was asked to save it and does not hold it
 // constant, each record but a field's and a struct's header, as the pinned FTEQCC writes them
 #[test]

@@ -10,7 +10,9 @@ use std::collections::{HashMap, HashSet};
 use qc_edict::{EdictNumber, FtePlace};
 use qc_progs::{Def, Progs};
 use qc_types::{EntityRef, Etype, Slot, ValueType};
-use qc_vm::{Machine, StringValue};
+use qc_vm::{Machine, ProgramNumber, StringValue};
+
+use crate::debug::Profile;
 
 use super::{World, WorldError};
 use crate::rerelease::BuiltinTable;
@@ -107,13 +109,18 @@ impl World {
     ///
     /// # Errors
     ///
-    /// [`WorldError::Progs`] when the new progs cannot back an edict store.
+    /// [`WorldError::Progs`] when the new progs cannot back an edict store, and
+    /// [`WorldError::Added`] when the program runs with others (WORLD-10.8).
     pub fn reload(
         &mut self,
         old: &Progs<'_>,
         new: &Progs<'_>,
         table: BuiltinTable,
     ) -> Result<Migration, WorldError> {
+        let added = self.added_programs();
+        if !added.is_empty() {
+            return Err(WorldError::Added(added));
+        }
         let capacity = self.machine.edicts().capacity();
         let profile = self.profile();
         let load = |progs: &Progs<'_>| {
@@ -132,8 +139,8 @@ impl World {
         let mut reload = Reload {
             old,
             new,
-            old_defs: Defs::of(old),
-            new_defs: Defs::of(new),
+            old_defs: Defs::of(old, &self.machine),
+            new_defs: Defs::of(new, &machine),
             start: &start,
             from: &self.machine,
             to: &mut machine,
@@ -160,7 +167,7 @@ impl World {
         self.server.table = table;
         self.number_builtins(new);
         self.server.frames.forget_program();
-        self.server.profile.clear();
+        self.server.profile = Profile::default();
         self.set_debugger(None);
         Ok(migration)
     }
@@ -209,7 +216,8 @@ struct Defs {
 }
 
 impl Defs {
-    fn of(progs: &Progs<'_>) -> Self {
+    /// The definitions of `progs`, which `machine` runs.
+    fn of(progs: &Progs<'_>, machine: &Machine) -> Self {
         let mut locals: Vec<(usize, usize)> = progs
             .functions()
             .iter()
@@ -229,7 +237,7 @@ impl Defs {
                 .rev()
                 .any(|&(start, end)| ofs >= start && ofs < end)
         };
-        let all = definitions(progs, progs.global_defs().iter());
+        let all = definitions(progs, machine.global_defs(progs, ProgramNumber::FIRST));
         let mut counts: HashMap<&str, usize> = HashMap::new();
         for (name, _, _) in &all {
             let count = counts.entry(name.as_str()).or_insert(0);
@@ -323,7 +331,7 @@ fn last_before(defs: &[(String, ValueType, usize)], slot: usize) -> Option<(&str
 /// components: a name ending in `_x`, `_y` or `_z` whose stem is a vector's.
 fn definitions(
     progs: &Progs<'_>,
-    defs: impl Iterator<Item = Def>,
+    defs: impl IntoIterator<Item = Def>,
 ) -> Vec<(String, ValueType, usize)> {
     let mut all = Vec::new();
     for def in defs {
@@ -592,7 +600,7 @@ impl Reload<'_, '_> {
             }
             // A block of memory keeps its address (`Machine::keep_heap`).
             FtePlace::Heap(_) => return Some(value),
-            FtePlace::Local(_) | FtePlace::Between => {
+            FtePlace::Local(_) | FtePlace::Added(_) | FtePlace::Between => {
                 (ChangeKind::Global, UNNAMED.to_owned(), None)
             }
         };

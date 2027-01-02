@@ -53,8 +53,8 @@ impl EdictPrinter<'_> {
             return b"FREE\n".to_vec();
         }
         let mut text = format!("\nEDICT {}:\n", number.index()).into_bytes();
-        for def in self.progs.field_defs().iter().skip(1) {
-            let Some(name) = self.progs.string(def.s_name) else {
+        for def in self.machine.field_defs(self.progs).into_iter().skip(1) {
+            let Some(name) = self.machine.string(self.progs, def.s_name) else {
                 continue;
             };
             // "skip _x, _y, _z vars": any name whose second last byte is `_`.
@@ -70,7 +70,7 @@ impl EdictPrinter<'_> {
             if slots.iter().all(|slot| *slot == Slot::ZERO) {
                 continue;
             }
-            text.extend_from_slice(name);
+            text.extend_from_slice(&name);
             let gap = NAME_COLUMN.saturating_sub(name.len());
             text.extend(core::iter::repeat_n(b' ', gap));
             text.extend(self.value(kind, &slots));
@@ -103,7 +103,6 @@ impl EdictPrinter<'_> {
     /// `PR_ValueString`: the value that `slots` hold as a `kind`.
     fn value(&self, kind: ValueType, slots: &[Slot]) -> Vec<u8> {
         let first = slots.first().copied().unwrap_or(Slot::ZERO);
-        let name_of = |offset: i32| self.progs.string(offset).unwrap_or_default();
         match kind {
             ValueType::Id(Etype::String) => self.string(first).unwrap_or_default(),
             ValueType::Id(Etype::Entity) => {
@@ -114,18 +113,12 @@ impl EdictPrinter<'_> {
                 format!("entity {number}").into_bytes()
             }
             ValueType::Id(Etype::Function) => {
-                let name = usize::try_from(first.as_i32())
-                    .ok()
-                    .and_then(|index| self.progs.functions().get(index))
-                    .map_or_default(|function| name_of(function.s_name));
-                [name, b"()"].concat()
+                let name = self.machine.function_name(self.progs, first.as_i32());
+                [&*name.unwrap_or_default(), b"()"].concat()
             }
             ValueType::Id(Etype::Field) => {
-                let name = u32::try_from(first.as_i32())
-                    .ok()
-                    .and_then(|ofs| self.progs.ed_field_at_ofs(ofs))
-                    .map_or_default(|def| name_of(def.s_name));
-                [b".", name].concat()
+                let name = self.machine.field_name(self.progs, first.as_i32());
+                [b".", &*name.unwrap_or_default()].concat()
             }
             ValueType::Id(Etype::Void) => b"void".to_vec(),
             ValueType::Id(Etype::Float) => float_text(first.as_f32()).into_bytes(),

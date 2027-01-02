@@ -13,7 +13,7 @@ use qs_bsp::{Bsp, BspVersion, Submodel};
 
 use crate::clients::{Clients, Watched};
 use crate::collision::Collision;
-use crate::debug::Debugger;
+use crate::debug::{Debugger, Profile};
 use crate::messages::{FteLevel, ServerMessages, Vis};
 use crate::physics::fteqw::FteFrames;
 use crate::physics::quakeworld::QuakeWorldServer;
@@ -23,6 +23,7 @@ use crate::rerelease::BuiltinTable;
 use crate::world::Tracer;
 
 mod call;
+mod programs;
 mod serving;
 
 pub(crate) use call::{FL_ONGROUND, ServerCall, Vm, field_slot};
@@ -56,7 +57,7 @@ pub struct Server {
     pub(crate) tracer: Option<Tracer>,
     /// The statements each function has run since `profile` last printed, id's
     /// `dfunction_t.profile` (PHYS-13.7).
-    pub(crate) profile: Vec<u64>,
+    pub(crate) profile: Profile,
     /// The wall time the frames' runs of QuakeC have taken, for the QuakeC time benchmark
     /// (P3-29, ENG-17): measured, never read by the simulation.
     pub(crate) qc_time: std::time::Duration,
@@ -106,7 +107,7 @@ impl Server {
             table,
             debugger: None,
             tracer: None,
-            profile: Vec::new(),
+            profile: Profile::default(),
             qc_time: std::time::Duration::ZERO,
             paused: false,
             watched: Watched::default(),

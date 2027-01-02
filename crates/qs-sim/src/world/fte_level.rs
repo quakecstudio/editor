@@ -14,14 +14,14 @@ use qc_builtins::info::InfoTable;
 use qc_progs::{Game, Progs};
 use qc_types::Slot;
 use qc_vm::convert::float_to_int;
-use qc_vm::{RunError, ServerState};
+use qc_vm::{InProgram, RunError, ServerState};
 use qs_bytes::crc::crc_block;
 
 use super::World;
 use super::load::GameRules;
 use super::spawner::{SpawnWatch, Spawner};
 use crate::clients::{ClientParms, SlotKind};
-use crate::spawn::{Deathmatch, Hexen2Play, Inhibit, PlayerClass, SpawnHost};
+use crate::spawn::{Deathmatch, Hexen2Play, Inhibit, PlayerClass};
 
 /// The skill below which a level is easy.
 const EASY: f32 = 0.5;
@@ -115,10 +115,14 @@ impl World {
             Game::Quake | Game::QuakeWorld | Game::Hexen2 => {}
         }
         let mut spawner = Spawner::new(self, progs, ServerState::Loading, SpawnWatch::Debugger);
-        match spawner.find_function(b"initents") {
-            Some(function) => spawner.run(function),
-            None => Ok(()),
+        for number in spawner.world.machine.programs() {
+            let machine = &spawner.world.machine;
+            let within = InProgram::Number(number);
+            if let Some(function) = machine.find_function(progs, b"initents", within) {
+                spawner.run(function)?;
+            }
         }
+        Ok(())
     }
 
     /// Which entities the settings leave out of a level (FTEBI-49.6).

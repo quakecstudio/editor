@@ -5230,6 +5230,15 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseDefs`, and `engine/qclib/qcc_pr_lex.c`, `QCC_TypeForName`; checked against the pinned
   FTEQCC with GMQCC's `tests/typedefs.qc` (2026-12-08).
+- **FTEF-19.95** A global declared `shared` has `DEF_SHARED`, `(1<<14)`, in its record's type (`if
+  (def->shared) dd->type |= DEF_SHARED;`). An engine with several programs then keeps it the same in
+  all of them (FTEVM-24.6). These records have no such mark:
+  - A field's.
+  - The elements of a `shared` array, and the members of a `shared` struct. Each is a definition of
+    its own, which nothing marks.
+
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_WriteData`; checked against the pinned FTEQCC's output (2026-12-30).
 
 ## FTEF-20 Keywords
 

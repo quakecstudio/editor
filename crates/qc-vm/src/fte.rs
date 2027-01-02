@@ -26,6 +26,7 @@ mod memory;
 mod operand;
 mod pointer;
 mod program;
+mod programs;
 mod state;
 mod switch;
 mod text;
@@ -35,6 +36,10 @@ pub use fault::{Access, FteFault, PointerFault};
 use heap::Heap;
 pub use heap::HeapError;
 use program::FteStatement;
+use programs::AddedPrograms;
+pub use programs::{
+    AddError, Added, FTE_MAX_PROGS, FieldRoom, InProgram, NewProgram, ProgramNumber,
+};
 use switch::Switch;
 pub use text::StringValue;
 use watch::Watch;
@@ -55,6 +60,16 @@ use crate::ops::Control;
 /// `PR_CleanUpStatements16` and 32 (FTEVM-3.3).
 pub(crate) const FTE_GLOBAL_SLACK: usize = 3;
 
+/// What `prstack_t` has of a caller besides what id's has.
+#[derive(Clone, Copy, Debug, Default)]
+struct Caller {
+    /// `pushed`: the words it had pushed.
+    pushed: i32,
+    /// `progsnum`: the program that goes on after the return. It is the first one when a builtin
+    /// started the run, whichever program called the builtin (FTEVM-24.6).
+    program: ProgramNumber,
+}
+
 /// What FTE's virtual machine keeps between runs besides what id's does.
 #[derive(Debug)]
 pub(crate) struct FteState {
@@ -65,14 +80,16 @@ pub(crate) struct FteState {
     memory: FteMemory,
     /// The string table, which a pointer may write to, with the zeros after it (FTEVM-2.1).
     strings: Vec<u8>,
+    /// The programs that were added (FTEVM-24).
+    programs: AddedPrograms,
     /// The memory the program allocated (FTEVM-25).
     heap: Heap,
     /// The builtins found by their names, by the number of the function (FTEVM-15.8).
     named: BTreeMap<i32, u32>,
     /// Words `OP_PUSH` has taken in the current function, `prinst.spushed` (FTEVM-13.9).
     spushed: i32,
-    /// `prstack_t.pushed` of each frame of the call stack: what the caller had pushed.
-    pushed: Vec<i32>,
+    /// What each frame of the call stack keeps of its caller.
+    callers: Vec<Caller>,
     /// The global `cycle_wrapped`, when the program has one (FTEVM-16.3).
     cycle_wrapped: Option<i32>,
     /// The word the program watches (FTEVM-22).
@@ -88,10 +105,11 @@ impl Clone for FteState {
             statements: Arc::clone(&self.statements),
             memory: self.memory,
             strings: self.strings.clone(),
+            programs: self.programs.clone(),
             heap: self.heap.clone(),
             named: self.named.clone(),
             spushed: self.spushed,
-            pushed: self.pushed.clone(),
+            callers: self.callers.clone(),
             cycle_wrapped: self.cycle_wrapped,
             watch: self.watch.clone(),
             is_stopping: self.is_stopping,
@@ -102,10 +120,11 @@ impl Clone for FteState {
         self.statements = Arc::clone(&source.statements);
         self.memory = source.memory;
         self.strings.clone_from(&source.strings);
+        self.programs.clone_from(&source.programs);
         self.heap.clone_from(&source.heap);
         self.named.clone_from(&source.named);
         self.spushed = source.spushed;
-        self.pushed.clone_from(&source.pushed);
+        self.callers.clone_from(&source.callers);
         self.cycle_wrapped = source.cycle_wrapped;
         self.watch.clone_from(&source.watch);
         self.is_stopping = source.is_stopping;
@@ -115,7 +134,7 @@ impl Clone for FteState {
 impl FteState {
     /// The state after an error ended every run: no function is active (VM-19.6).
     pub(crate) fn reset_depth(&mut self) {
-        self.pushed.clear();
+        self.callers.clear();
         self.spushed = 0;
         self.is_stopping = false;
     }
@@ -184,7 +203,7 @@ impl Machine {
             runaway,
         };
         if run.start(function)? {
-            run.statements(&statements)?;
+            run.statements(statements)?;
         } else {
             // The engine called the builtin itself: there is no function to stop.
             run.machine.take_stop();
@@ -201,7 +220,7 @@ impl Machine {
 impl FteRun<'_, '_> {
     /// `PR_ExecuteCode16` and 32: runs statements until the function the run started with
     /// returns, or a builtin stops them all.
-    fn statements(&mut self, statements: &[FteStatement]) -> Result<(), RunError> {
+    fn statements(&mut self, mut statements: Arc<[FteStatement]>) -> Result<(), RunError> {
         // `prinst.exitdepth`: the depth before the run's function was entered.
         let exit_depth = self.machine.stack.len().saturating_sub(1);
         let mut is_watching = self.is_watching();
@@ -235,6 +254,12 @@ impl FteRun<'_, '_> {
                     if builtin.is_some() {
                         is_watching = self.is_watching();
                         is_stopped = self.machine.take_stop();
+                        // FTEVM-24.1: it may have added a program too.
+                        if let Some(fte) = self.machine.fte.as_deref()
+                            && fte.statements.len() != statements.len()
+                        {
+                            (statements, self.memory) = fte.program();
+                        }
                     }
                     if is_stopped {
                         while self.machine.stack.len() > exit_depth {

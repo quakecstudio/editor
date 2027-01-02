@@ -37,6 +37,11 @@ impl GlobalSlot {
     pub(super) const fn past(self, slots: i32) -> Self {
         Self(self.0.wrapping_add(slots))
     }
+
+    /// This slot and the two after it, which an element of three slots takes.
+    pub(super) fn element(self) -> [Self; 3] {
+        COMPONENTS.map(|slot| self.past(slot))
+    }
 }
 
 /// A value of one or two slots, a member of `eval_t` that is a number (FTEVM-3.7).

@@ -42,6 +42,28 @@ fn an_fte_target_writes_version_7_with_fte_opcodes() {
     assert_eq!(standard.progs.format, qc_progs::Format::V6);
 }
 
+// spec FTE-24.7: the `extern` functions a statement reads, or that are `__used`, are named in the
+// file, in the order they are first declared
+#[test]
+fn an_fte_program_names_the_extern_functions_it_uses() {
+    let source = "#pragma target fte\n\
+        extern void(float x) called;\nextern void(float x) never;\n\
+        __used extern void(float x) forced;\nextern float(string s) taken;\n\
+        extern void() dropped;\nextern void() unreached;\nextern void(float x) initial;\n\
+        var void(float x) g = initial;\nvoid() own = {};\n\
+        void() f = { float(string s) t; t = taken; t(\"a\"); called(1); own(); g(1);\n\
+        if (0) dropped(); return; unreached(); };\n";
+    let fte = compile_fteqcc(source).unwrap().progs;
+    let names = ["called", "forced", "taken", "unreached"].map(|n| n.as_bytes().to_vec());
+    assert_eq!(fte.fte.bodyless_functions, names);
+    let bytes = qc_progs::write(&fte).unwrap();
+    let read = qc_progs::Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    assert!(
+        read.bodyless_functions()
+            .eq(names.iter().map(Vec::as_slice))
+    );
+}
+
 fn with_statement(statement: Statement) -> ProgsFile {
     ProgsFile {
         statements: vec![Statement::default(), statement],

@@ -35,7 +35,7 @@ impl Resolver<'_> {
         for (index, def) in self.index.defs.iter().enumerate() {
             let id = DefId::new(index);
             if externs_refused
-                && self.defs.externs.contains(&id)
+                && self.index.externs.contains(&id)
                 && self.resolved(&def.ty).is_function()
             {
                 undefined.push(FileDiagnostic::new(

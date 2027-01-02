@@ -60,6 +60,10 @@ pub const PROGS_STRING_ALIGN: usize = 4;
 /// `PROGS_DEF_SAVEGLOBAL` in PROGS-9.
 pub const PROGS_DEF_SAVEGLOBAL: u32 = 0x8000;
 
+/// `DEF_SHARED`, `(1<<14)` of `engine/qclib/pr_comp.h`: the programs of one machine have the global
+/// in common (FTEVM-24.6).
+pub const PROGS_DEF_SHARED: u32 = 1 << 14;
+
 /// FTEQCC's extended format version, `PROG_EXTENDEDVERSION`.
 ///
 /// `PROGS_VERSION_FTE` in PROGS-19.
@@ -353,6 +357,21 @@ impl Def {
     #[must_use]
     pub const fn is_save_global(&self) -> bool {
         self.type_bits & PROGS_DEF_SAVEGLOBAL != 0
+    }
+
+    /// Whether FTE's `DEF_SHARED` is set: the programs have the global in common (FTEVM-24.6).
+    #[must_use]
+    pub const fn is_shared(&self) -> bool {
+        self.type_bits & PROGS_DEF_SHARED != 0
+    }
+
+    /// `type &= ~DEF_SHARED;`: the definition as FTE has it once it knows the globals in common.
+    #[must_use]
+    pub const fn without_shared(self) -> Self {
+        Self {
+            type_bits: self.type_bits & !PROGS_DEF_SHARED,
+            ..self
+        }
     }
 
     /// The type with `DEF_SAVEGLOBAL` removed: bits 0 to 14 (PROGS-9.1, LIMIT-1.3). A number

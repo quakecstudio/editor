@@ -1,0 +1,12 @@
+# FreeCS starts its game rule, `progs/deathmatch.dat`, as a program beside its own (FTEVM-24).
+# The rule is told when a player spawns, and then makes the player one of its own class. The game
+# directory has LibreQuake's `id1`, for the map. Its `cstrike` has FreeCS's programs, which our
+# compiler builds, and the classes of `freecs/decls` (`cargo xtask scenario xtask/fixtures/scenarios/freecs-rules.scenario --game
+# quakeworld --on fteqw -- -basedir <dir> -game cstrike`; .github/workflows/ci.yml).
+map start
+engine +set
+engine g_gametype
+engine deathmatch
+frames 20
+expect global g_ruleCProgs > 0
+expect field player classname == "player_csdm"

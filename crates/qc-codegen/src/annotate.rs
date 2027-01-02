@@ -236,14 +236,7 @@ impl Annotation<'_> {
         let statements = self.statements.get(first..).unwrap_or_default();
         let mut operands = Vec::new();
         for statement in statements {
-            if let Some(shape) = op_of(statement).and_then(OperandShape::of) {
-                let words = [statement.a, statement.b, statement.c];
-                for (kind, operand) in shape.operands.into_iter().zip(words) {
-                    if kind == OperandPrint::Named {
-                        operands.extend(u32::try_from(operand).ok());
-                    }
-                }
-            }
+            operands.extend(globals_of(statement));
             if statement.op == 0 {
                 break;
             }
@@ -329,6 +322,17 @@ fn op_of(statement: &Statement) -> Option<Op> {
     usize::try_from(statement.op)
         .ok()
         .and_then(|n| Op::ALL.get(n).copied())
+}
+
+/// The globals `statement`'s operands are, a branch's offset being none.
+pub(crate) fn globals_of(statement: &Statement) -> impl Iterator<Item = u32> + use<> {
+    let words = [statement.a, statement.b, statement.c];
+    let shape = op_of(statement).and_then(OperandShape::of);
+    shape
+        .into_iter()
+        .flat_map(move |shape| shape.operands.into_iter().zip(words))
+        .filter(|&(kind, _)| kind == OperandPrint::Named)
+        .filter_map(|(_, word)| u32::try_from(word).ok())
 }
 
 /// `name`, or `name+N` for a word `N` past its first.

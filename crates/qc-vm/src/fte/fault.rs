@@ -7,15 +7,15 @@
 
 //! The errors of FTE's virtual machine, each with FTE's own message (FTEVM-17).
 
+use super::FteRun;
 use super::operand::GlobalSlot;
 use core::fmt;
 
 use qc_edict::FTE_LOCALSTACK_SIZE;
-use qc_progs::Progs;
 use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS};
 
 /// `RESERVED_OFS`, the first global a program defines.
-const RESERVED_OFS: i32 = 28;
+pub(super) const RESERVED_OFS: i32 = 28;
 
 /// The width `PR_GlobalStringNoContents` pads a name to, before the one space it always adds.
 const NAME_WIDTH: usize = 20;
@@ -249,9 +249,19 @@ impl fmt::Display for Hex {
     }
 }
 
-/// `PR_GlobalStringNoContents`: global slot `slot` and its name, padded (FTEVM-17.3).
-pub(super) fn global_name(progs: &Progs<'_>, slot: GlobalSlot) -> String {
-    let slot = slot.number();
+impl FteRun<'_, '_> {
+    /// `PR_GlobalStringNoContents`: global slot `slot` and its name, padded (FTEVM-17.3).
+    pub(super) fn global_name(&self, slot: GlobalSlot) -> String {
+        let def = self.machine.global_at(self.progs, slot);
+        let name = def
+            .filter(|def| def.s_name != 0)
+            .map(|def| self.name(def.s_name));
+        described(self.machine.in_program(slot), name)
+    }
+}
+
+/// Global slot `slot` of a program and its `name`, padded.
+fn described(slot: i32, name: Option<String>) -> String {
     const AXES: [char; 3] = ['x', 'y', 'z'];
     let axis = |within: i32| {
         usize::try_from(within.checked_rem(i32::from(PROGS_PARM_SLOTS)).unwrap_or(0))
@@ -260,14 +270,9 @@ pub(super) fn global_name(progs: &Progs<'_>, slot: GlobalSlot) -> String {
             .copied()
             .unwrap_or('x')
     };
-    let name = u32::try_from(slot)
-        .ok()
-        .and_then(|ofs| progs.ed_global_at_ofs(ofs))
-        .filter(|def| def.s_name != 0)
-        .and_then(|def| progs.string(def.s_name));
     let (returned, parms) = (i32::from(PROGS_OFS_RETURN), i32::from(PROGS_OFS_PARM0));
     let line = if let Some(name) = name {
-        format!("{slot}({})", String::from_utf8_lossy(name))
+        format!("{slot}({name})")
     } else if (returned..parms).contains(&slot) {
         format!("{slot}(return_{})", axis(slot.wrapping_sub(returned)))
     } else if (parms..RESERVED_OFS).contains(&slot) {

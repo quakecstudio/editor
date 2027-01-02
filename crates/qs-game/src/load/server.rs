@@ -10,7 +10,7 @@ use qc_progs::{Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader, BspVersion, ConsolePrint};
 use qs_bytes::crc::crc_block;
 use qs_client::MissionPacks;
-use qs_sim::debug::{Debugger, locate};
+use qs_sim::debug::{Debugger, Location};
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
@@ -164,7 +164,7 @@ impl Args {
                 game.console_print(line);
             }
         }
-        let stopped = stopped.map(|error| (load_failure(&progs, &lines, &error), error));
+        let stopped = stopped.map(|error| (load_failure(&lines, &error), error));
         game.set_lines(lines);
         game.set_files(self.server_files(files));
         match (held.zip(level), stopped, opening) {
@@ -310,7 +310,7 @@ pub(super) fn spawn(
 ) -> Result<(Option<HeldSpawn>, Option<WorldError>), Error> {
     if let Some(debugger) = debugger {
         let held = HeldSpawn::spawn(world, progs, debugger)
-            .map_err(|error| Error::Load(load_failure(progs, lines, &error)))?;
+            .map_err(|error| Error::Load(load_failure(lines, &error)))?;
         if let Some(held) = held {
             return Ok((Some(held), None));
         }
@@ -350,20 +350,21 @@ pub(super) fn enter(
 /// What a load `error` stopped by the QuakeC says: its message, then the function it stopped in
 /// and, with the `.lno`'s `lines`, its file and line (BRIDGE-3.4), as a failed frame's
 /// `qc/error` names them, so the IDE can say where a spawn function failed.
-pub(crate) fn load_failure(progs: &Progs<'_>, lines: &[i32], error: &WorldError) -> String {
+pub(crate) fn load_failure(lines: &[i32], error: &WorldError) -> String {
     let run = match error {
         WorldError::Spawn(LoadError::Run(run)) | WorldError::Frame(run) => run,
         WorldError::Spawn(LoadError::Spawn(_))
         | WorldError::Progs(_)
         | WorldError::MissingModel(_)
-        | WorldError::Hub(_) => {
+        | WorldError::Hub(_)
+        | WorldError::Added(_) => {
             return error.to_string();
         }
     };
     let Some(inner) = run.trace.iter().find(|entry| entry.function > 0) else {
         return error.to_string();
     };
-    let place = locate(progs, lines, inner.function, inner.statement);
+    let place = Location::of(inner, lines);
     // L-168: a message that ends its own line, as `objerror ("...\n")` does, keeps the place
     // on its line.
     let said = error.to_string();

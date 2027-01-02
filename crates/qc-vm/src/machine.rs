@@ -72,9 +72,10 @@ pub struct Machine {
     /// The count each run's runaway counter starts from (LIMIT-4.1, LIMIT-4.3): id's
     /// [`LIMIT_RUNAWAY`](crate::LIMIT_RUNAWAY) unless the engine's is set.
     pub(crate) runaway: u32,
-    /// The slots after the last global that `globals` has besides: two under id's opcodes
-    /// (VM-1.5), three under FTE's (FTEVM-3.3).
-    slack: usize,
+    /// `numglobals`: the globals of the program the machine was made for. `globals` has two slots
+    /// more under id's opcodes (VM-1.5) and three under FTE's (FTEVM-3.3), and then those of the
+    /// programs that were added (FTEVM-24.2).
+    numglobals: usize,
     /// What FTE's virtual machine keeps besides, for a program FTEQW runs; `None` for one that
     /// runs on its game's own opcodes (FTEVM-1.1).
     pub(crate) fte: Option<Box<FteState>>,
@@ -95,7 +96,7 @@ impl Clone for Machine {
             argc: 0,
             trace_flag: false,
             runaway: crate::LIMIT_RUNAWAY,
-            slack: GLOBAL_SLACK,
+            numglobals: 0,
             fte: None,
         };
         machine.clone_from(self);
@@ -130,7 +131,7 @@ impl Machine {
             argc,
             trace_flag,
             runaway,
-            slack,
+            numglobals,
             fte,
         } = source;
         self.globals.clone_from(globals);
@@ -142,7 +143,7 @@ impl Machine {
         self.argc = *argc;
         self.trace_flag = *trace_flag;
         self.runaway = *runaway;
-        self.slack = *slack;
+        self.numglobals = *numglobals;
         self.fte.clone_from(fte);
     }
 
@@ -198,6 +199,7 @@ impl Machine {
         } else {
             GLOBAL_SLACK
         };
+        let numglobals = globals.len();
         globals.extend(std::iter::repeat_n(Slot::ZERO, slack));
         let fte = memory.map(|memory| Box::new(FteState::load(progs, memory, &mut globals)));
         // FTE's local stack is long, so it grows as it is written.
@@ -217,7 +219,7 @@ impl Machine {
             argc: 0,
             trace_flag: false,
             runaway: profile.runaway(),
-            slack,
+            numglobals,
             fte,
         })
     }
@@ -229,11 +231,11 @@ impl Machine {
         self.runaway = if count == 0 { 1 } else { count };
     }
 
-    /// The globals, slots 0 to `numglobals - 1`, without the slack past them (VM-1.5).
+    /// The globals of the program the machine was made for, slots 0 to `numglobals - 1`, without
+    /// the slack past them (VM-1.5).
     #[must_use]
     pub fn globals(&self) -> &[Slot] {
-        let end = self.globals.len().saturating_sub(self.slack);
-        self.globals.get(..end).unwrap_or_default()
+        self.globals.get(..self.numglobals).unwrap_or_default()
     }
 
     /// The edict store.

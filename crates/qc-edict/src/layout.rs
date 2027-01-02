@@ -243,6 +243,22 @@ impl EdictLayout {
         })
     }
 
+    /// This layout with `entityfields` field slots in every edict (FTEVM-24.4).
+    pub(crate) fn with_fields(self, entityfields: usize) -> Result<Self, LayoutError> {
+        let globals = SystemDefs::of(self.definitions).globals_end();
+        let grown = Self::new(entityfields, globals, self.definitions)?;
+        let memory = self.fte.map(|memory| {
+            let memory = memory.with_fields(entityfields);
+            memory.ok_or(LayoutError::MemoryTooLarge)
+        });
+        Ok(Self {
+            entity_step: self.entity_step,
+            fte: memory.transpose()?,
+            profile: self.profile,
+            ..grown
+        })
+    }
+
     /// Where FTE's virtual machine keeps the program's memory; `None` when the game's own runs
     /// it.
     #[must_use]
@@ -346,6 +362,7 @@ impl EdictLayout {
                 | FtePlace::Global(_)
                 | FtePlace::Local(_)
                 | FtePlace::Heap(_)
+                | FtePlace::Added(_)
                 | FtePlace::Between => None,
             };
         }

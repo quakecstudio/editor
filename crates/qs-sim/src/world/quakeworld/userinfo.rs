@@ -15,6 +15,7 @@ use qc_builtins::info::{
 };
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
+use qc_vm::InProgram;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 use crate::World;
@@ -826,15 +827,16 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// The function named `name`, `ED_FindFunction`'s index, as `PR_LoadProgs` finds
-    /// `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`; 0 for none.
+    /// `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`; 0 for none. Of FTE's
+    /// programs it is the first one's that has it (FTEBI-19.1).
     pub(crate) fn function_named(&self, name: &[u8]) -> i32 {
-        let progs = self.vm.progs();
-        progs
-            .functions()
-            .iter()
-            .position(|function| progs.string(function.s_name) == Some(name))
-            .and_then(|index| i32::try_from(index).ok())
-            .unwrap_or(0)
+        let (machine, progs) = (self.vm.machine_view(), self.vm.progs());
+        let found = if self.server.builtins.engine().profile.runs_fte_vm() {
+            machine.find_function(progs, name, InProgram::First)
+        } else {
+            machine.function_index(progs, name, InProgram::First)
+        };
+        found.unwrap_or(0)
     }
 }
 

@@ -42,11 +42,12 @@ const SOURCE_NAMES: [&str; 2] = ["Makefile", "postinstall"];
 // `desktop`, `plist`, `spec`, `wxs`, `xml`, `vdf`, `acf` and a deb's `control` are the release
 // packages' own files and Steam's (packaging/); `fgd` is an entity definition file, the golden
 // files of `cargo xtask entity-corpus`; `map` is a map's source, the map editor's fixtures; `ent` is
-// the entities that a map has in place of its own (docs/spec/vectors/fte-server/).
-const TEXT_EXTENSIONS: [&str; 26] = [
+// the entities that a map has in place of its own (docs/spec/vectors/fte-server/). A `.def` is
+// entity classes of FreeCS (xtask/fixtures/scenarios/freecs/).
+const TEXT_EXTENSIONS: [&str; 27] = [
     "md", "toml", "yaml", "yml", "json", "jsonl", "lock", "html", "txt", "tsv", "csv", "hex",
     "src", "route", "signon", "scenario", "desktop", "plist", "spec", "wxs", "xml", "vdf", "acf",
-    "fgd", "map", "ent",
+    "fgd", "map", "ent", "def",
 ];
 const TEXT_NAMES: [&str; 4] = [LICENSE_FILE, ".gitignore", ".gitattributes", "control"];
 const COMMENT_OPENERS: [&str; 6] = ["//", "#", "<!--", "/*", "*", "--"];

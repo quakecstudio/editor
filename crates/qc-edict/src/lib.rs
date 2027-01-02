@@ -26,6 +26,7 @@
 //! Nothing here panics: every index, conversion and arithmetic is checked, and id's behaviour
 //! on an out-of-range value is written out as the spec fixes it.
 
+mod fields;
 mod fte_memory;
 mod layout;
 mod new_string;
@@ -36,7 +37,10 @@ pub mod system;
 #[cfg(test)]
 mod tests;
 
-pub use fte_memory::{FTE_ADDRESS_END, FTE_HEAP, FTE_LOCALSTACK_SIZE, FteMemory, FtePlace};
+pub use fields::{Fields, NoSuchField};
+pub use fte_memory::{
+    FTE_ADDED, FTE_ADDRESS_END, FTE_HEAP, FTE_LOCALSTACK_SIZE, FteMemory, FtePlace,
+};
 pub use layout::{EdictLayout, LayoutError};
 pub use new_string::ed_new_string;
 pub use number::{EdictNumber, SoundEntity};

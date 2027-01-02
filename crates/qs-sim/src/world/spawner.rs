@@ -148,7 +148,7 @@ impl SpawnHost for Spawner<'_, '_> {
     }
 
     fn find_field(&self, name: &[u8]) -> Option<FieldDef> {
-        let def = self.progs.ed_find_field(name)?;
+        let def = self.world.machine.find_field(self.progs, name)?;
         let slot = usize::try_from(def.ofs).ok()?;
         let kind = self
             .world
@@ -158,12 +158,7 @@ impl SpawnHost for Spawner<'_, '_> {
     }
 
     fn find_function(&self, name: &[u8]) -> Option<i32> {
-        let target = self.progs.ed_find_function(name)?;
-        self.progs
-            .functions()
-            .iter()
-            .position(|f| f == target)
-            .and_then(|i| i32::try_from(i).ok())
+        self.world.function_index(self.progs, name)
     }
 
     fn global(&self, slot: GlobalOffset) -> Option<Slot> {

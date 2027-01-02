@@ -680,6 +680,7 @@ impl WorkbenchError {
             WorldError::Spawn(LoadError::Spawn(_))
             | WorldError::Progs(_)
             | WorldError::MissingModel(_)
+            | WorldError::Added(_)
             | WorldError::Hub(_) => {
                 return None;
             }

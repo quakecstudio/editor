@@ -16,11 +16,13 @@ those lines by hand.
 | [`files.qc`](files.qc) | Files that a program reads and writes, and searches for files |
 | [`engine.qc`](engine.qc) | The time, functions that a name runs, requests, and errors |
 | [`entities.qc`](entities.qc) | Entities: found, made, copied, removed, and written as text |
+| [`addons.qc`](addons.qc) | A program that adds another, [`added/addon.qc`](added/addon.qc), and what they share |
 | [`programs.qc`](programs.qc) | The program's own functions and globals by name, and words that are watched |
 | [`moves.qc`](moves.qc) | Points and boxes moved past the map and its entities, portals, and triggers that are touched |
 | [`physics.qc`](physics.qc) | Entities that fall, bounce, fly, follow, push and turn, one frame of 0.05 seconds at a time |
 | [`walking.qc`](walking.qc) | Monsters that step, and entities put on the ground |
 | [`spawning.qc`](spawning.qc) | How a level's entities are read, chosen and spawned |
+| [`digests.qc`](digests.qc) | Digests of texts and of memory, and bytes written as text |
 | [`checking.qc`](checking.qc) | A program that chooses itself what is done with each entity |
 | [`surfaces.qc`](surfaces.qc) | The faces of brush models, what can be seen from a place, and names of the console |
 | [`lists.qc`](lists.qc) | The lists of models and sounds, the boxes of models, and light styles |
@@ -35,6 +37,8 @@ and checks the recordings. With `--record` it writes them.
 
 ## Writing a program
 
+- The folder `added/` has the programs that a program here adds with `addprogs`. The game has
+  `added/addon.qc` as `addon.dat`.
 - An `.ent` file beside a program has the entities that the map has for it, in place of its own.
 - The system definitions come before it, and the entry points after it. `fte_server.rs` of
   `crates/qs-differential` has both.

@@ -51,6 +51,12 @@ const GAME_FILES: [(&str, &[u8]); 8] = [
 /// The folders of those files, in which a vector may leave its own.
 const FILE_FOLDERS: [&str; 4] = ["data", "configs", "words", "maps"];
 
+/// The folder of the programs that the vectors' programs add.
+const ADDED: &str = "added";
+
+/// What an added program's file ends with.
+const NO_ENTRY_POINT: &str = "void() StartFrame = {};\n";
+
 /// The line before what `test` prints, and the one after it.
 const BEGIN: &str = "@begin";
 const END: &str = "@end";
@@ -119,6 +125,29 @@ pub struct Vector {
     pub progs: Vec<u8>,
     /// The entities that the map has in place of its own, when the vector has some.
     pub entities: Option<Vec<u8>>,
+    /// The programs that it may add, by the names of their files.
+    pub added: Rc<[(String, Vec<u8>)]>,
+}
+
+/// A source file and the program it compiles to.
+type Compiled = (PathBuf, Vec<u8>);
+
+/// The programs in the folder `folder`, in the order of their names, each compiled with `last` after
+/// its source.
+fn programs(folder: &Path, last: &str) -> Result<Vec<Compiled>, Box<dyn Error>> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "qc"))
+        .collect();
+    files.sort();
+    let compiled = files.into_iter().map(|path| {
+        let source = std::fs::read_to_string(&path)?;
+        let progs =
+            compile(&source, last).map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok((path, progs))
+    });
+    compiled.collect()
 }
 
 impl Vector {
@@ -128,23 +157,23 @@ impl Vector {
     ///
     /// When a file cannot be read or its program does not compile.
     pub fn all(root: &Path) -> Result<Vec<Self>, Box<dyn Error>> {
-        let mut files: Vec<PathBuf> = std::fs::read_dir(root.join(VECTORS))?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "qc"))
-            .collect();
-        files.sort();
-        let vectors = files.into_iter().map(|path| {
-            let source = std::fs::read_to_string(&path)?;
-            let progs = compile(&source).map_err(|error| format!("{}: {error}", path.display()))?;
+        let folder = root.join(VECTORS);
+        let name_of = |path: &Path| {
             let name = path.file_stem().unwrap_or_default();
-            Ok(Self {
-                name: name.to_string_lossy().into_owned(),
-                progs,
-                entities: std::fs::read(path.with_extension("ent")).ok(),
-            })
+            name.to_string_lossy().into_owned()
+        };
+        let added = programs(&folder.join(ADDED), NO_ENTRY_POINT)?.into_iter();
+        let added: Rc<[(String, Vec<u8>)]> = added
+            .map(|(path, progs)| (format!("{}.dat", name_of(&path)), progs))
+            .collect();
+        let vectors = programs(&folder, ENTRY_POINTS)?.into_iter();
+        let vectors = vectors.map(|(path, progs)| Self {
+            progs,
+            name: name_of(&path),
+            entities: std::fs::read(path.with_extension("ent")).ok(),
+            added: Rc::clone(&added),
         });
-        vectors.collect()
+        Ok(vectors.collect())
     }
 
     /// What FTE's server printed for it, as recorded.
@@ -154,8 +183,8 @@ impl Vector {
     }
 }
 
-/// The `progs.dat` of a vector's `source`, after the system definitions and before [`ENTRY_POINTS`].
-fn compile(source: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+/// The `progs.dat` of a vector's `source`, after the system definitions and before `last`.
+fn compile(source: &str, last: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     let system = format!(
         "#pragma target fte\n{}{LATER_FRAMES}",
         SystemDefs::QUAKE.defs_source()
@@ -163,7 +192,7 @@ fn compile(source: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     let files = [
         ("defs.qc", system),
         ("test.qc", source.to_owned()),
-        ("entry.qc", format!("{UNUSED}{ENTRY_POINTS}")),
+        ("entry.qc", format!("{UNUSED}{last}")),
     ];
     let names = files.each_ref().map(|(name, _)| *name);
     let mut db = Db::new();
@@ -297,7 +326,9 @@ impl Folders {
         std::fs::create_dir_all(folder.join("words/more"))?;
         let program: (&str, &[u8]) = (PROGRAM, &vector.progs);
         let entities = vector.entities.as_deref().map(|text| (ENTITIES, text));
-        for (name, bytes) in GAME_FILES.into_iter().chain([program]).chain(entities) {
+        let added = vector.added.iter().map(|(name, progs)| (&**name, &**progs));
+        let files = GAME_FILES.into_iter().chain([program]);
+        for (name, bytes) in files.chain(entities).chain(added) {
             std::fs::write(folder.join(name), bytes)?;
         }
         Ok(())
@@ -337,7 +368,13 @@ pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box
         system: Some(Host::Given(Rc::new(GameFolder::new(files)))),
         ..LoadOptions::default()
     };
-    let mut world = World::load(&progs, MAP, &bsp, Rc::new(|_: &str| None), options)
+    let added = Rc::clone(&vector.added);
+    let added = move |name: &str| {
+        let mut all = added.iter();
+        let (_, progs) = all.find(|(file, _)| file == name)?;
+        Some(progs.clone())
+    };
+    let mut world = World::load(&progs, MAP, &bsp, Rc::new(added), options)
         .map_err(|error| error.to_string())?;
     let mut printed: Vec<Vec<u8>> = Vec::new();
     for frame in 0..MOST_FRAMES {
@@ -519,7 +556,9 @@ mod tests {
         assert_eq!(
             names,
             [
+                "addons",
                 "checking",
+                "digests",
                 "engine",
                 "entities",
                 "extensions",
@@ -547,6 +586,13 @@ mod tests {
     #[test]
     fn ids_builtins_do_what_ftes_do() {
         prints_what_ftes_printed("server");
+    }
+
+    // spec FTEBI-13.1, FTEBI-13.2, FTEBI-13.3, FTEBI-13.6: digests of texts and of memory
+    // spec FTEBI-13.4, FTEBI-13.5: bytes written as text, and read back
+    #[test]
+    fn the_digests_are_ftes() {
+        prints_what_ftes_printed("digests");
     }
 
     // spec FTEBI-2.2: the lists have room for more names than id's
@@ -819,6 +865,19 @@ mod tests {
     #[test]
     fn a_level_starts_as_ftes_does() {
         prints_what_ftes_printed("spawning");
+    }
+
+    // spec FTEVM-24.2, FTEVM-24.3: each program has its own globals and its own texts
+    // spec FTEVM-24.4: both programs read the fields of an entity
+    // spec FTEVM-24.5: a function runs in its own program, whoever calls it
+    // spec FTEVM-24.6: what both programs declare as shared
+    // spec FTEBI-52.1: the number of a program, and of one that is not there
+    // spec FTEBI-52.2: a program is added once
+    // spec FTEBI-19.6: what the builtins that find functions and globals by name find
+    // spec FTEBI-51.3: the settings that an added program's globals have
+    #[test]
+    fn a_program_adds_another_as_ftes_does() {
+        prints_what_ftes_printed("addons");
     }
 
     // spec FTEBI-49.2: `initents` runs before the entities

@@ -14,17 +14,19 @@ use qc_builtins::engine_state::Precache;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Engine, Game, GameProfile, H2_PROGS_V112_CRC, Progs, ReadOptions};
 use qc_types::{PROGS_OFS_PARM0, Slot};
+use qc_vm::InProgram;
 use qc_vm::convert::double_to_float;
 use qs_bytes::stdio::format_f;
 use qs_vfs::MissionPack;
 use std::collections::BTreeMap;
 
 use super::hexen2::{FIRST, H2_BUILTINS, hexen2_ledge, hexen2_run, hexen2_with};
-use super::{P, Running, compile_hexen2_as, entity, ledge, player, running_from};
+use super::{P, Running, compile_hexen2, compile_hexen2_as, entity, ledge, player, running_from};
 use crate::LoadOptions;
 use crate::world::hub::{
     Arrival, GamestateScope, Hexen2Save, Hub, ObjectiveMasks, RestoreMode, SaveStamp, SavedLevel,
 };
+use crate::world::state::RawState;
 use crate::world::{HostCommand, RestartFrom, SaveError};
 
 /// What these tests' levels run: a world named `Hub`, a `thing` whose `health` a think
@@ -915,4 +917,67 @@ fn a_level_of_ftes_keeps_late_names() {
     }
     let clients = saved(&mut first, GamestateScope::Clients);
     assert!(!clients.contains("sv."), "they have none of it");
+}
+
+// spec FTEVM-24.13: a level of a hub keeps the globals of each added program, and an entity the
+// fields and the functions that one gave it; a program that the level's start did not add is added
+// spec FTEVM-24.11: the game itself is not saved
+#[test]
+fn a_level_of_a_hub_keeps_added_programs() {
+    const ADDED: &str = "float total; string named; .float extra;\n\
+        void() count = { total = total + 1; self.extra = self.extra + 10; \
+        self.frags = self.extra; self.nextthink = time + 0.1; };\n\
+        void() take = { total = 40; named = \"a \\\"b\\\"\\n}\\n\"; self.extra = 5; \
+        self.think = count; };\n";
+    const ADDS: &str = "float(string name) addprogs = #0;\n\
+        __variant(float program, string name, ...) externcall = #0;\n\
+        .float extra; float apart;\n\
+        void() thing = { self.nextthink = time + 0.1; if (cvar(\"t_adds\")) { apart = 9; \
+        externcall(addprogs(\"more.dat\"), \"take\"); } };\n";
+    const THING: usize = FIRST;
+    let added = compile_hexen2(ADDED);
+    let things = entity("thing", "0 0 64", "");
+    let start = |adds: &str| {
+        let options = LoadOptions {
+            profile: GameProfile::new(Game::Hexen2, Engine::Fteqw).unwrap(),
+            settings: vec![("t_adds".to_owned(), adds.to_owned())],
+            ..LoadOptions::default()
+        };
+        let files = vec![("more.dat".to_owned(), added.clone())];
+        hexen2_with(&hexen2_ledge(), ADDS, &things, files, options)
+    };
+    let mut first = start("1");
+    first.connect();
+    first.world.set_float_field(P, "health", 100.0);
+    first.frames(3, 0.1).unwrap();
+    let bytes = first.progs.clone();
+    let progs = progs(&bytes);
+    let held = |run: &Running, name: &[u8]| {
+        let machine = &run.world.machine;
+        let within = InProgram::First;
+        let def = machine.find_global(&progs, name, within).unwrap();
+        machine.global(i32::try_from(def.ofs).unwrap()).unwrap()
+    };
+    let total = held(&first, b"total").as_f32();
+    let extra = first.world.float(THING, "frags");
+    assert!(total > 40.0 && extra > 5.0, "{total} {extra}");
+
+    let text = saved(&mut first, GamestateScope::Level(&stamp()));
+    let state = SavedLevel::read(text.as_bytes()).unwrap();
+    for adds in ["0", "1"] {
+        let mut again = start(adds);
+        again
+            .world
+            .restore_level(&progs, &state, RestoreMode::Loadgame)
+            .unwrap();
+        assert_eq!(held(&again, b"total").as_f32(), total, "{adds}");
+        assert_eq!(held(&again, b"apart").as_f32(), 9.0, "{adds}");
+        let named = RawState::string(&again.world, &progs, held(&again, b"named"));
+        assert_eq!(named, b"a \"b\"\n}\n", "{adds}");
+        assert_eq!(again.world.float(THING, "frags"), extra, "{adds}");
+        again.frames(3, 0.1).unwrap();
+        assert!(held(&again, b"total").as_f32() > total, "{adds}");
+        assert!(again.world.float(THING, "frags") > extra, "{adds}");
+    }
+    assert_eq!(first.world.save_game(&progs).err(), Some(SaveError::Added));
 }

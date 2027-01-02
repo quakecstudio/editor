@@ -1897,6 +1897,24 @@ fn fte_numbers_entities_and_addresses_fields() {
     }
 }
 
+// ---- FTEVM-24: the fields of an added program ----
+
+// spec FTEVM-24.4: every entity gets the fields that a program adds, and keeps the values it has
+#[test]
+fn entities_get_the_fields_of_an_added_program() {
+    let mut store = fte_store(2);
+    let first = EdictNumber::new(1);
+    store.set_field(first, 1, Slot::from_i32(7)).unwrap();
+    assert_eq!(store.field(first, FIELDS_105), None);
+    store.add_fields(FIELDS_105 + 1).unwrap();
+    assert_eq!(store.field(first, 1), Some(Slot::from_i32(7)));
+    assert_eq!(store.field(first, FIELDS_105), Some(Slot::ZERO));
+    let next = store.alloc_fteqw(0.0).unwrap();
+    assert_eq!(store.field(next, FIELDS_105), Some(Slot::ZERO));
+    assert_eq!(store.layout().profile(), fteqw());
+    assert!(store.layout().fte_memory().is_some());
+}
+
 // ---- FTEBI-15: how FTE takes an entity ----
 
 /// A store of [`LIMIT_MAX_EDICTS`] edicts of an FTE program, `used` of them taken.

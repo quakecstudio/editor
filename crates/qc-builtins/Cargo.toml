@@ -16,6 +16,11 @@ qc-types = { workspace = true }
 qc-vm = { workspace = true }
 # The calendar of `strftime` and of the times of files.
 jiff = { workspace = true, features = ["std"] }
+# The digests that FTE gives a program (FTEBI-13).
+md-5 = { workspace = true }
+md4 = { workspace = true }
+sha1_smol = { workspace = true }
+sha2 = { workspace = true }
 # The vector maths the builtins compute with.
 qs-units = { workspace = true }
 

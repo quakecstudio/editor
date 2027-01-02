@@ -12,7 +12,7 @@
 use qc_edict::{EdictNumber, Protection};
 use qc_types::{Slot, ofs_parm};
 use qc_vm::convert::double_to_float;
-use qc_vm::{Context, NoObserver, RunError};
+use qc_vm::{Context, InProgram, NoObserver, RunError};
 use qs_units::Vec3;
 
 use super::Spawner;
@@ -109,10 +109,10 @@ impl Spawner<'_, '_> {
     ) -> Result<Spawning, RunError> {
         let mut entering = self.entering.take().unwrap_or_else(|| Entering {
             hooks: SpawnHooks {
-                check: self.find_function(b"CheckSpawn"),
-                before: self.find_function(b"SV_OnEntityPreSpawnFunction"),
-                without: self.find_function(b"SV_OnEntityNoSpawnFunction"),
-                after: self.find_function(b"SV_OnEntityPostSpawnFunction"),
+                check: self.function_in(InProgram::First, b"CheckSpawn"),
+                before: self.function_in(InProgram::First, b"SV_OnEntityPreSpawnFunction"),
+                without: self.function_in(InProgram::First, b"SV_OnEntityNoSpawnFunction"),
+                after: self.function_in(InProgram::First, b"SV_OnEntityPostSpawnFunction"),
             },
             unknown: Vec::new(),
         });
@@ -147,6 +147,12 @@ impl Spawner<'_, '_> {
         Ok(spawning)
     }
 
+    /// The function `name` of the programs `within`, as FTE finds one (FTEBI-19.1).
+    fn function_in(&self, within: InProgram, name: &[u8]) -> Option<i32> {
+        let machine = &self.world.machine;
+        machine.find_function(self.progs, name, within)
+    }
+
     fn is_in_level(&self, edict: EdictNumber) -> bool {
         self.world.machine.edicts().is_free(edict) == Some(false)
     }
@@ -171,8 +177,8 @@ impl Spawner<'_, '_> {
         self.tell_text(text);
         let prefixed = [b"spawnfunc_", class.as_slice()].concat();
         let function = self
-            .find_function(&prefixed)
-            .or_else(|| self.find_function(&class))
+            .function_in(InProgram::Last, &prefixed)
+            .or_else(|| self.function_in(InProgram::Last, &class))
             .or(entering.hooks.without);
         if let Some(check) = entering.hooks.check {
             let first = ofs_parm(0).map_or(0, i32::from);
@@ -209,30 +215,29 @@ impl Spawner<'_, '_> {
 
     /// Gives the program the entity's text, when it has a global for it.
     fn tell_text(&mut self, text: &[u8]) {
-        if self.progs.ed_find_global(b"__fullspawndata").is_none() {
+        let machine = &self.world.machine;
+        let global = machine.find_global(self.progs, b"__fullspawndata", InProgram::First);
+        let Some(slot) = global.and_then(|def| i32::try_from(def.ofs).ok()) else {
             return;
-        }
+        };
         let blank = |byte: &u8| if *byte == b'\n' { b'\t' } else { *byte };
         let text = text.iter().map(blank).collect();
         let text = self.make_string(text);
-        let mut call = self.world.call(self.progs);
-        call.set_named_global("__fullspawndata", [Slot::from_i32(text)]);
+        // The loader checks where a global is.
+        let _set = self.world.machine.set_global(slot, Slot::from_i32(text));
     }
 
     /// Tells a developer of a spawn function that wants parameters, which nothing gives it.
     fn warn_of_parameters(&mut self, function: i32) {
-        let functions = self.progs.functions();
-        let Some(function) = usize::try_from(function)
-            .ok()
-            .and_then(|function| functions.get(function))
-            .filter(|function| function.numparms != 0)
-        else {
+        let machine = &self.world.machine;
+        let called = machine.function(self.progs, function);
+        if called.is_none_or(|called| called.numparms == 0) {
             return;
-        };
-        let name = self.progs.string(function.s_name).unwrap_or_default();
+        }
+        let name = machine.function_name(self.progs, function);
         let message = [
             b"Spawn function ",
-            name,
+            name.unwrap_or_default().as_slice(),
             b" defined with unsatisfied arguments\n",
         ]
         .concat();

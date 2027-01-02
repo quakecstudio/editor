@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_comp.h, etype_t
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, type_size
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qcc_cmdlib.c, type_size
 
 //! The eight types of a value, as `progs.dat` numbers them.
 
 use super::PROGS_VECTOR_SLOTS;
+use super::number::{EV_DOUBLE, EV_INT64, EV_INTEGER, EV_UINT, EV_UINT64};
 
 /// Number of vanilla QC types, `ev_void` to `ev_pointer`.
 ///
@@ -144,6 +147,11 @@ pub enum DefType {
     Unknown(u16),
 }
 
+/// The type number of `ev_variant`, from `etype_t` in `engine/qclib/progslib.h`.
+const EV_VARIANT: u16 = 13;
+/// The type number of `ev_boolean`, from `etype_t` in `engine/qclib/progslib.h`.
+const EV_BOOLEAN: u16 = 19;
+
 impl DefType {
     /// Classifies a type number (PROGS-16.1, PROGS-16.3).
     #[must_use]
@@ -160,6 +168,21 @@ impl DefType {
         match self {
             Self::Known(etype) => etype.number(),
             Self::Unknown(number) => number,
+        }
+    }
+
+    /// Slots a value of this type takes, FTE's `type_size` (FTEVM-24.12). A type whose size the table
+    /// does not have, a structure's among them, takes none.
+    #[must_use]
+    pub const fn slot_count(self) -> usize {
+        match self {
+            Self::Known(etype) => etype.slot_count(),
+            Self::Unknown(number) => match number {
+                EV_INTEGER | EV_UINT | EV_BOOLEAN => 1,
+                EV_INT64 | EV_UINT64 | EV_DOUBLE => 2,
+                EV_VARIANT => PROGS_VECTOR_SLOTS,
+                _ => 0,
+            },
         }
     }
 

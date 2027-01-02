@@ -398,3 +398,16 @@ fn numbers_are_written_as_fte_writes_them() {
         assert_eq!(number.to_string(), text);
     }
 }
+
+// spec FTEVM-24.12: a type takes the slots that FTE's table has for it, and one that it has none
+// for takes none
+#[test]
+fn a_definitions_type_has_the_slots_of_ftes_table() {
+    const SLOTS: [usize; 22] = [
+        1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 0, 0, 0, 0, 0, 1, 0, 0,
+    ];
+    for (number, slots) in (0..).zip(SLOTS) {
+        let kind = DefType::from_number(number);
+        assert_eq!(kind.slot_count(), slots, "{number}");
+    }
+}

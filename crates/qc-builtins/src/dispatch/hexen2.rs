@@ -260,8 +260,11 @@ impl BaseBuiltins {
             (number.index() <= context.machine().edicts().maxclients()).then_some("a client")
         };
         if let Some(refused) = refused {
-            let file = running_function(context).and_then(|f| context.progs().string(f.s_file));
-            let file = String::from_utf8_lossy(file.unwrap_or_default());
+            let machine = context.machine_view();
+            let file = running_function(context)
+                .and_then(|function| machine.string(context.progs(), function.s_file));
+            let file = file.unwrap_or_default();
+            let file = String::from_utf8_lossy(&file);
             self.engine.print_for_developer(format!(
                 "Tried to remove {refused} at {} in {file}!\n",
                 running_name(context)

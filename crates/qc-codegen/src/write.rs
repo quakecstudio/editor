@@ -4,20 +4,22 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73: qcc/qcc.c, WriteData, PR_WriteProgdefs
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qccmain.c, QCC_WriteData
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qccmain.c, QCC_WriteData, WriteBodylessFuncs
 
 //! The program's output (QC-25): `progdefs.h`, whose CRC the progs header carries, and the
 //! progs.dat tables `WriteData` writes.
 
 use qc_progs::Op;
 use qc_progs::opcode::Opcode;
-use qc_progs::{Def as DefRecord, PROGS_DEF_SAVEGLOBAL, ProgsFile};
-use qc_sema::{MemberShape, ModuleIndex, StructShape};
+use qc_progs::{Def as DefRecord, FteParts, PROGS_DEF_SAVEGLOBAL, PROGS_DEF_SHARED, ProgsFile};
+use qc_sema::{DefId, MemberShape, ModuleIndex, StructShape};
 use qc_types::{Etype, Slot};
 use qs_bytes::crc::crc_block;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use crate::Internal;
+use crate::annotate::globals_of;
 use crate::program::{Def, Program, RESERVED_OFS, ValueType};
 use qs_bytes::latin1_encode;
 
@@ -154,6 +156,24 @@ impl Fte32Reason {
 }
 
 impl Program {
+    /// `WriteBodylessFuncs` (FTE-24.7): the names of the `extern` functions of `defs` that a
+    /// statement reads, or that are `__used`, whose bodies an engine finds in other programs.
+    fn bodyless_functions(&self, defs: &[Def], index: &ModuleIndex) -> Vec<Vec<u8>> {
+        let externs: Vec<(&Def, DefId)> = defs
+            .iter()
+            .filter_map(|def| Some((def, def.id.filter(|&id| index.is_extern(id))?)))
+            .collect();
+        if externs.is_empty() {
+            return Vec::new();
+        }
+        let read: HashSet<u32> = self.statements.iter().flat_map(globals_of).collect();
+        externs
+            .into_iter()
+            .filter(|&(def, id)| read.contains(&def.ofs) || index.is_kept(id))
+            .map(|(def, _)| latin1_encode(&def.name))
+            .collect()
+    }
+
     /// FTE-13.19: the records of the array element `name` of type `ty` at `ofs`: its own, a struct
     /// element's typed `ev_struct`, then each member's that starts at a word, `name.member`
     /// ([`Program::member_records`]); an array type's element as FTEF-5.8 says.
@@ -328,7 +348,7 @@ impl Program {
 /// each other saved `h` at the `ofs` of a saved `i`, in order), so a union's members after its
 /// first are not saved.
 fn unsave_shared_words(records: &mut [DefRecord]) {
-    let mut saved_at = std::collections::HashSet::new();
+    let mut saved_at = HashSet::new();
     for record in records {
         if record.type_bits & PROGS_DEF_SAVEGLOBAL != 0 && !saved_at.insert(record.ofs) {
             record.type_bits &= !PROGS_DEF_SAVEGLOBAL;
@@ -520,6 +540,7 @@ pub(crate) fn progs(
     let mut global_defs = vec![DefRecord::default()];
     let mut field_defs = vec![DefRecord::default()];
     let defs = program.take_defs();
+    let bodyless_functions = program.bodyless_functions(&defs, index);
     let assumed = std::mem::take(&mut program.merged.assumed);
     for (place, def) in defs.iter().enumerate() {
         // FTEF-21.34: a shared block's local has no record; FTEF-21.39: nor, under
@@ -632,8 +653,11 @@ pub(crate) fn progs(
             )?;
             continue;
         }
+        // FTEF-19.95: `if (def->shared) dd->type |= DEF_SHARED;`.
+        let shared = etype != Etype::Field && def.id.is_some_and(|id| index.is_shared(id));
+        let type_bits = saving.bits(def.ty.type_number(index));
         global_defs.push(DefRecord {
-            type_bits: saving.bits(def.ty.type_number(index)),
+            type_bits: type_bits | if shared { PROGS_DEF_SHARED } else { 0 },
             ofs: def.ofs,
             s_name: program.copy_string(&latin1_encode(&def.name))?,
         });
@@ -658,6 +682,10 @@ pub(crate) fn progs(
         functions: program.functions,
         strings,
         globals: globals.into_iter().map(Slot::from_bits).collect(),
+        fte: FteParts {
+            bodyless_functions,
+            ..FteParts::default()
+        },
         ..ProgsFile::default()
     })
 }

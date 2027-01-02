@@ -7,9 +7,11 @@ use qc_edict::EdictNumber;
 use qc_progs::{Def, Progs};
 use qc_types::{EntityRef, Number, Slot, ValueType};
 use qc_vm::convert::float_to_int;
+use qc_vm::{InProgram, ProgramNumber};
 
 use super::World;
 use super::state::{RawState, State, read_globals, read_state, typed_value};
+use crate::debug::Location;
 use crate::messages::ServerCounts;
 use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::server::FL_ONGROUND;
@@ -80,9 +82,9 @@ impl World {
             return None;
         }
         Some(
-            progs
-                .field_defs()
-                .iter()
+            self.machine
+                .field_defs(progs)
+                .into_iter()
                 .skip(1)
                 .filter_map(|def| self.field_value(progs, n, def))
                 .collect(),
@@ -98,9 +100,8 @@ impl World {
         }
         // A system field is found by its name at once, and has the same slot in the progs' own list.
         let own = || {
-            let mut defs = progs.field_defs().iter().skip(1);
-            let def = defs.find(|def| progs.string(def.s_name) == Some(name.as_bytes()))?;
-            let (_, kind, first) = named(progs, def)?;
+            let def = self.machine.find_field(progs, name.as_bytes())?;
+            let (_, kind, first) = named(progs, self, def)?;
             Some((kind, first))
         };
         let system = self.defs().field_by_name(name);
@@ -115,7 +116,7 @@ impl World {
 
     /// Field `def` of edict `n` with its value, `None` for a definition [`named`] skips.
     pub(super) fn field_value(&self, progs: &Progs<'_>, n: usize, def: Def) -> Option<NamedValue> {
-        let (name, kind, first) = named(progs, def)?;
+        let (name, kind, first) = named(progs, self, def)?;
         let slots: Vec<Slot> = (0..kind.slot_count())
             .map(|i| self.slot_of(n, FieldOffset::new(first.saturating_add(i))))
             .collect();
@@ -142,6 +143,34 @@ impl World {
     /// The value `slots` hold as `kind`.
     fn value(&self, progs: &Progs<'_>, kind: ValueType, slots: &[Slot]) -> QcValue {
         typed_value(progs, self, kind, slots)
+    }
+
+    /// The files of the programs that the program has added, in order.
+    pub(super) fn added_programs(&self) -> Vec<String> {
+        let added = self.machine.added_programs();
+        added.map(|(_, name, _)| name.to_owned()).collect()
+    }
+
+    /// The function `name` of the program, or else of one that it has added, as a function value
+    /// names it. In the program alone, function 0 is found too, by the empty name it has.
+    pub(super) fn function_index(&self, progs: &Progs<'_>, name: &[u8]) -> Option<i32> {
+        match progs.find_function_index(name) {
+            Some(index) => i32::try_from(index).ok(),
+            None => self.machine.function_index(progs, name, InProgram::First),
+        }
+    }
+
+    /// The location of `statement` of `function`, with the first program's `lines` (BRIDGE-3.4,
+    /// WORLD-9.4).
+    #[must_use]
+    pub fn locate(
+        &self,
+        progs: &Progs<'_>,
+        lines: &[i32],
+        function: i32,
+        statement: i32,
+    ) -> Location {
+        Location::of(&self.machine.stack_entry(progs, function, statement), lines)
     }
 
     /// The whole state, every edict below `num_edicts` included, free or not (P3-25).
@@ -177,19 +206,44 @@ impl RawState for World {
     fn string(&self, progs: &Progs<'_>, value: Slot) -> Vec<u8> {
         self.string_value(progs, value).unwrap_or_default()
     }
+
+    fn def_name(&self, progs: &Progs<'_>, def: Def) -> Option<Vec<u8>> {
+        let name = self.machine.string(progs, def.s_name)?;
+        Some(name.into_owned())
+    }
+
+    fn global_defs(&self, progs: &Progs<'_>) -> Vec<Def> {
+        self.machine.global_defs(progs, ProgramNumber::FIRST)
+    }
+
+    fn field_defs(&self, progs: &Progs<'_>) -> Vec<Def> {
+        self.machine.field_defs(progs)
+    }
+
+    fn field_at(&self, progs: &Progs<'_>, value: Slot) -> Option<Def> {
+        self.machine.field_at(progs, value.bits())
+    }
+
+    fn function_name(&self, progs: &Progs<'_>, value: Slot) -> Option<Vec<u8>> {
+        self.machine.function_name(progs, value.as_i32())
+    }
 }
 
 /// A definition's name, type and first slot, `None` for one with no name or a vector's
 /// component.
-pub(super) fn named(progs: &Progs<'_>, def: Def) -> Option<(String, ValueType, usize)> {
-    let name = progs.string(def.s_name).filter(|n| !n.is_empty())?;
+pub(super) fn named(
+    progs: &Progs<'_>,
+    raw: &impl RawState,
+    def: Def,
+) -> Option<(String, ValueType, usize)> {
+    let name = raw.def_name(progs, def).filter(|n| !n.is_empty())?;
     let components = [&b"_x"[..], b"_y", b"_z"];
     if components.iter().any(|c| name.ends_with(c)) {
         return None;
     }
     let first = usize::try_from(def.ofs).ok()?;
     Some((
-        String::from_utf8_lossy(name).into_owned(),
+        String::from_utf8_lossy(&name).into_owned(),
         def.def_type().into(),
         first,
     ))

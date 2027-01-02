@@ -294,6 +294,52 @@ fn a_scenario_on_fteqw_starts_as_fte_does() {
     assert!(report.passed, "{:?}", report.error);
 }
 
+// spec SCN-2.13: a program reads a file of its game and writes over it. After each run the files are
+// as they were, so a second run reads the same.
+#[test]
+fn a_scenario_leaves_the_files_of_its_game_as_they_were() {
+    let game = dir("fte-files");
+    let own = game.join("mine");
+    std::fs::create_dir_all(own.join("maps")).unwrap();
+    std::fs::create_dir_all(own.join("data")).unwrap();
+    std::fs::write(own.join("maps/room.bsp"), compiled_room().bsp).unwrap();
+    std::fs::write(own.join("data/old.txt"), b"before").unwrap();
+    std::fs::write(game.join("default.fmf"), "game mine\nbasegame mine\n").unwrap();
+    let world = "float(string name, float mode) fopen = #110;\n\
+                 void(float file) fclose = #111;\n\
+                 string(float file) fgets = #112;\n\
+                 void(float file, string text) fputs = #113;\n\
+                 void(string e) error = #10;\n\
+                 float read, wrote;\n\
+                 void(string name) write = {\n\
+                 local float file; file = fopen(name, 2);\n\
+                 if (file < 0) error(\"not written\");\n\
+                 fputs(file, \"after\"); fclose(file);\n\
+                 };\n\
+                 void() worldspawn = {\n\
+                 local float file; file = fopen(\"old.txt\", 0);\n\
+                 if (file < 0) error(\"no file\");\n\
+                 if (fgets(file) == \"before\") read = 1;\n\
+                 fclose(file); write(\"old.txt\"); write(\"new.txt\");\n\
+                 file = fopen(\"new.txt\", 0);\n\
+                 if (fgets(file) == \"after\") wrote = 1;\n\
+                 fclose(file);\n\
+                 };\n";
+    let program = program_of("fte-files", SystemDefs::QUAKE, world);
+    std::fs::write(own.join("progs.dat"), program).unwrap();
+    let words = ["-basedir".to_owned(), game.to_string_lossy().into_owned()];
+    let expected = "map room\nframes 1\nexpect global read == 1\nexpect global wrote == 1\n";
+    let scenario = Scenario::parse(expected).unwrap();
+    let profile = GameProfile::new(Game::Quake, Engine::Fteqw).unwrap();
+    for _ in 0..2 {
+        let report = super::play_on_game(&words, &scenario, profile).unwrap();
+        assert!(report.passed, "{report:?}");
+        let old = std::fs::read(own.join("data/old.txt")).unwrap();
+        assert_eq!(old, b"before");
+        assert!(!own.join("data/new.txt").exists());
+    }
+}
+
 // spec SCN-2.10, H2-8.7: a Hexen II scenario reads Hexen II's search path, which checks Raven's
 // paks, not Quake's `gfx/pop.lmp`, and a search path that does not open says why in its words
 #[test]

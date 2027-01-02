@@ -11,6 +11,7 @@
 //! A [`Call`] answers one call. Each group of functions is a module that reads its parameters and
 //! gives its result through the call.
 
+mod encoding;
 mod engine;
 mod entities;
 mod entity_text;
@@ -184,6 +185,7 @@ impl Call<'_, '_, '_> {
             .or_else(|| self.entity_texts(function))
             .or_else(|| self.engine_calls(function))
             .or_else(|| self.programs(function))
+            .or_else(|| self.encodings(function))
             .or_else(|| self.extensions(function))
     }
 

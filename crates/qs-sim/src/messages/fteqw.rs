@@ -26,14 +26,14 @@ mod texts;
 mod waiting;
 mod writing;
 
-pub(crate) use saved::split_saved;
+pub(crate) use saved::{split_block, split_saved};
 pub(crate) use texts::MoveUse;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_builtins::fte::{FteError, Function};
 use qc_progs::Game;
-use qc_vm::{ErrorKind, RunError};
+use qc_vm::{ErrorKind, FieldRoom, RunError};
 use qs_units::Vec3;
 
 use self::custom_effects::CustomEffect;
@@ -65,6 +65,9 @@ pub(crate) struct FteLevel {
     pub(crate) paused_for: f64,
     /// `sv.skipbprintclient`: the client whose `ClientConnect` runs (FTEBI-25.2).
     connecting: Option<ClientId>,
+    /// Whether a program that is added may give the entities more fields. It may while the
+    /// level's programs start (FTEVM-24.4).
+    pub(crate) field_room: FieldRoom,
 }
 
 /// What FTEQW's server keeps of a client, beside what the game's own does.

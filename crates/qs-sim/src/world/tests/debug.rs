@@ -11,7 +11,7 @@ use qc_progs::Progs;
 use qc_vm::ErrorKind;
 
 use super::{Running, compile_with_lines, entity, ledge, running_from};
-use crate::debug::{Debugger, StepKind, Stop, locate, resolve};
+use crate::debug::{Debugger, StepKind, Stop, resolve};
 use crate::{EvalError, LoadOptions, QcValue, World, WorldError};
 
 /// A ticker whose think sets three fields on three lines and calls a helper on a fourth.
@@ -145,7 +145,9 @@ fn a_breakpoint_stops_the_think_before_its_line() {
         0.0,
         "the breakpoint's line did not"
     );
-    let location = locate(&progs, &lines, stop.function, stop.statement);
+    let location = run
+        .world
+        .locate(&progs, &lines, stop.function, stop.statement);
     assert_eq!(location.function, "tick");
     assert_eq!(
         location.source,
@@ -183,7 +185,9 @@ fn stepping_replays_the_frame() {
         "stopped before the next line"
     );
     assert_eq!(
-        locate(&progs, &lines, over.function, over.statement).source,
+        run.world
+            .locate(&progs, &lines, over.function, over.statement)
+            .source,
         Some(("t.qc".to_owned(), line_of("self.armorvalue = 3")))
     );
 
@@ -194,7 +198,9 @@ fn stepping_replays_the_frame() {
     let into = replay(&mut run, &snapshot).unwrap();
     assert!(into.depth > stop.depth, "into helper");
     assert_eq!(
-        locate(&progs, &lines, into.function, into.statement).function,
+        run.world
+            .locate(&progs, &lines, into.function, into.statement)
+            .function,
         "helper"
     );
 
@@ -205,7 +211,9 @@ fn stepping_replays_the_frame() {
     let out = replay(&mut run, &snapshot).unwrap();
     assert!(out.depth < into.depth);
     assert_eq!(
-        locate(&progs, &lines, out.function, out.statement).function,
+        run.world
+            .locate(&progs, &lines, out.function, out.statement)
+            .function,
         "tick"
     );
 

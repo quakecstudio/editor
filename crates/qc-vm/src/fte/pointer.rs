@@ -28,11 +28,8 @@ const TEMP_STRING_ALIGN: usize = 4;
 impl FteRun<'_, '_> {
     /// The current function's name, as every message of FTE's names it.
     pub(super) fn function_name(&self) -> String {
-        let name = usize::try_from(self.machine.xfunction)
-            .ok()
-            .and_then(|index| self.progs.functions().get(index))
-            .map_or(0, |function| function.s_name);
-        self.name(name)
+        let function = self.machine.function(self.progs, self.machine.xfunction);
+        self.name(function.map_or(0, |function| function.s_name))
     }
 
     /// The error of a pointer opcode in the current function.

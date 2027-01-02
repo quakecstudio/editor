@@ -57,11 +57,11 @@ impl World {
         if events.is_empty() {
             return Vec::new();
         }
-        let defs = progs.field_defs();
+        let defs = self.machine.field_defs(progs);
         // The field definition, as [`named`] lists them, that holds each slot.
         let mut owner: Vec<Option<usize>> = Vec::new();
         for (index, def) in defs.iter().enumerate() {
-            let Some((_, kind, first)) = named(progs, def) else {
+            let Some((_, kind, first)) = named(progs, self, *def) else {
                 continue;
             };
             for slot in first..first.saturating_add(kind.slot_count()) {
@@ -117,7 +117,7 @@ impl World {
                 .iter()
                 .zip(marks)
                 .filter(|&(_, mark)| mark)
-                .filter_map(|(def, _)| self.field_value(progs, edict, def))
+                .filter_map(|(def, _)| self.field_value(progs, edict, *def))
                 .collect();
             if !fields.is_empty() {
                 changes.push(EdictChange::Changed { edict, fields });

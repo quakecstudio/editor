@@ -367,6 +367,31 @@ as C's conversion to a `size_t` gives on id's machine.
   flag 8 too, the pack or folder need not be one that the engine reads.
 - **FTEBI-12.6** A search that is still open when the program ends is closed, and the console says so to a developer.
 
+## FTEBI-13 Digests and encodings
+
+**Source:** `common/pr_bgcmd.c`, `PF_crc16`, `PF_digest_internal`, `PF_digest_ptr`, `PF_base64encode`,
+`PF_base64decode`, `PF_uri_escape`, `PF_uri_unescape`, `PR_GetReadQCPtr`; `common/common.c`, `Base64_EncodeBlock`,
+`Base64_DecodeBlock`; `common/crc.c`, `CRC16_Update`, `CRC16_Finish`;
+`server/pr_cmds.c`, `PF_sj_strhash`; `common/sha1.c`, `hashfunc_terminate_uint`.
+
+- **FTEBI-13.1** `crc16` gives the CRC of id's `progs.dat` headers (PROGS-4) of the joined text. When its first
+  parameter is not 0 the text is in lowercase first.
+- **FTEBI-13.2** `digest_hex` gives a digest in lowercase hexadecimal, and the null string for a name it does not know.
+  It knows `MD4`, `MD5`, `SHA1`, `CRC16` with the low byte first, and `SHA2-224`, `SHA2-256`, `SHA2-384` and `SHA2-512`,
+  which may also be written without the `2-`.
+- **FTEBI-13.3** `digest_ptr` does the same for bytes in memory. Bytes that are not all in memory (FTEBI-9.2) are an
+  error.
+- **FTEBI-13.4** `base64encode` gives bytes in memory in base 64, with `=` where a group of three is not full.
+  `base64decode` gives the address of a new block with the bytes and a 0 after them, and writes how many there are into
+  its second parameter. It takes `-` for `+` and `_` for `/`, and any other byte that is no digit counts as 0. It passes
+  over bytes below the space before the first two digits of a group. A `=` in place of the third or the fourth digit
+  ends the text. FTE's server reads from address 0 when the bytes to encode are not in memory, and stops. Ours gives an
+  empty text.
+- **FTEBI-13.5** `uri_escape` writes every byte but letters, digits, `.`, `-`, `_` and `~` as `%` and two uppercase
+  digits, until the text has 8188 bytes. `uri_unescape` does the reverse up to 8190 bytes. It keeps a `%` that has no two
+  digits after it.
+- **FTEBI-13.6** `strhash` gives a number for a text. The number is the exclusive or of the four numbers of its MD4 digest.
+
 ## FTEBI-14 The engine
 
 **Source:** `common/pr_bgcmd.c`, `PF_strftime`, `PF_gettimed`, `PF_gettimef`, `PF_calltimeofday`, `PF_isfunction`,
@@ -491,10 +516,10 @@ as C's conversion to a `size_t` gives on id's machine.
 - **FTEBI-16.7** `getentityfieldstring` gives the text of a field, and the null string for one that is not set. It tests
   only the first part of a vector, so `'0 2 3'` counts as not set. For a double, it tests the first half. A `drawflags`
   of 96, a `dimension_` field of 255 and `uniquespawnid` count as not set too, and so does 0 in any of them.
-- **FTEBI-16.8** `coredump` writes the file `core.txt` with the functions that run, the globals that a saved game keeps
-  and every entity. The values of locals are the ones that they have now. FTE takes a caller's from the wrong place of
-  its stack. A global that holds the function of its own name, or none, is left out. FTE writes one that holds none
-  when the program has 32-bit statements. It reads back as the same value.
+- **FTEBI-16.8** `coredump` writes the file `core.txt` with the functions that run, the globals of each program that a
+  saved game keeps, and every entity. The values of locals are the ones that they have now. FTE takes a caller's from
+  the wrong place of its stack. A global that holds the function of its own name, or none, is left out. FTE writes one
+  that holds none when the program has 32-bit statements. It reads back as the same value.
 - **FTEBI-16.9** FTE gives the entities of every program the fields that its engine reads, such as `gravity`, `scale`
   and `alpha`, whether the program declares them or not. They are `comqcfields`, `comextqcfields` and `svextqcfields` of
   `server/progdefs.h`, in that order.
@@ -509,11 +534,12 @@ as C's conversion to a `size_t` gives on id's machine.
 `PF_setwatchpoint`; `qclib/initlib.c`, `PR_FindFunc`, `PR_FindGlobal`; `qclib/pr_edict.c`, `ED_FindFunction`.
 
 The first parameter of these builtins is a program's number. The game's own is 0. Number -1 is the program that runs, -2
-the first program that has the name, and -3 the last. A game has one program here.
+the first program that has the name, and -3 the last. FTEVM-24 says how there come to be several.
 
 - **FTEBI-19.1** The name of a function may start with a program's number and a `:`, which counts instead of the
   parameter. A number over 64 is also said on the console: `Progsnum 65 out of bounds`. When the global of the
-  function's name holds no function, there is no function of that name.
+  function's name holds no function, there is no function of that name. A builtin runs as part of the first program
+  (FTEVM-24.6), so for a name number -1 is the first program too.
 - **FTEBI-19.2** `externvalue` gives the global that the joined parameters after the first name, or its address when
   they start with `&`. When there is no such global it gives the function of that name, or 0. For globals, -3 is no
   program.
@@ -525,6 +551,9 @@ the first program that has the name, and -3 the last. A game has one program her
   server ends with `Couldn't find function` and the name.
 - **FTEBI-19.5** `setwatchpoint` watches the word at an address (FTEVM-22). It is a float for type 2, a string for type
   1, and a whole number for any other. An address outside the program's memory is `Watchpoint failure`.
+- **FTEBI-19.6** A function of another program returns to the program that called `externcall`. FTE does not manage that
+  when the function itself calls anything: `callprogs`, which says where to go back to, is then the added program, and
+  the caller goes on with the wrong globals. Ours returns to the caller.
 
 ## FTEBI-20 The map
 
@@ -1328,9 +1357,9 @@ FTE keeps those in a tree that stops a mover of any size.
 
   No file is looked for when `sv_loadentfiles` is 0. The server's info has the checksum of the file as `*entfile`.
 - **FTEBI-49.2** The globals `coop` and `deathmatch` take the settings of those names. `deathmatch` stays 0 when `coop`
-  is set and the program has that global. The settings themselves are left as they are. Then the program's `initents`
-  runs, when it has one. A program for QuakeWorld runs `StartFrame` after it. All of this is part of loading the level,
-  so `initents` may precache and may write to the world.
+  is set and the program has that global. The settings themselves are left as they are. Then `initents` of each program
+  runs, in the order of the programs, when it has one. A program for QuakeWorld runs `StartFrame` after it. All of this
+  is part of loading the level, so `initents` may precache and may write to the world.
 - **FTEBI-49.3** The first entity of the text is the world, and each later one is a new entity. A text that ends inside
   an entity still gives that entity, with the pairs before the end. These words may stand where the `{` of an entity
   should be:
@@ -1363,8 +1392,8 @@ FTE keeps those in a tree that stops a mover of any size.
   2. An entity without a `classname` prints `No classname` and is removed.
   3. The global `__fullspawndata` gets the entity's text, with tabs for the ends of lines.
   4. The entity's function runs. It is the first of these that there is: `spawnfunc_` and its class, its class, and
-     `SV_OnEntityNoSpawnFunction`. A developer is told of one that wants parameters. `CheckSpawn` runs in its place,
-     with the function as its parameter, or 0 for none.
+     `SV_OnEntityNoSpawnFunction`. Of the first two, the last program that has one is asked. A developer is told of one
+     that wants parameters. `CheckSpawn` runs in its place, with the function as its parameter, or 0 for none.
   5. `SV_OnEntityPostSpawnFunction` runs. FTE runs `SV_OnEntityPreSpawnFunction` a second time in its place, which is a
      mistake that ours does not have.
 
@@ -1409,7 +1438,7 @@ FTE keeps those in a tree that stops a mover of any size.
 **Source:** `common/pr_bgcmd.c`, `PR_ProgsAdded`, `PR_FoundAutoCvarGlobal`, `PR_FoundDoTranslateGlobal`, `PR_AutoCvar`,
 `PR_AutoCvarApply`; `common/cvar.c`, `Cvar_Get2`.
 
-The engine looks through the globals of a program when it is loaded.
+The engine looks through the globals of every program when it is loaded, an added one (FTEBI-52) too.
 
 - **FTEBI-51.1** A global named `autocvar_` and the name of a setting holds that setting. When there is no such setting,
   one is made with the value that the program gives the global. This is for floats, whole numbers, strings and vectors.
@@ -1417,7 +1446,7 @@ The engine looks through the globals of a program when it is loaded.
   and holds nothing.
 - **FTEBI-51.2** The global then gets the setting's value. A vector gets the first three words of the text, and 0 for
   each that is not there. A string is null when the text is empty.
-- **FTEBI-51.3** When the setting changes later, the global changes with it, before the program's next
+- **FTEBI-51.3** When the setting changes later, the global changes with it in every program, before the next
   statement. A global of a setting's other name follows it too.
 - **FTEBI-51.4** A string named `dotranslate_` and anything gets the text that the player's language has for it. The
   setting `lang` is the language. The texts come from two files: the program's own, and one for every program, whose
@@ -1426,6 +1455,37 @@ The engine looks through the globals of a program when it is loaded.
   - `progs.dat.de_AT.po`;
   - `progs.dat.de.po`;
   - `progs.dat.default.po`.
+
+## FTEBI-52 Adding programs
+
+**Source:** `server/pr_cmds.c`, `AddProgs`, `PF_addprogs`, `Q_InitProgs`, `PR_SSQC_CheckHeaderCrc`; `common/common.c`,
+`version_number`.
+
+FTEVM-24 says how a machine runs several programs.
+
+- **FTEBI-52.1** `addprogs` adds the program in the file that its parameter names, and gives its number. It gives -1 for
+  an empty name and when the program cannot be added.
+- **FTEBI-52.2** These rules hold too:
+  - A program that is there already is not added again. Its number is the result.
+  - A name of 128 characters or more gives -1.
+  - When the program cannot be added, `Failed to load %s` is printed.
+- **FTEBI-52.4** The checksum in the program's header says what it is for. A program with the checksum 0, or with one of
+  the server's own game, is added. For any other `Unable to load "%s" due to mismatched gametype/progdefs` is printed. A
+  file that is no program is not added, and a line says so.
+- **FTEBI-52.5** A server tells each program its version, 10700. `VersionChat` gets it and gives the program's own. A
+  number below 0 ends the game. Any other that is not 10700 prints `Warning: Progs may not be fully compatible` for a
+  developer. Then `FTE_init` gets the version. In FTE an added program gets another number, because FTE writes the
+  parameter to that program's globals and then copies the first program's over it. Ours gets 10700.
+- **FTEBI-52.6** A server's level starts with these programs beside the first, in order:
+  - Those that the file `mod.gam` lists after `extraprogs=`, or `extraqwprogs=` for QuakeWorld, each with a `;` after
+    its name. FTE passes over 13 characters for either, so the first two after `extraprogs=` are lost.
+  - `fteadd.dat`, when the game has the file.
+  - `hlbsp.dat`, for a map of Half-Life's format, when the game has the file.
+  - Those that the settings `addon0` to `addon15` name.
+
+  The function `init` of each runs once it is added, with the number of the program before it. The first program's runs
+  after `fteadd.dat`, and with a Half-Life map that has `hlbsp.dat` it does not run. A first program with the function
+  `AddAddonProgs` is given the names from `mod.gam` and the settings, and adds the programs itself.
 
 ## FTEBI-53 How a game starts
 

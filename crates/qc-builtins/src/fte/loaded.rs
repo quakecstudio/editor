@@ -13,8 +13,8 @@ use std::borrow::Cow;
 
 use qc_progs::{Def, Progs};
 use qc_types::{PROGS_VECTOR_SLOTS, Slot};
-use qc_vm::Machine;
 use qc_vm::convert::{double_to_float, float_to_int};
+use qc_vm::{InProgram, Machine, ProgramNumber};
 use qs_bytes::atof::atof;
 use qs_bytes::unicode::Encoding;
 
@@ -42,13 +42,19 @@ pub(crate) struct HeldSettings {
 }
 
 /// The globals of a program whose names start with `prefix`, with the rest of their names.
-fn prefixed<'p>(progs: &'p Progs<'_>, prefix: &'p [u8]) -> impl Iterator<Item = (&'p [u8], Def)> {
+fn prefixed(
+    machine: &Machine,
+    progs: &Progs<'_>,
+    number: ProgramNumber,
+    prefix: &[u8],
+) -> Vec<(Vec<u8>, Def)> {
     // The first one is no global's.
-    let defs = progs.global_defs().iter().skip(1);
-    defs.filter_map(move |def| {
-        let name = progs.string(def.s_name)?;
-        Some((name.strip_prefix(prefix)?, def))
+    let defs = machine.global_defs(progs, number).into_iter().skip(1);
+    defs.filter_map(|def| {
+        let name = machine.string(progs, def.s_name)?;
+        Some((name.strip_prefix(prefix)?.to_vec(), def))
     })
+    .collect()
 }
 
 /// The slots of the global `def`.
@@ -68,25 +74,40 @@ fn write(machine: &mut Machine, def: Def, value: Value) {
 }
 
 impl EngineState {
-    /// `PR_ProgsAdded`: `progs`, which FTEQW runs, has been loaded into `machine`.
-    pub fn program_loaded(&mut self, machine: &mut Machine, progs: &Progs<'_>) {
-        self.fte.held = HeldSettings::default();
-        self.translate(machine, progs);
-        for (name, def) in prefixed(progs, SETTING) {
-            self.found_setting(machine, progs, name, def);
+    /// `PR_ProgsAdded`: program `number`, from the file `name`, has been loaded into `machine`,
+    /// whose first program is `progs`.
+    pub fn program_loaded(
+        &mut self,
+        machine: &mut Machine,
+        progs: &Progs<'_>,
+        number: ProgramNumber,
+        name: &str,
+    ) {
+        if number == ProgramNumber::FIRST {
+            self.fte.held = HeldSettings::default();
+        }
+        self.translate(machine, progs, number, name);
+        for (name, def) in prefixed(machine, progs, number, SETTING) {
+            self.found_setting(machine, progs, &name, def);
         }
     }
 
     /// Puts the texts of the player's language in the globals for them (FTEBI-51.4).
-    fn translate(&mut self, machine: &mut Machine, progs: &Progs<'_>) {
-        let mut globals = prefixed(progs, TRANSLATED).peekable();
-        if globals.peek().is_none() {
+    fn translate(
+        &mut self,
+        machine: &mut Machine,
+        progs: &Progs<'_>,
+        number: ProgramNumber,
+        name: &str,
+    ) {
+        let globals = prefixed(machine, progs, number, TRANSLATED);
+        if globals.is_empty() {
             return;
         }
         let encoding = self.cvars.value("com_parseutf8").unwrap_or(0.0);
         let encoding = Encoding::from_setting(float_to_int(encoding));
         let mut texts = Translations::default();
-        for module in [&*self.fte.program, "common"] {
+        for module in [name, "common"] {
             if let Some(file) = self.translation_file(module) {
                 texts.read(&file, encoding);
             }
@@ -186,8 +207,8 @@ impl EngineState {
         write(machine, def, value);
     }
 
-    /// `PR_AutoCvar`: gives the program's globals the settings that have changed since the last time
-    /// (FTEBI-51.3).
+    /// `PR_AutoCvar`: gives the globals of every program the settings that have changed since the
+    /// last time (FTEBI-51.3).
     pub fn follow_settings(&mut self, machine: &mut Machine, progs: &Progs<'_>) {
         let sets = self.cvars.all_sets();
         if self.fte.held.sets == sets || self.fte.held.settings.is_empty() {
@@ -202,11 +223,18 @@ impl EngineState {
                 changed.push((name.clone(), text.to_owned()));
             }
         }
+        let added = machine.added_programs().map(|(number, _, _)| number);
+        let programs: Vec<ProgramNumber> = core::iter::once(ProgramNumber::FIRST)
+            .chain(added)
+            .collect();
         for (name, text) in changed {
             for name in [Some(&*name), second_name(&name)].into_iter().flatten() {
                 let global = [SETTING, name.as_bytes()].concat();
-                if let Some(def) = progs.ed_find_global(&global) {
-                    self.hold(machine, def, &text);
+                for number in &programs {
+                    let within = InProgram::Number(*number);
+                    if let Some(def) = machine.find_global(progs, &global, within) {
+                        self.hold(machine, def, &text);
+                    }
                 }
             }
         }

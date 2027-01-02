@@ -15,7 +15,7 @@ use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Context, ErrorKind, Machine, RunError, ServerState};
+use qc_vm::{Context, ErrorKind, FieldRoom, Machine, RunError, ServerState};
 use qs_units::{Bounds, Vec3};
 
 use super::Server;
@@ -100,13 +100,12 @@ impl Vm<'_, '_, '_> {
                     progs,
                 };
                 let start = std::time::Instant::now();
-                let outcome = machine.execute_program(
-                    progs,
-                    ServerState::Active,
-                    server,
-                    &mut watch,
-                    function,
-                );
+                // FTEBI-52.6: the programs start while the level loads, so they may precache.
+                let state = match server.fte.field_room {
+                    FieldRoom::Open => ServerState::Loading,
+                    FieldRoom::Full => ServerState::Active,
+                };
+                let outcome = machine.execute_program(progs, state, server, &mut watch, function);
                 server.qc_time = server.qc_time.saturating_add(start.elapsed());
                 if let Some(tracer) = &mut tracer {
                     tracer.end_run(machine);
@@ -184,6 +183,13 @@ impl Vm<'_, '_, '_> {
                 .global(first.saturating_add(i))
                 .map_or(0.0, Slot::as_f32)
         })
+    }
+
+    /// Sets parameter `n` to `value`.
+    pub(crate) fn set_parm(&mut self, n: u16, value: Slot) {
+        let slot = ofs_parm(n).map_or(0, i32::from);
+        // A parameter's slots are in every program's globals (PROGS-18).
+        let _set = self.machine().set_global(slot, value);
     }
 
     /// Sets parameter `n` to the vector `value`.
@@ -330,7 +336,10 @@ impl<'c, 'a, 'p> ServerCall<'c, 'a, 'p> {
 
     /// The slot of field `name` of the progs.
     fn progs_slot(&self, name: &str) -> Option<usize> {
-        let def = self.vm.progs().ed_find_field(name.as_bytes())?;
+        let def = self
+            .vm
+            .machine_view()
+            .find_field(self.vm.progs(), name.as_bytes())?;
         usize::try_from(def.ofs).ok()
     }
 

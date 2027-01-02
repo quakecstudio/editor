@@ -9,6 +9,7 @@
 //! formats of id's and Hexen II's have no place for (FTEBI-30.12).
 
 use qc_builtins::engine_state::{LIMIT_MAX_LIGHTSTYLES, Precache};
+use qc_vm::{ProgramNumber, RunError};
 use qs_units::Vec3;
 
 use super::lights::{MOST_STYLES, WHITE};
@@ -23,11 +24,21 @@ const STYLE: &str = "sv.lightstyles";
 const MODEL: &str = "sv.model_precache";
 const SOUND: &str = "sv.sound_precache";
 const EFFECT: &str = "sv.particle_precache";
+/// The key of a line that names an added program.
+const PROGRAM: &str = "progs";
 
 /// The entities of a saved level, and the lines after them.
 pub(crate) fn split_saved(text: &[u8]) -> (&[u8], &[u8]) {
     let start = text.windows(START.len()).rposition(|part| part == START);
     text.split_at(start.unwrap_or(text.len()))
+}
+
+/// The globals or the entity that FTE wrote at the start of `text`, and what is after it. FTE writes
+/// the end of a line in a value as `\n`, so the first line that is a `}` ends it.
+pub(crate) fn split_block(text: &[u8]) -> (&[u8], &[u8]) {
+    const LAST: &[u8] = b"\n}\n";
+    let end = text.windows(LAST.len()).position(|part| part == LAST);
+    text.split_at(end.map_or(text.len(), |end| end.saturating_add(LAST.len())))
 }
 
 /// One of the lines.
@@ -109,6 +120,54 @@ impl Server {
 }
 
 impl ServerCall<'_, '_, '_> {
+    /// What a level that is kept has of the added programs after [`Server::saved_lines`]: for each
+    /// one a line with its number and its file, and its globals (FTEVM-24.13).
+    pub(crate) fn added_text(&mut self) -> Vec<u8> {
+        let (machine, progs) = self.vm.program();
+        let added = machine.added_programs();
+        let added: Vec<(ProgramNumber, String)> = added
+            .map(|(number, name, _)| (number, name.to_owned()))
+            .collect();
+        let engine = self.server.builtins.engine_mut();
+        let mut text = Vec::new();
+        for (number, name) in added {
+            text.extend_from_slice(format!("{PROGRAM} {number} \"{name}\"\n").as_bytes());
+            text.extend(engine.globals_text(machine, progs, number));
+        }
+        text
+    }
+
+    /// Gives each added program the globals that are after the `lines` of a level. A program that
+    /// the start of the level has not added is added.
+    pub(crate) fn restore_added(&mut self, lines: &[u8]) -> Result<(), RunError> {
+        let end = lines.windows(END.len()).position(|part| part == END);
+        let Some(mut rest) = end.and_then(|end| lines.get(end.saturating_add(END.len())..)) else {
+            return Ok(());
+        };
+        while !rest.is_empty() {
+            let (block, after) = split_block(rest);
+            rest = after;
+            let mut parts = block.splitn(2, |byte| *byte == b'\n');
+            let line = parts.next().and_then(Line::read);
+            let Some((line, globals)) = line.zip(parts.next()) else {
+                continue;
+            };
+            let name = String::from_utf8_lossy(line.text);
+            let number = match self.loaded_as(&name) {
+                Some(number) => Some(number),
+                None => self.load_program(&name)?,
+            };
+            if let Some(number) = number {
+                let (machine, progs) = self.vm.program();
+                let engine = self.server.builtins.engine_mut();
+                let globals = globals.strip_prefix(b"{").unwrap_or(globals);
+                // The block ends with its `}`.
+                let _length = engine.read_globals(machine, progs, number, globals);
+            }
+        }
+        Ok(())
+    }
+
     /// `SV_ExtendedSaveData` for each of the `lines` of a saved level. A name that the level's start
     /// has put in its place already stays, and one that the program added late goes after them.
     pub(crate) fn restore_lines(&mut self, lines: &[u8]) {

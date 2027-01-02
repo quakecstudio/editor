@@ -1438,25 +1438,14 @@ impl World {
     /// `PR_Profile_f` (PHYS-13.7): the ten functions that ran the most statements since the
     /// last, most first, each `%7i` and its name; every count is then 0.
     fn print_profile(&mut self, progs: &Progs<'_>) {
-        let mut counts: Vec<(u64, usize)> = self
-            .server
-            .profile
-            .iter()
-            .enumerate()
-            .filter(|&(_, &count)| count > 0)
-            .map(|(index, &count)| (count, index))
-            .collect();
+        let mut counts = self.server.profile.take();
         // id picks the greatest each time, the first of equals by index.
         counts.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        for &(count, index) in counts.iter().take(PROFILE_LINES) {
-            let name = progs
-                .functions()
-                .get(index)
-                .and_then(|f| progs.string(f.s_name))
-                .map_or_default(|n| String::from_utf8_lossy(n).into_owned());
+        for &(count, function) in counts.iter().take(PROFILE_LINES) {
+            let name = self.machine().function_name(progs, function);
+            let name = name.map_or_default(|name| String::from_utf8_lossy(&name).into_owned());
             self.print(format!("{count:7} {name}\n"));
         }
-        self.server.profile.iter_mut().for_each(|c| *c = 0);
     }
 
     /// `COM_Path_f` (PHYS-13.7): the search path the host gave, most important first.
