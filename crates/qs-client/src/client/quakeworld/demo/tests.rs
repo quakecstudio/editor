@@ -366,6 +366,30 @@ fn a_corrupted_demo_stops() {
     assert!(!client.quakeworld_demo_playing());
 }
 
+// spec FTENET-6.1: FTE's server sends longer packets, and a demo of them plays
+#[test]
+fn a_demo_of_ftes_server_has_long_packets() {
+    let long = "x".repeat(2000);
+    let text = Msg::default()
+        .byte(SVC_STUFFTEXT)
+        .string(&format!("echo {long}\n"));
+    let demo = || File::default().read(0.0, 1, &text).demo();
+    let mut client = Client::quake_world(MissionPacks::Standard, 0, QPORT).on_fteqw_server();
+    client
+        .play_quakeworld_demo(demo(), DemoPace::Timed)
+        .unwrap();
+    let events = frame(&mut client, 0.0).unwrap();
+    assert!(
+        matches!(&events[..], [Event::StuffText(text)] if text.len() > 2000),
+        "{events:?}"
+    );
+    let mut of_ids = playing(demo(), DemoPace::Timed);
+    assert!(matches!(
+        frame(&mut of_ids, 0.0),
+        Err(ParseError::DemoTooLong)
+    ));
+}
+
 // spec QW-26.5: a command record is the frame's command, sent at the record's time, and the
 // view's angles, the outgoing sequence one on; a set record sets both sequences
 #[test]

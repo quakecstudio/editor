@@ -17,13 +17,13 @@ use qs_client::{ModelInfo, Models};
 use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
 use qs_mdl::spr::Sprite;
 use qs_render::{Liquids, Look};
+use qs_sim::HostState;
 use qs_sim::collision::LeafTree;
 use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, LoadedFile, StdFs, Vfs};
 
-use super::LevelHost;
 use crate::Error;
 use crate::args::{Args, HostGame};
 use crate::keys::{DefaultKeys, host_files};
@@ -54,13 +54,16 @@ pub(super) fn required(search_path: &Vfs<StdFs>, name: &str) -> Result<Vec<u8>, 
         .load(name.as_bytes())
         .map_err(|e| Error::Load(format!("{name}: {e}")))?
         .map(LoadedFile::into_bytes)
-        .ok_or_else(|| {
-            let searched: Vec<&str> = search_path.elements().iter().map(Element::name).collect();
-            Error::Load(format!(
-                "{name} is in none of the folders and paks the game searches: {}",
-                searched.join(", ")
-            ))
-        })
+        .ok_or_else(|| not_found(search_path, name))
+}
+
+/// The error of the file `name`, which the search path does not have.
+fn not_found(search_path: &Vfs<StdFs>, name: &str) -> Error {
+    let searched: Vec<&str> = search_path.elements().iter().map(Element::name).collect();
+    Error::Load(format!(
+        "{name} is in none of the folders and paks the game searches: {}",
+        searched.join(", ")
+    ))
 }
 
 /// The game's files, as the client and the renderer read them: from the search path, by name.
@@ -312,8 +315,8 @@ pub(crate) struct VisSearch {
 impl Args {
     /// The folders and paks a level on `host` reads its files from: QuakeWorld's with its game
     /// directory (QW-15.1), Hexen II's `data1` and mission pack (H2-8), FTE's (FS-7) or Quake's.
-    pub(super) fn search_path(&self, host: &LevelHost) -> Result<Vfs<StdFs>, Error> {
-        let gamedir = self.quake_world_gamedir(host.kept());
+    pub(super) fn search_path(&self, host: Option<&HostState>) -> Result<Vfs<StdFs>, Error> {
+        let gamedir = self.quake_world_gamedir(host);
         let folders = match self.profile.game() {
             Game::Hexen2 if !self.profile.starts_as_fte() => self.game.len(),
             Game::Quake | Game::QuakeWorld | Game::Hexen2 => 0,
@@ -329,6 +332,20 @@ impl Args {
         let engine = self.engine();
         Vfs::for_profile(StdFs, *self.profile, &engine, ".", gamedir.as_deref())
             .map_err(|e| Error::Load(e.to_string()))
+    }
+
+    /// Looks for the map `map` where a level on `host` would read it from.
+    ///
+    /// # Errors
+    ///
+    /// Where the map was looked for, when it is not there.
+    pub(super) fn find_map(&self, map: &str, host: &HostState) -> Result<(), Error> {
+        let search_path = self.search_path(Some(host))?;
+        let name = format!("maps/{map}.bsp");
+        match search_path.find(name.as_bytes()) {
+            Some(_) => Ok(()),
+            None => Err(not_found(&search_path, &name)),
+        }
     }
 
     /// The rerelease's strings for `progs`, none without the file, and the line that tells of the

@@ -9,8 +9,9 @@ use qc_builtins::system::{Host, MemorySystem};
 use qc_progs::{Engine, Game, GameProfile, Progs, ReadOptions};
 use qc_vm::convert::float_to_int;
 
-use super::{P, PLAYER_SIZE, Running, compile_for_fteqw, ledge, quake_on, running_from};
+use super::{P, PLAYER_SIZE, Running, bsp, compile_for_fteqw, ledge, quake_on, running_from};
 use crate::clients::connection::NetAdr;
+use crate::debug::Debugger;
 use crate::world::quakeworld::tests::{
     checked_models, first, frames, quake_world_progs_with, second, settled_with, sign_on,
 };
@@ -219,13 +220,22 @@ fn a_program_refuses_a_client() {
     for (shut, is_in) in [("0", true), ("1", false)] {
         let mut run = loaded(more, &[], LoadOptions::default());
         console(&mut run, &format!("set shut {shut}\n"));
-        run.connect();
+        let bytes = run.progs.clone();
+        let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+        let entered = run.world.connect(&progs).unwrap();
+        assert_eq!(entered, is_in.then_some(ClientId::FIRST));
         assert_eq!(run.world.server.clients.is_active(ClientId::FIRST), is_in);
+        assert_eq!(run.world.float(P, "health") > 0.0, is_in, "{shut}");
         let out = printed(&mut run);
         let features = "QLoopBack\n\\basicprotocol\\fitz666\\maxsounds\\4096\\maxmodels\\16384";
         assert!(out.starts_with(features), "{out}");
         assert!(out.contains("\\PEXT_CSQC\\1"), "{out}");
         assert_eq!(out.contains("No room\n"), !is_in, "{out}");
+        if !is_in {
+            let came_back = run.world.connect_in(&progs, ClientId::FIRST);
+            assert!(!came_back.unwrap(), "nor does one that comes back");
+            assert_eq!(run.world.float(P, "health"), 0.0);
+        }
     }
 }
 
@@ -242,6 +252,41 @@ fn a_program_is_told_once_that_its_level_ends() {
     run.world.shut_down_server();
     run.world.tell_level_ends(&progs);
     assert_eq!(printed(&mut run), "", "no level runs");
+}
+
+// spec FTEBI-38.9: a level that is still loading ends too; the program chooses no level as its own
+// ends, and no breakpoint stops it
+#[test]
+fn a_program_ends_as_it_loads() {
+    let source = format!(
+        "{BUILTINS}void(string map) changelevel = #70;\n\
+         void() SV_Shutdown = {{ changelevel(\"other\"); print(\"bye\\n\"); }};"
+    );
+    let bytes = compile_for_fteqw(&source);
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
+    let options = LoadOptions {
+        profile: quake_on(Engine::Fteqw),
+        ..LoadOptions::default()
+    };
+    let mut world =
+        World::prepare(&progs, "test", &bsp(&ledge()), Rc::new(|_| None), options).unwrap();
+    let mut debugger = Debugger::new(Vec::new());
+    debugger.stop_at_first();
+    world.set_debugger(Some(debugger));
+    world.tell_level_ends(&progs);
+    assert_eq!(world.server.console_out, b"bye\n");
+    assert!(world.debugger().is_some(), "the next run may stop");
+    assert_eq!(world.server.builtins.engine().command_buffer, b"");
+}
+
+// spec FTEBI-38.5: no breakpoint stops a command of the console half way
+#[test]
+fn a_console_command_runs_to_its_end() {
+    let mut run = game("float(string text) ConsoleCmd = { print(\"asked\\n\"); return 1; };");
+    let mut debugger = Debugger::new(Vec::new());
+    debugger.stop_at_first();
+    run.world.set_debugger(Some(debugger));
+    assert_eq!(console(&mut run, "mine\n"), "asked\n");
 }
 
 // spec FTEBI-38.10: FTEQW's cheats, which need `sv_cheats` in a game for several
@@ -423,6 +468,26 @@ fn a_client_reads_what_the_console_prints() {
     );
 }
 
+// spec FTEBI-39.2: a text longer than half of FTE's backbuffer comes in pieces
+#[test]
+fn a_client_reads_a_long_text() {
+    let long = "x".repeat(1000);
+    let more = format!(
+        "void() PlayerPostThink = {{ if (self.frags) return; self.frags = 1; \
+         redirectcmd(self, \"echo {long}\"); }};"
+    );
+    let mut run = game(&more);
+    run.world.set_float_field(P, "frags", 0.0);
+    run.frames(1, TIC).unwrap();
+    let sent = heard(&mut run);
+    let pieces: Vec<usize> = sent
+        .split(|c| c != 'x')
+        .map(str::len)
+        .filter(|length| *length > 1)
+        .collect();
+    assert_eq!(pieces, [600, 400]);
+}
+
 /// What the program prints when the console is given `go`, which does `body`.
 fn go(body: &str, more: &str) -> String {
     let mut run = game(&format!(
@@ -452,6 +517,24 @@ fn a_program_runs_the_console() {
 fn a_program_reads_what_a_command_prints() {
     let body = "print(\"<\", readcmd(\"echo one\\n\"), \">\\n\");";
     assert_eq!(go(body, ""), "<one\nPF_readcmd: echo one\n\n>\n");
+}
+
+// spec FTEBI-39.4: a line that only the whole server can do waits, and so does all after it
+#[test]
+fn a_program_reads_nothing_of_a_line_that_waits() {
+    let body = "localcmd(\"map nowhere\\n\"); print(\"<\", readcmd(\"echo one\\n\"), \">\\n\");";
+    assert_eq!(go(body, ""), "<PF_readcmd: echo one\n\n>\n");
+}
+
+// spec FTEBI-39.4: in a QuakeWorld game `status` is the one that an operator reads
+#[test]
+fn a_program_of_quakeworld_reads_the_status() {
+    let rest = "void(string s) dprint = #25;\nstring(string text) readcmd = #0;\n\
+        float(string text) UserCmd = { dprint(readcmd(\"status\\n\")); return 1; };\n";
+    let (world, _) = quakeworld_reads(rest, &[("developer", "1")], &["mine"]);
+    let out = String::from_utf8_lossy(&world.server.console_out).into_owned();
+    assert!(out.contains("frags userid address         name "), "{out}");
+    assert!(out.contains(" (s)\n"), "the spectator: {out}");
 }
 
 // spec FTEBI-39.5: a command that the program registers is its own before an alias's
@@ -749,7 +832,7 @@ fn a_client_of_quakeworld_reads_ftes_answers() {
         ("serverinfo", "^2maxclients"),
         ("setinfo", "User info settings:\n"),
         ("rate", "Effective rate is unlimited\n"),
-        ("status", "players: 2 active"),
+        ("status", "name               userid frags\n"),
         ("sayone a hi there", "{a}: hi there\n"),
         ("sayone nobody hi", "client does not exist\n"),
         ("join", "Your game client doesn't support this command\n"),

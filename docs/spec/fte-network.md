@@ -20,6 +20,7 @@ preview host, so where FTE has several forms for the same thing, only one is her
   8182 bytes. That is `MAX_UDP_PACKET` without the packet's header and the number of its part. Up to
   16 more reliable messages wait for room. When the messages since the last packet do not fit beside
   the entities that the client sees, the entities go out without them.
+  A demo of these packets plays too. Each may have up to 65536 bytes, which is `MAX_OVERALLMSGLEN`.
 - **FTENET-6.2** After each frame, the server looks at what the program has changed of its players:
   - Another `clientcolors` becomes the player's `topcolor` and `bottomcolor`.
   - Another `netname` becomes the player's `name`, and the field gets the name that the server took.

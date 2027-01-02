@@ -252,6 +252,7 @@ impl Game {
             Ok(()) => {
                 self.halted = None;
                 // The level loads again, and its program does all of this anew.
+                self.world.forget_level();
                 self.world.close_program();
                 self.world.system().undo_changes();
                 self.world.system().keep_changes();

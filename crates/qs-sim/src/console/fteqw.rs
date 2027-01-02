@@ -496,8 +496,8 @@ impl Words {
             .collect())
     }
 
-    /// The text that `set <name>` gives the setting, where `rest` is the line after the name: what is
-    /// in the quotes, or `rest` without a comment and the spaces before it.
+    /// The text that `set <name>` gives the setting, where `rest` is the line after the name: what
+    /// is in the quotes, or `rest` without a comment and the spaces before it.
     fn set_text(&self, rest: &[u8]) -> Vec<u8> {
         if let ([_, _, text], [b'"', ..] | [b'\\', b'"', ..]) = (self.argv.as_slice(), rest) {
             return text.clone();

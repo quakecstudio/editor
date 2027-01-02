@@ -1336,6 +1336,7 @@ FTE's server calls these functions by name when the program has them.
   whether it did it, and "Unknown command" is printed when it did not and `cl_warncmd` or
   `developer` is not 0. `self` is the client that `redirectcmd` named, or
   the world. The function is not asked while `cmd_gamecodelevel` is above the level of the console, which is 29.
+  A breakpoint does not stop it when the console asks it, because the console runs no frame to go on with.
 - **FTEBI-38.6** `UserInfo_Changed` is told of a client's key, what it was and what it is now, with `self` the client.
   `localinfoChanged` is told the same of the server's own keys. Neither is told while `pr_imitatemvdsv` is below 0.
   FTE's `SV_SetInfo_f` never fills the text that it gives as the old value. Ours gives the old value.
@@ -1344,7 +1345,13 @@ FTE's server calls these functions by name when the program has them.
 - **FTEBI-38.8** `SV_CheckRejectConnection` is given the address of a client that connects, its info string, and what
   FTE's protocol lets the server tell it. A text that it returns keeps the client out, and the client reads the text. In
   a game without packets the address is `QLoopBack`, and the console prints the text.
-- **FTEBI-38.9** `SV_Shutdown` is called once, before the level ends for any reason.
+- **FTEBI-38.9** `SV_Shutdown` is called once, before the level ends for any reason. These rules follow:
+  - A level that is still loading ends too, when a function of the program fails.
+  - `changelevel` does nothing in `SV_Shutdown`.
+  - The level does not end when the next map, or the map of a saved game, is not there.
+  - A map that is there may still fail to load. FTE then has no level. Ours goes on with the last one, and its program
+    is told again when that level does end.
+  - A breakpoint does not stop `SV_Shutdown`, and a load that a breakpoint held ends no level.
 - **FTEBI-38.10** FTE's clients have these cheats: `god`, `notarget`, `noclip`, `fly`, `give` and `setpos`. They work in
   a game for one player, and on a level that started with `sv_cheats` set. Any other time the client reads "Cheats are
   not allowed on this server". `setpos` takes a place, or a place and angles, and starts `noclip`. With any other number
@@ -1382,18 +1389,20 @@ recorded games. A program is still asked about each of them.
   does the command before the builtin returns. Ours does it when no function of the program runs, because the command
   may end the client that the function works with.
 - **FTEBI-39.2** `redirectcmd` gives the server's console a line at the end of the frame. The client reads what the line
-  prints.
+  prints. A long text comes in pieces of 600 bytes.
 - **FTEBI-39.3** `executecommand` does what `localcmd` gave the console, and keeps `self` and `other`. A
   command that no one knows is passed over in silence, unless `developer` is set. FTE stops the game
   when one of the lines ends the level. Ours leaves the first line that only the whole server can do, and all after it,
   for the end of the frame.
 - **FTEBI-39.4** `readcmd` does a line at once and gives the text that it printed. The text ends with a line that has
-  `PF_readcmd: ` and the command.
+  `PF_readcmd: ` and the command. A line that only the whole server can do, such as `users`, waits for the end of the
+  frame, as it does for FTEBI-39.3, and so do the lines after it. The server's console then has what they print.
 - **FTEBI-39.5** `registercommand` makes a command of the console that `ConsoleCmd` does, before an alias or a setting
   of that name. A name that the engine has already stays the engine's.
 - **FTEBI-39.6** `teamfield` names the field that has the name of each player's team.
 - **FTEBI-39.7** `openportal` tells every client whether the portal with the number in `style` is open. The number is a
-  byte when it is below 256.
+  byte when it is below 256. Our clients read the message and do nothing with it, because no map of Quake's has portals
+  to open.
 - **FTEBI-39.8** The console has FTE's `set`, `seta`, `set_tp`, `setfl`, `toggle`, `inc`, `vstr`, `localinfo` and
   `serverinfo`. It does not have the rest of FTE's scripting, which is `if` and names after `$`.
 

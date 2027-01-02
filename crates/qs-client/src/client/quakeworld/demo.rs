@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cl_demo.c, CL_StopPlayback, CL_WriteDemoCmd, CL_WriteDemoMessage, CL_GetDemoMessage, CL_GetMessage, CL_Stop_f, CL_WriteRecordDemoMessage, CL_WriteSetDemoMessage, CL_Record_f, CL_ReRecord_f, CL_PlayDemo_f, CL_TimeDemo_f
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/common.c, COM_DefaultExtension, MSG_WriteCoord, MSG_WriteAngle
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/bothdefs.h, MAX_OVERALLMSGLEN
 
 //! QuakeWorld's demos (QW-26): the packets a client reads and the commands it sends, kept in
 //! a `.qwd` file as they come, and read back in the server's place. The client writes a
@@ -54,6 +56,8 @@ const AXES: usize = 3;
 const SEQUENCES: i32 = 8;
 /// `if (buf.cursize > MAX_MSGLEN/2)`: when `CL_Record_f` writes what it has.
 const FLUSH_AT: usize = MAX_MSGLEN.div_euclid(2);
+/// FTE's `MAX_OVERALLMSGLEN`, the longest packet that a demo of its server may hold.
+const FTE_MAX_PACKET: usize = 65536;
 /// "`MSG_WriteLong (&net_message, -1); // -1 sequence means out of band`".
 const OUT_OF_BAND: i32 = -1;
 /// What `CL_Stop_f`'s `svc_disconnect` says.
@@ -102,7 +106,7 @@ enum Record {
     Corrupted,
     /// A record cut short by the file's end.
     Short,
-    /// A packet longer than `MAX_MSGLEN`: "`Demo message > MAX_MSGLEN`".
+    /// A packet longer than `MAX_MSGLEN`, or than `MAX_OVERALLMSGLEN` from FTE's server: "`Demo message > MAX_MSGLEN`".
     TooLong,
 }
 
@@ -169,8 +173,9 @@ impl QuakeWorldDemo {
         Some(f32::from_le_bytes(word))
     }
 
-    /// The record after the next time, read, and the demo moved past both.
-    fn read(&mut self) -> Record {
+    /// The record after the next time, read, and the demo moved past both. A packet may have up to
+    /// `longest` bytes.
+    fn read(&mut self, longest: usize) -> Record {
         let rest = self.rest();
         let mut taken = WORD;
         let mut take = |count: usize| {
@@ -189,9 +194,9 @@ impl QuakeWorldDemo {
             },
             Some(DEM_READ) => match word(take(WORD)).map(i32::from_le_bytes) {
                 Some(size) => match usize::try_from(size) {
-                    Ok(size) if size > MAX_MSGLEN => Record::TooLong,
+                    Ok(size) if size > longest => Record::TooLong,
                     Ok(size) => take(size).map_or(Record::Short, |p| Record::Read(p.to_vec())),
-                    // A negative size is past `MAX_MSGLEN`'s test and fails `fread`.
+                    // A negative size is past the test of the length and fails `fread`.
                     Err(_) => Record::Short,
                 },
                 None => Record::Short,
@@ -309,6 +314,8 @@ enum TimeDemoStart {
 #[derive(Clone, Debug, PartialEq)]
 struct Playback {
     demo: QuakeWorldDemo,
+    /// The most bytes of a packet.
+    longest: usize,
     pace: DemoPace,
     /// `cls.td_lastframe`: none before the first.
     td_lastframe: Option<f32>,
@@ -659,7 +666,7 @@ impl QuakeWorld {
             self.connection.realtime = demo;
         }
         playback.record_at = playback.demo.at;
-        let record = playback.demo.read();
+        let record = playback.demo.read(playback.longest);
         match record {
             // "`Sys_Error ("Demo message > MAX_MSGLEN");`"
             Record::TooLong => Err(ParseError::DemoTooLong),
@@ -904,10 +911,15 @@ impl Client {
         demo: QuakeWorldDemo,
         pace: DemoPace,
     ) -> Result<(), GameStateError> {
+        let longest = match self.fteqw {
+            Some(_) => FTE_MAX_PACKET,
+            None => MAX_MSGLEN,
+        };
         let qw = self.qw_mut().ok_or(GameStateError::NotQuakeWorld)?;
         let serverdata_at = demo.at;
         qw.demos.playback = Some(Playback {
             demo,
+            longest,
             pace,
             td_lastframe: None,
             td_start: TimeDemoStart::Waiting,

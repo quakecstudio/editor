@@ -478,6 +478,11 @@ impl ServerCall<'_, '_, '_> {
         };
         self.about(0);
         let nowhere = [Parm::Number(0.0), Parm::Number(0.0), Parm::Number(0.0)];
-        self.ask(function, &nowhere).map(|_| ())
+        // `sv.mapchangelocked = true;`: the program chooses no level as it shuts down.
+        let engine = self.server.builtins.engine_mut();
+        let was_issued = core::mem::replace(&mut engine.changelevel_issued, true);
+        let told = self.ask(function, &nowhere);
+        self.server.builtins.engine_mut().changelevel_issued = was_issued;
+        told.map(|_| ())
     }
 }

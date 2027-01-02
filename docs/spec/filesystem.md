@@ -558,7 +558,7 @@ settings it starts with. FTE knows the manifests of the usual games by heart.
   - The rest is the name of one folder. FTE refuses a name that is empty, starts with `.`, or has
     `..`, `"`, `:`, `/`, `\`, `$` or an end of line in it. It also refuses names that start with
     `downloads`, `docs`, `help`, `bin` or `lib`, in any case.
-- **FS-7.6** New files are written in the last folder of all.
+- **FS-7.6** New files are written in the last folder of all. The folder is made when it is not there.
 - **FS-7.7** The game is registered when `gfx/pop.lmp` is on the search path, whatever it holds.
   Unlike FS-4, the file is not compared with anything.
 - **FS-7.8** QuakeC Studio does not do these things that FTE does, because the base directory is

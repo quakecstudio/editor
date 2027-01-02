@@ -198,7 +198,7 @@ impl Args {
         let recorder = request.recorder.take();
         let look = self.drawn_look();
 
-        let search_path = Rc::new(self.search_path(&request.host)?);
+        let search_path = Rc::new(self.search_path(request.host.kept())?);
         let mut files = GameFiles::new(&search_path, self.profile.game());
         let palette = self.palette(&search_path)?;
         let bsp_name = format!("maps/{map}.bsp");
@@ -360,16 +360,24 @@ impl Args {
                 if demos.refuses(next.connection, game) {
                     return Outcome::Stay;
                 }
-                let watched = game.level_debugger().map(|debugger| Watched {
-                    debugger,
-                    level: next.clone(),
-                });
                 // CLIENT-10.3: a new game ends a recording, and `record`'s map starts its own.
                 demos.before_level(next.connection, game, client);
-                let open = game.end_program(&mut next.host);
-                let mut outcome = self
-                    .next_level(game, next, watched, demos.recorder())
-                    .or_resume(game, open);
+                // The program is not told that its level ends for a map that is not there.
+                let mut outcome = match self.find_map(&next.map, &next.host) {
+                    Err(error) => {
+                        Self::tell_not_spawned(game, &next.map, &error);
+                        Outcome::Stay
+                    }
+                    Ok(()) => {
+                        let open = game.end_program(&mut next.host);
+                        let watched = game.level_debugger().map(|debugger| Watched {
+                            debugger,
+                            level: next.clone(),
+                        });
+                        self.next_level(game, next, watched, demos.recorder())
+                            .or_resume(game, open)
+                    }
+                };
                 if let Outcome::Load(loaded) = &mut outcome {
                     loaded.keep_client(game, client);
                 }
@@ -423,11 +431,16 @@ impl Args {
         match self.load_map(request) {
             Ok(loaded) => Outcome::Load(loaded),
             Err(error) => {
-                game.console_line(&format!("Couldn't spawn server maps/{}.bsp\n", next.map));
-                game.console_line(&format!("{error}\n"));
+                Self::tell_not_spawned(game, &next.map, &error);
                 Outcome::Stay
             }
         }
+    }
+
+    /// Says on `game`'s console that the level `map` did not load, and why (CLIENT-11.1).
+    fn tell_not_spawned(game: &mut PlayedGame, map: &str, error: &Error) {
+        game.console_line(&format!("Couldn't spawn server maps/{map}.bsp\n"));
+        game.console_line(&format!("{error}\n"));
     }
 
     /// Tells the demos how a level asked for came out (CLIENT-10.8), and gives it back.

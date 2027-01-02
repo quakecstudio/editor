@@ -40,6 +40,7 @@ use crate::protocol::ProtocolVersion;
 use crate::server::{ModelFiles, Sender, Server, ServerCall, field_slot};
 use crate::spawn::LoadError;
 use crate::user_commands::{ClientStage, KickBy, SignonCommand, Words};
+use crate::world::quakeworld::admin::Columns;
 
 mod bodies;
 mod bots;
@@ -254,6 +255,7 @@ impl World {
     /// and builtins that read `sv.active` act as with no server from now on. The program ends.
     pub fn shut_down_server(&mut self) {
         self.close_program();
+        self.forget_level();
         self.server.builtins.engine_mut().server_active = false;
     }
 
@@ -564,7 +566,7 @@ impl World {
 
     /// `Host_Status_f`'s lines (PHYS-13.10, NET-7.6), for the console.
     pub(crate) fn status_lines(&mut self, progs: &Progs<'_>) -> Vec<Vec<u8>> {
-        self.call(progs).status_lines()
+        self.call(progs).status_lines(Columns::Wide)
     }
 
     /// `kick` from the host's console (NET-7.6).

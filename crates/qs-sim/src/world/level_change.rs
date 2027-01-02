@@ -286,18 +286,32 @@ impl World {
         let engine = self.server.builtins.engine_mut();
         engine.files = open.files;
         engine.fte = open.fte;
-        self.server.fte.life = Life::Runs;
+        if engine.server_active {
+            self.server.fte.life = Life::Runs;
+        }
     }
 
     /// Tells the program that its level ends, once (FTEBI-38.9). A host calls this before
-    /// [`World::end_program`] and [`World::shut_down_server`].
+    /// [`World::end_program`] and [`World::shut_down_server`]. A level that is still loading ends
+    /// too. No breakpoint stops the program here, because nothing can go on from it.
     pub fn tell_level_ends(&mut self, progs: &Progs<'_>) {
-        if !self.server.builtins.engine().server_active {
-            return;
-        }
-        if let Err(error) = self.call(progs).program_ends() {
+        let told = self.without_debugger(|world| world.call(progs).program_ends());
+        if let Err(error) = told {
             self.print(format!("{}\n", error.message()));
         }
+    }
+
+    /// The level never ran, so its program is not told that it ends.
+    pub fn forget_level(&mut self) {
+        self.server.fte.life = Life::Over;
+    }
+
+    /// Runs `f` with no breakpoint to stop at.
+    pub(crate) fn without_debugger<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let debugger = self.server.debugger.take();
+        let given = f(self);
+        self.server.debugger = debugger;
+        given
     }
 
     /// The host's side of the builtins that read and write files.

@@ -14,6 +14,7 @@
 //! `prespawn`, `spawn` and `begin`, which the world runs.
 
 use qc_builtins::engine_state::BUILTIN_FL_NOTARGET;
+use qc_progs::Game;
 use qc_progs::H2_PROGS_V112_CRC;
 use qc_types::Slot;
 use qc_vm::RunError;
@@ -28,6 +29,7 @@ use crate::protocol::{SVC_PRINT, SVC_SETPAUSE};
 use crate::server::{Handler, Sender, ServerCall};
 use crate::settings::Setting;
 use crate::spawn::{ParseRules, Parser, Token, c_atof, ftoi};
+use crate::world::quakeworld::admin::Columns;
 
 /// `FL_GODMODE` (`WinQuake/server.h`), which `god` toggles (PHYS-11.3).
 pub(crate) const FL_GODMODE: i32 = 64;
@@ -680,7 +682,7 @@ impl ServerCall<'_, '_, '_> {
 
     /// `Host_Status_f` from a client (NET-7.6): `status_lines`, each printed to the client.
     fn status(&mut self, ent: usize) {
-        for line in self.status_lines() {
+        for line in self.status_lines(Columns::Narrow) {
             self.client_printf(ent, &line);
         }
     }
@@ -689,8 +691,13 @@ impl ServerCall<'_, '_, '_> {
     /// how many clients are active of how many slots, and for each active one its number, name
     /// cut to 16, frags and time connected, then its address; a local client's is `LOCAL`, the
     /// loopback connection's, and a bot's `BOT`, and every one has been connected 0:00:00, as
-    /// the preview host keeps no wall clock (NET-7.6).
-    pub(crate) fn status_lines(&self) -> Vec<Vec<u8>> {
+    /// the preview host keeps no wall clock (NET-7.6). QuakeWorld's are `SV_Status_f`'s, in
+    /// `columns` (QW-23.6).
+    pub(crate) fn status_lines(&self, columns: Columns) -> Vec<Vec<u8>> {
+        match self.game() {
+            Game::QuakeWorld => return self.quakeworld_status(columns),
+            Game::Quake | Game::Hexen2 => {}
+        }
         let hostname = self
             .server
             .builtins
