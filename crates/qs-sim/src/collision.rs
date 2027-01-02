@@ -53,7 +53,8 @@ pub(crate) use model_hits::{ShownModel, Struck};
 pub(crate) use solids::Solids;
 pub use trace::{DIST_EPSILON, Trace, TracePlane, recursive_hull_check};
 
-use contents::{Contents, LeafContents};
+pub(crate) use contents::Contents;
+use contents::LeafContents;
 use fte_move::{FteModel, FteWorld};
 use fte_trace::{Brushwork, Place};
 use surfaces::Surfaces;

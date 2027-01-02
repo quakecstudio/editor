@@ -9,35 +9,52 @@
 //! What FTE's server tells a client besides its game's own messages: names added to the lists
 //! after the level's start (FTEBI-30.3), the colours of light styles (FTEBI-32.2), and sounds.
 
+pub(super) mod clock;
 mod custom_effects;
 mod effects;
+mod entities;
+pub(super) mod link;
+mod linking;
 mod pictures;
+mod settings;
 mod sounds;
 mod temp_entities;
+mod tracks;
 
 use std::collections::BTreeMap;
 
 use qc_vm::convert::int_to_float;
+use qs_sim::protocol::Protocol;
 use qs_sim::protocol::fteqw::{
-    PORTAL_SHORTS, PRECACHE_EFFECT, PRECACHE_SOUND, STYLE_COLORS, STYLE_TINT_SCALE, STYLE_TINTED,
-    STYLE_WIDE, SVC_LIGHTSTYLECOL, SVC_MODELLIST_SHORT, SVC_PRECACHE, SVC_SETPORTALSTATE,
-    SVC_SOUND_EXTENDED, SVC_SOUNDLIST_SHORT, SVC_STATIC_SOUND_EXTENDED,
+    EntityState, PORTAL_SHORTS, PRECACHE_EFFECT, PRECACHE_SOUND, STYLE_COLORS, STYLE_TINT_SCALE,
+    STYLE_TINTED, STYLE_WIDE, SVC_CGAMEPACKET_SIZED, SVC_LIGHTSTYLECOL, SVC_MODELLIST_SHORT,
+    SVC_PRECACHE, SVC_SETPORTALSTATE, SVC_SOUND_EXTENDED, SVC_SOUNDLIST_SHORT, SVC_SPAWN_STATIC,
+    SVC_SPAWN_STATIC_HEXEN2, SVC_STAT_FLOAT, SVC_STAT_TEXT, SVC_STATIC_SOUND_EXTENDED,
+    SVC_UPDATE_ENTITIES,
 };
+use qs_sim::{Message, Overflow, ToldEntities, Viewer};
 use qs_units::Vec3;
 
+use self::clock::ServerClock;
 use self::custom_effects::CustomEffects;
 use self::effects::LiveModel;
 pub use self::effects::{EffectSettings, ExplosionSprite};
+use self::entities::SentEntities;
+pub use self::entities::UpdateError;
+use self::linking::{Flicker, Held};
 use self::pictures::Picture;
+pub use self::settings::{FteqwSettings, GlowLight, LinkSettings};
+pub use self::tracks::TrackSettings;
+use self::tracks::Tracks;
 use super::game_state::GameState;
 use super::quakeworld::EXPLOSION_SPRITE;
 use super::{
     CLIENT_BEAM_MODELS, CLIENT_MAX_LIGHTSTYLES, Client, ClientLimits, Event, ModelIndex, Models,
     ParseError, Random,
 };
-use crate::message::{Reader, SVC_LIGHTSTYLE};
+use crate::message::{Reader, SVC_LIGHTSTYLE, SVC_SETVIEW};
 use crate::particles::classic::Classic;
-use crate::scene::{EntitySlot, StyleRates};
+use crate::scene::{EntitySlot, SceneEntity, StyleRates};
 
 /// `MAX_STYLESTRING`, the NUL included.
 const STYLE_TEXT: usize = 64;
@@ -69,6 +86,17 @@ pub(super) struct Told {
     /// The pictures on the screen, in the order in which their slots were named.
     pictures: Vec<Picture>,
     no_picture: Picture,
+    /// The entities of the last message and of the one before it.
+    entities: SentEntities,
+    before: SentEntities,
+    clock: ServerClock,
+    tracks: Tracks,
+    flicker: Flicker,
+    /// The entities that stay as they are, and how they are drawn now.
+    statics: Vec<EntityState>,
+    still: Vec<SceneEntity>,
+    /// What is drawn in the player's hand.
+    held: Vec<Held>,
 }
 
 /// A model of the client's own whose place the server gave another.
@@ -91,11 +119,27 @@ enum Subject {
     Staying(EntitySlot, usize),
     /// One of the pictures, by their order.
     Picture(usize),
+    /// One of the entities that stay as they are, by their order.
+    Still(usize),
+    /// A number about the player.
+    Stat(i32),
+    /// The entity that a QuakeWorld player sees from.
+    View,
 }
 
 impl Told {
-    pub(super) fn messages(&self) -> impl Iterator<Item = &[u8]> {
-        self.messages.values().map(Vec::as_slice)
+    /// The messages, in a level whose coordinates are `protocol`'s.
+    fn messages(&self, protocol: Protocol) -> Vec<Vec<u8>> {
+        let mut messages: Vec<Vec<u8>> = self.messages.values().cloned().collect();
+        let sent = &self.entities;
+        if !sent.entities.is_empty() {
+            let mut message = Message::new(usize::MAX, Overflow::Allowed).with_protocol(protocol);
+            let entities = sent.entities.values().cloned().collect();
+            let viewer = Viewer::default();
+            ToldEntities::default().tell(&mut message, viewer, sent.time, entities, |_| false);
+            messages.push(message.take());
+        }
+        messages
     }
 
     /// Keeps message `cmd` as the last one about `subject`.
@@ -132,9 +176,10 @@ impl Client {
         }
     }
 
-    /// The messages that tell another client what FTE's server told this one.
-    pub(super) fn fteqw_messages(&self) -> impl Iterator<Item = &[u8]> {
-        self.fteqw.iter().flat_map(Told::messages)
+    /// The messages that tell another client what FTE's server told this one (FTENET-12.1).
+    pub(super) fn fteqw_messages(&self) -> Vec<Vec<u8>> {
+        let told = self.fteqw.as_ref();
+        told.map_or_default(|told| told.messages(self.protocol))
     }
 
     /// Reads message `cmd`, which is not one of its game's. Gives the model that it moved, which
@@ -169,6 +214,24 @@ impl Client {
                 events.push(Self::read_static_sound(r)?);
                 return Ok(None);
             }
+            Ok(SVC_UPDATE_ENTITIES) => return self.hear_entities(r, rand).map(|()| None),
+            Ok(still @ (SVC_SPAWN_STATIC | SVC_SPAWN_STATIC_HEXEN2)) => {
+                return self.hear_static(still, r).map(|()| None);
+            }
+            Ok(SVC_STAT_FLOAT) => return self.hear_stat(SVC_STAT_FLOAT, r).map(|()| None),
+            // A text is for a client's own program alone.
+            Ok(SVC_STAT_TEXT) => {
+                r.byte();
+                r.string();
+                return Ok(None);
+            }
+            Ok(SVC_CGAMEPACKET_SIZED) => {
+                let length = usize::try_from(r.short() & SHORT_BITS).unwrap_or(0);
+                r.bytes(length);
+                let said = b"Unable to parse gamecode packet\n";
+                events.push(Event::Print(said.to_vec()));
+                return Ok(None);
+            }
             _ => {}
         }
         if cmd == SVC_SETPORTALSTATE {
@@ -187,6 +250,11 @@ impl Client {
             SVC_PRECACHE => {
                 let (code, moved) = self.read_name(r, models, events);
                 (Subject::Name(code), moved)
+            }
+            // QuakeWorld's own servers have no such message.
+            SVC_SETVIEW => {
+                self.level.viewentity = usize::try_from(r.entity()).unwrap_or(0);
+                (Subject::View, None)
             }
             _ => return Err(ParseError::Illegible(cmd)),
         };

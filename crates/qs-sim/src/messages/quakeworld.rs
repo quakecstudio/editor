@@ -1240,9 +1240,7 @@ impl ServerCall<'_, '_, '_> {
     ///
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn update_to_reliable(&mut self) -> Result<(), RunError> {
-        self.follow_players()?;
-        self.tell_centres()?;
-        self.tell_waiting()?;
+        self.start_fte_messages()?;
         let ids: Vec<ClientId> = self.server.clients.max().ids().collect();
         for &id in &ids {
             if !self
@@ -1380,11 +1378,23 @@ impl ServerCall<'_, '_, '_> {
         let room = self
             .client_link(id)
             .map_or(MAX_MSGLEN, |link| link.netchan.packet_room());
-        let mut msg = SizeBuf::new(room, OnOverflow::Clear);
+        // FTENET-1.8: what a client sees of an FTE game is sent whatever its size.
+        let is_ftes = self.is_ftes();
+        let most = if is_ftes { usize::MAX } else { room };
+        let mut msg = SizeBuf::new(most, OnOverflow::Clear);
+        if is_ftes {
+            let stats = self.stats_message(id)?;
+            self.datagram_write(&mut msg, &stats)?;
+        }
         for part in self.client_data(id) {
             self.datagram_write(&mut msg, &part)?;
         }
-        self.entities_to_client(id, &mut msg)?;
+        if is_ftes {
+            let entities = self.entities_message(id)?;
+            self.datagram_write(&mut msg, &entities)?;
+        } else {
+            self.entities_to_client(id, &mut msg)?;
+        }
         // A datagram that overflowed is not copied: `Con_Printf ("WARNING: datagram
         // overflowed for %s\n", client->name);`, which no client sees.
         let held = self
@@ -1393,15 +1403,16 @@ impl ServerCall<'_, '_, '_> {
             .filter(|d| !d.overflowed())
             .map_or_default(|d| d.data().to_vec());
         // FTE gives up what was multicast before what the client sees (FTENET-6.1).
-        if !self.is_ftes() || msg.len().saturating_add(held.len()) <= room {
+        if !is_ftes || msg.len().saturating_add(held.len()) <= room {
             self.datagram_write(&mut msg, &held)?;
         }
         if let Some(link) = self.client_link_mut(id) {
             link.datagram.clear();
         }
-        if self
-            .client_link(id)
-            .is_some_and(|link| link.netchan.can_reliable(realtime))
+        if !is_ftes
+            && self
+                .client_link(id)
+                .is_some_and(|link| link.netchan.can_reliable(realtime))
         {
             self.update_client_stats(id)?;
         }

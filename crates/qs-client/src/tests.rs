@@ -1699,7 +1699,7 @@ fn temporary_entities_and_beams() {
         .entities
         .iter()
         .find(|e| e.model.get() == BOLT + 2)
-        .copied()
+        .cloned()
         .unwrap();
     assert_eq!(bolt3.angles[1], 45.0, "yaw from atan2");
     assert_eq!(
@@ -1965,7 +1965,7 @@ fn move_lerps() {
             )],
         )],
     );
-    let drawn = client.scene().entities[0];
+    let drawn = client.scene().entities[0].clone();
     assert_eq!(
         client.entities()[2].origin,
         Vec3::new(10.0, 0.0, 0.0),
@@ -1977,7 +1977,7 @@ fn move_lerps() {
         drawn.origin
     );
     frame(&mut client, 0.05, &[]);
-    let drawn = client.scene().entities[0];
+    let drawn = client.scene().entities[0].clone();
     assert!((drawn.origin.x() - 5.0).abs() < 1e-3, "{:?}", drawn.origin);
     // 350 and 10 degrees arrive as -11.25 and 9.84375: halfway is -0.703.
     assert!((drawn.angles[1] + 0.703).abs() < 0.01, "{:?}", drawn.angles);

@@ -24,8 +24,7 @@ use crate::client::{Client, ModelIndex};
 use crate::entity::Entity;
 use crate::models::{ModelKind, Random, flags};
 use crate::particles::{Trail, TrailSpacing};
-use crate::scene::{EntitySlot, PoseBlend, SceneEntity, WHITE_LIGHT};
-use qs_mdl::animated::Region;
+use crate::scene::{Animation, EntitySlot, Paint, PoseBlend, SceneEntity, WHITE_LIGHT};
 
 /// `CL_LerpPoint`'s dropped-packet gap (CLIENT-5.2).
 pub const CLIENT_LERP_MAX_GAP: f32 = 0.1;
@@ -146,6 +145,9 @@ impl Client {
                 }
                 *angle = m1 + frac * d;
             }
+        }
+        if self.fteqw.is_some() {
+            return self.link_fteqw(rand);
         }
         let bobjrotate = anglemod(CLIENT_ROTATE_SPEED * self.clock.time);
         let time = self.clock.time;
@@ -362,7 +364,7 @@ impl Client {
             .map(|m| ent.setup_alias_frame(m, time, lerp));
         let animation = info
             .as_ref()
-            .filter(|m| matches!(m.kind, ModelKind::Animated { .. }))
+            .filter(|m| matches!(m.kind, ModelKind::Animated(_)))
             .map(|_| ent.setup_animation(time, lerp));
         SceneEntity {
             entity: EntitySlot::new(i),
@@ -378,6 +380,7 @@ impl Client {
             alpha: ent.alpha,
             scale: ent.scale,
             looks: self.state.entity_looks(i),
+            paint: Paint::default(),
         }
     }
 
@@ -397,9 +400,9 @@ impl Client {
     }
 
     /// The weapon's animations (FTEMDL-16.1), after `cl.viewent`'s model and frame are set.
-    pub(super) fn animation_for_weapon(&mut self) -> Option<Region> {
+    pub(super) fn animation_for_weapon(&mut self) -> Option<Animation> {
         let info = self.level.models.get(self.drawn.weapon.model)?.as_ref()?;
-        matches!(info.kind, ModelKind::Animated { .. }).then(|| {
+        matches!(info.kind, ModelKind::Animated(_)).then(|| {
             let (time, lerp) = (self.clock.time, self.settings.lerp);
             self.drawn.weapon.setup_animation(time, lerp)
         })

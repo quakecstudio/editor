@@ -242,7 +242,7 @@ impl Models for GameFiles {
             }
             FileKind::Animated => {
                 let read = AnimatedModel::read(name, &bytes, &*self.read).ok()?;
-                return Some(ModelInfo::animated(&read.model));
+                return Some(ModelInfo::animated(read.model));
             }
             FileKind::Mdl => {}
         }

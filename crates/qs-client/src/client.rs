@@ -47,7 +47,10 @@ mod view;
 
 pub use self::error::ParseError;
 pub use self::event::{Event, SoundRef, SoundStart};
-pub use self::fteqw::{EffectSettings, ExplosionSprite};
+pub use self::fteqw::{
+    EffectSettings, ExplosionSprite, FteqwSettings, GlowLight, LinkSettings, TrackSettings,
+    UpdateError,
+};
 pub use self::game_state::{GameState, GameStateError, GameStateMut};
 #[cfg(test)]
 pub(crate) use self::heard::HeardLines;
@@ -309,6 +312,7 @@ impl Client {
         self.clock.time += frametime;
         self.clock.frametime = frametime;
         self.screen.state.advance(frametime);
+        self.tick_fteqw(frametime);
     }
 
     /// The frame's work once its messages are read: the relink, the temporary entities, the

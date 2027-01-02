@@ -11,6 +11,7 @@ use qs_units::{Bounds, Vec3};
 
 use super::EffectSettings;
 use crate::Random;
+use crate::client::fteqw::FteqwSettings;
 use crate::client::fteqw::tests::{QUAKE, in_a_level, late_name};
 use crate::client::{CLIENT_BEAM_MODELS, CLIENT_MAX_BEAMS};
 use crate::fitz_tests::{NoRandom, TestModels, msg, serverinfo};
@@ -204,12 +205,20 @@ fn an_effect_that_shows_nothing_is_read() {
     }
 }
 
+/// Has the client show effects as `effects` say.
+fn show_as(client: &mut Client, effects: EffectSettings) {
+    client.set_fteqw_settings(FteqwSettings {
+        effects,
+        ..FteqwSettings::default()
+    });
+}
+
 // spec FTENET-7.3: the light of an explosion and its sprite follow the settings
 #[test]
 fn an_explosion_has_a_light_and_a_sprite() {
     let light = |kind: i32, more: &[u8], settings: EffectSettings| {
         let mut client = at_one();
-        client.set_effect_settings(settings);
+        show_as(&mut client, settings);
         show(&mut client, kind, more);
         let lights = client.scene().lights;
         let lights: Vec<_> = lights
@@ -394,7 +403,7 @@ fn burst(client: &mut Client, name: &str, place: Vec3, count: i32) {
 fn an_effect_by_its_number() {
     let shown = |name: &str, x: f32, count: i32, settings: EffectSettings| {
         let mut client = at_one();
-        client.set_effect_settings(settings);
+        show_as(&mut client, settings);
         burst(&mut client, name, Vec3::new(x, 0.0, 0.0), count);
         client.particles().active().len()
     };
@@ -593,10 +602,13 @@ fn a_players_own_beam_starts_at_the_player() {
 #[test]
 fn a_light_loses_its_colors() {
     let mut client = at_one();
-    client.set_effect_settings(EffectSettings {
-        explosion_fade: Vec3::new(1.0, 30.0, 0.0),
-        ..EffectSettings::default()
-    });
+    show_as(
+        &mut client,
+        EffectSettings {
+            explosion_fade: Vec3::new(1.0, 30.0, 0.0),
+            ..EffectSettings::default()
+        },
+    );
     show(&mut client, 3, &[]);
     play(&mut client, 1.1, |_| {}).unwrap();
     let lights = client.scene().lights;
@@ -606,11 +618,14 @@ fn a_light_loses_its_colors() {
 
     // A color that does not fade stays, even one that darkens.
     let mut client = at_one();
-    client.set_effect_settings(EffectSettings {
-        explosion_color: Vec3::splat(-1.0),
-        explosion_fade: Vec3::new(1.0, 0.0, 0.0),
-        ..EffectSettings::default()
-    });
+    show_as(
+        &mut client,
+        EffectSettings {
+            explosion_color: Vec3::splat(-1.0),
+            explosion_fade: Vec3::new(1.0, 0.0, 0.0),
+            ..EffectSettings::default()
+        },
+    );
     show(&mut client, 3, &[]);
     play(&mut client, 1.1, |_| {}).unwrap();
     let lights = client.scene().lights;
@@ -701,11 +716,14 @@ fn a_muzzle_flash_differs_in_size() {
 #[test]
 fn particles_fade_by_their_distance_from_the_eyes() {
     let mut client = at_one();
-    client.set_effect_settings(EffectSettings {
-        density_fade_start: 100.0,
-        density_fade: 100.0,
-        ..EffectSettings::default()
-    });
+    show_as(
+        &mut client,
+        EffectSettings {
+            density_fade_start: 100.0,
+            density_fade: 100.0,
+            ..EffectSettings::default()
+        },
+    );
     play(&mut client, 1.0, |message| {
         message.write_bytes(&late_name(0x4005, "te_qwblood"));
     })

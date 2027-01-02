@@ -1713,6 +1713,8 @@ FTE keeps those, and the triangles of the models of FTEBI-46.5, in a tree that s
   - `traileffect` and `emiteffect` name an effect. Its number goes into `traileffectnum` or `emiteffectnum`.
   - `MIDI` and `CD` on the world are its music, in any case of letters. They may start with `_`.
   - `sky` and `fog` are the client's.
+  - `skyroom` is where the camera of the sky stands. The server also tells each client what can be seen from there
+    (FTENET-2).
 
   Any other name prints `'%s' is not a field` when `developer` is set, unless it starts with `_`.
 - **FTEBI-49.6** `spawnflags` leave an entity out by the settings, with the bits that the server of the game reads
@@ -1831,7 +1833,7 @@ FS-7 says how the game's files are found, and what its manifest gives.
 - **FTEBI-53.1** A new host runs these commands before its first level, in order:
   1. `unbindall`, and the aliases `restart_ents`, `startmap_sp`, `+attack2` and `-attack2`.
   2. `cl_warncmd 0`.
-  3. The commands of the game's manifest.
+  3. `sv_gamedir`, with the folder that other computers are told (FS-7.6), then the commands of the game's manifest.
   4. Each `+set`, `+seta`, `-set` or `-seta` of the command line that has two words, and each `-exec` that has one.
      FTE never reads an `-exec` whose word is the last of the command line.
   5. The game's own files, as the list below says.
@@ -1845,9 +1847,9 @@ FS-7 says how the game's files are found, and what its manifest gives.
   - `default.cfg`, `config.cfg` and then `autoexec.cfg`. Without a `default.cfg` the last is not run.
 
   FTE also runs `cvar_purgedefaults`, `cvarreset *`, `showpic_removeall` and `register_bestweapon reset`. Ours does not,
-  because a new host has nothing that they would change. FTE makes `restart` an alias of `map_restart`, and in ours it is
-  a command that does the same. FTE gives `sv_gamedir` the game's folder, which FTEBI-53.3 says in other settings. A host
-  that starts on a map with no script runs only the manifest's commands and the command line's.
+  because a new host has nothing that they would change. FTE makes `restart` an alias of `map_restart`, and in ours it
+  is a command that does the same. A host that starts on a map with no script runs only `sv_gamedir`, the manifest's
+  commands and the command line's.
 - **FTEBI-53.2** `exec` puts the text of a file before the commands that wait. These rules hold:
   - A name with no such file is looked for again with `.cfg` after it. When neither is there, `couldn't exec %s` is
     printed.
@@ -1867,6 +1869,10 @@ FS-7 says how the game's files are found, and what its manifest gives.
   - `fs_game` and `game` have its folder's name.
   - `fs_gamepath` and `fs_gamedir` have where that folder is.
   - `fs_basepath`, `fs_basedir`, `fs_homepath` and `fs_homedir` have the base folder, with a `/` at the end.
+
+  The key `*gamedir` of the server's info has the folder that other computers are told. The command `sv_gamedir` of
+  every game sets it as QW-15.4 says. Alone it prints `Current gamedir: %s`, and a path it refuses with `%s should be a
+  single filename, not a path`.
 
   In FTE the names of a line are two names of one setting. Ours are settings of their own with the same text.
 - **FTEBI-53.4** A setting has the text that it goes back to. These commands use it:

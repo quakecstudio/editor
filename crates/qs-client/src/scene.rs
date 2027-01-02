@@ -4,7 +4,7 @@
 //! interpolation, the dynamic lights, the particles, the eye and the weapon, and the blend
 //! over the view.
 
-use qs_mdl::animated::Region;
+use qs_mdl::animated::{BoneMatrix, BoneSpace, FrameState, PlacedBones, Region};
 use qs_units::Vec3;
 use std::sync::Arc;
 
@@ -52,8 +52,81 @@ impl EntitySlot {
     }
 }
 
+/// What an IQM or a Half-Life model shows (FTEMDL-16.1).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Animation {
+    /// What the first bones show, and how many those are.
+    pub base: Region,
+    pub base_bones: u8,
+    /// What the other bones show.
+    pub regular: Region,
+    /// The bones that the server moves, each from its parent. They take the place of the
+    /// animations.
+    pub bones: Vec<BoneMatrix>,
+}
+
+impl Animation {
+    /// What of the model it shows.
+    #[must_use]
+    pub fn state(&self) -> FrameState<'_> {
+        FrameState {
+            base: self.base,
+            base_bones: self.base_bones.into(),
+            regular: self.regular,
+            placed: (!self.bones.is_empty()).then_some(PlacedBones {
+                bones: &self.bones,
+                space: BoneSpace::Relative,
+            }),
+            ..FrameState::default()
+        }
+    }
+}
+
+/// The looks that FTE's server gives any entity (FTENET-10.1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paint {
+    /// What its colours are multiplied by.
+    pub tint: [f32; 3],
+    /// The colours that its player's texels are drawn in, as [`Scene::colors`] has them.
+    pub colors: Option<i32>,
+    pub glare: Glare,
+    pub mixing: Mixing,
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        Self {
+            tint: [1.0, 1.0, 1.0],
+            colors: None,
+            glare: Glare::default(),
+            mixing: Mixing::default(),
+        }
+    }
+}
+
+/// Whether the light around an entity falls on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Glare {
+    #[default]
+    Lit,
+    /// `RF_FULLBRIGHT`: it is as bright as its skin.
+    Full,
+}
+
+/// How an entity is put over what is behind it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mixing {
+    /// As its game has its kind of model.
+    #[default]
+    Over,
+    /// `RF_TRANSLUCENT`: by its alpha, a sprite too.
+    Through,
+    /// `RF_ADDITIVE`: its light is added.
+    Added,
+}
+
 /// One entity to draw.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneEntity {
     /// Its slot.
     pub entity: EntitySlot,
@@ -75,12 +148,14 @@ pub struct SceneEntity {
     pub poses: Option<PoseBlend>,
     /// The animations that an IQM or a Half-Life model blends (FTEMDL-16.1). Without them it
     /// shows `frame` at the scene's time.
-    pub animation: Option<Region>,
+    pub animation: Option<Animation>,
     /// Its alpha and scale, as the server sent them (CLIENT-9.3, CLIENT-9.4).
     pub alpha: EntAlpha,
     pub scale: EntScale,
     /// Hexen II's looks, `None` for Quake's entities.
     pub looks: Option<DrawLooks>,
+    /// FTE's looks.
+    pub paint: Paint,
 }
 
 /// Hexen II's `entity_t` looks: `scale`, `drawflags`, `abslight` and `colorshade`, each an
@@ -194,6 +269,9 @@ pub struct Scene {
     pub entities: Vec<SceneEntity>,
     /// The static entities (CLIENT-1.3).
     pub statics: Vec<SceneEntity>,
+    /// The models that FTE's server puts in the player's hand, drawn with the weapon
+    /// (FTENET-10.2).
+    pub held: Vec<SceneEntity>,
     /// The eye and the weapon (VIEW-3).
     pub view: Refdef,
     /// Quake's two interleaved views with `lcd_x` set (VIEW-6.8), none for one view.
@@ -201,7 +279,7 @@ pub struct Scene {
     /// The weapon's pose blend, when it has a model.
     pub weapon_poses: Option<PoseBlend>,
     /// The weapon's animations, when it is an IQM or a Half-Life model (FTEMDL-16.1).
-    pub weapon_animation: Option<Region>,
+    pub weapon_animation: Option<Animation>,
     /// The weapon's alpha, `cl.viewent.alpha` (CLIENT-9.6).
     pub weapon_alpha: EntAlpha,
     /// Hexen II's `cl.viewent` looks: its draw flags and colour shade; `None` for Quake.

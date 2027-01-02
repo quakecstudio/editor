@@ -106,9 +106,13 @@ impl Client {
         }
         qw.placed.slots.clear();
         self.clock.messages = [self.clock.time, self.clock.messages[0]];
-        self.link_players(rand)?;
-        self.link_packet_entities(rand);
-        self.unlink_the_rest();
+        if self.fteqw.is_some() {
+            self.view_own_player()?;
+        } else {
+            self.link_players(rand)?;
+            self.link_packet_entities(rand);
+            self.unlink_the_rest();
+        }
         self.draw_player_skins(models, events);
         Ok(())
     }

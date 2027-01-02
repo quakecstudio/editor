@@ -22,7 +22,7 @@ use crate::user_commands::{MAX_ARGS, Words};
 use crate::world::World;
 
 /// The commands that FTE's console has and id's has not, in `strcmp` order.
-pub(super) const COMMANDS: [&str; 15] = [
+pub(super) const COMMANDS: [&str; 16] = [
     "cvar_lockdefaults",
     "cvar_purgedefaults",
     "cvarreset",
@@ -36,6 +36,7 @@ pub(super) const COMMANDS: [&str; 15] = [
     "set_tp",
     "seta",
     "setfl",
+    "sv_gamedir",
     "toggle",
     "vstr",
 ];
@@ -531,6 +532,10 @@ impl World {
             }
             (ConsoleKind::Host, "fraglogfile") => {
                 self.fraglogfile_operator();
+                true
+            }
+            (ConsoleKind::Host, "sv_gamedir") => {
+                self.sv_gamedir_operator(words);
                 true
             }
             (ConsoleKind::Host, _) | (_, "cvar_lockdefaults" | "cvar_purgedefaults") => {

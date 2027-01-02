@@ -261,6 +261,13 @@ pub(crate) fn vector_angles(forward: Vector, up: Option<Vector>, signs: MeshSign
     [pitch * signs.pitch, yaw, roll * signs.roll].map(whole_turn)
 }
 
+/// `VectorAngles` without `meshpitch`: the angles of a view that faces `forward`, each from 0 to a
+/// whole turn.
+#[must_use]
+pub fn view_angles(forward: Vector) -> Vector {
+    direction_angles(forward, None).map(whole_turn)
+}
+
 /// A negative angle as the one a turn above it.
 fn whole_turn(angle: f32) -> f32 {
     if angle < 0.0 { angle + TURN } else { angle }

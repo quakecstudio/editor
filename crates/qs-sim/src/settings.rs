@@ -578,7 +578,7 @@ type Settings = &'static [(&'static str, &'static str)];
 /// The settings that FTE's host has whatever the game, each with FTE's first value (FTEBI-2.1,
 /// FTEBI-2.7). Its console, its choice of a program (FTEBI-53.2, FTEBI-53.6) and its builtins
 /// read some of them, and a program can ask for any.
-const FTE_SETTINGS: [(&str, &str); 133] = [
+const FTE_SETTINGS: [(&str, &str); 149] = [
     ("_pext_infoblobs", "0"),
     ("_pext_vrinputs", "0"),
     ("addon0", ""),
@@ -598,6 +598,9 @@ const FTE_SETTINGS: [(&str, &str); 133] = [
     ("addon14", ""),
     ("addon15", ""),
     ("cl_expsprite", "1"),
+    ("cl_lerp_maxdistance", "200"),
+    ("cl_lerp_maxinterval", "0.3"),
+    ("cl_model_bobbing", "0"),
     ("cl_part_density_fade", "1024"),
     ("cl_part_density_fade_start", "1024"),
     ("cl_rollangle", "2.0"),
@@ -611,6 +614,7 @@ const FTE_SETTINGS: [(&str, &str); 133] = [
     ("dpcompat_findradiusarealinks", "0"),
     ("dpcompat_noretouchground", "0"),
     ("dpcompat_precachesoundhack", "0"),
+    ("dpcompat_stats", "0"),
     ("dpcompat_strcat_limit", ""),
     ("ezcompat_markup", "1"),
     ("fraglimit", ""),
@@ -651,11 +655,20 @@ const FTE_SETTINGS: [(&str, &str); 133] = [
     ("pr_overridebuiltins", "1"),
     ("pr_sourcedir", "src"),
     ("pr_tempstringsize", "4096"),
+    ("r_bluelight_colour", "0.5 0.5 3.0 200"),
+    ("r_brightlight_colour", "2.0 1.0 0.5 400"),
+    ("r_dimlight_colour", "2.0 1.0 0.5 200"),
     ("r_explosionlight", "1"),
     ("r_explosionlight_colour", "4.0 2.0 0.5"),
     ("r_explosionlight_fade", "0.784 0.92 0.48"),
+    ("r_greenlight_colour", "0.5 3.0 0.5 200"),
+    ("r_lightflicker", "1"),
     ("r_meshpitch", "-1"),
     ("r_meshroll", "1"),
+    ("r_powerupglow", "1"),
+    ("r_redlight_colour", "3.0 0.5 0.5 200"),
+    ("r_rocketlight", "1"),
+    ("r_rocketlight_colour", "2.0 1.0 0.25 200"),
     ("s_doppler", "0"),
     ("s_doppler_max", "2"),
     ("s_doppler_min", "0.5"),
@@ -671,6 +684,8 @@ const FTE_SETTINGS: [(&str, &str); 133] = [
     ("sv_brokenmovetypes", "0"),
     ("sv_cheats", "0"),
     ("sv_csqcdebug", "0"),
+    ("sv_cullentities_trace", ""),
+    ("sv_cullplayers_trace", ""),
     ("sv_friction", "4"),
     ("sv_gameplayfix_blowupfallenzombies", "0"),
     ("sv_gameplayfix_droptofloorstartsolid", "0"),
@@ -685,6 +700,7 @@ const FTE_SETTINGS: [(&str, &str); 133] = [
     ("sv_gameplayfix_spawnbeforethinks", "0"),
     ("sv_gameplayfix_stepdown", "0"),
     ("sv_gameplayfix_trappedwithin", "0"),
+    ("sv_gamespeed", "1"),
     ("sv_gravity", "800"),
     ("sv_highchars", "1"),
     ("sv_limittics", "3"),
@@ -718,14 +734,22 @@ const FTE_SETTINGS: [(&str, &str); 133] = [
 
 /// The settings of FTE's server that it declares `CVAR_ARCHIVE` (FTEBI-8.4). It declares `sv_progs`
 /// so too. Ours is left out, because a game that the IDE starts is told its program each time.
-const FTE_SAVED: [&str; 18] = [
+const FTE_SAVED: [&str; 26] = [
     "cl_expsprite",
+    "cl_model_bobbing",
     "cl_staticsounds",
     "mastervolume",
     "pr_ext_dp_qc_getsurface",
+    "r_bluelight_colour",
+    "r_brightlight_colour",
+    "r_dimlight_colour",
     "r_explosionlight",
     "r_explosionlight_colour",
     "r_explosionlight_fade",
+    "r_greenlight_colour",
+    "r_redlight_colour",
+    "r_rocketlight",
+    "r_rocketlight_colour",
     "s_doppler",
     "s_doppler_max",
     "s_doppler_min",
@@ -741,7 +765,7 @@ const FTE_SAVED: [&str; 18] = [
 
 /// The settings of FTE's server that it declares `CVAR_SERVERINFO`: each is a key of the server's info
 /// string, which the clients are told (FTEBI-34.14).
-pub(crate) const FTE_SERVERINFO: [&str; 29] = [
+pub(crate) const FTE_SERVERINFO: [&str; 31] = [
     "coop",
     "deathmatch",
     "fraglimit",
@@ -767,6 +791,8 @@ pub(crate) const FTE_SERVERINFO: [&str; 29] = [
     "samelevel",
     "skill",
     "spawn",
+    "sv_cullentities_trace",
+    "sv_cullplayers_trace",
     "sv_progs",
     "teamplay",
     "timelimit",

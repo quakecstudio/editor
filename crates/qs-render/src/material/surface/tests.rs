@@ -37,6 +37,7 @@ fn above(time: f32) -> Sight {
 }
 
 const WEARER: Wearer = Wearer {
+    mixing: Mixing::Over,
     color: [0.5, 0.25, 1.0],
     alpha: 0.5,
     shirt: [1.0, 0.0, 0.0],

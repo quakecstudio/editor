@@ -309,6 +309,8 @@ impl Blend {
     pub(crate) const FILTER_OF_SOURCE: Self = Self::of(Factor::Zero, Factor::SourceColor);
     /// Twice the product of both.
     pub(crate) const DOUBLED: Self = Self::of(Factor::TargetColor, Factor::SourceColor);
+    /// `BEF_FORCEADDITIVE`: what is there gets lighter by as much as the entity is solid.
+    pub(crate) const ADDED: Self = Self::of(Factor::SourceAlpha, Factor::One);
     pub(crate) const ADD: Self = Self::of(Factor::One, Factor::One);
     /// It replaces what is there, though the script says how to mix.
     pub(crate) const OPAQUE: Self = Self::of(Factor::One, Factor::Zero);

@@ -183,7 +183,7 @@ impl MoveFlags {
     /// Monsters are met with a box of 15 each way.
     const MISSILE: Self = Self(1 << 1);
     /// Together: only the world stops it.
-    const WORLD_ONLY: Self = Self(Self::NO_MONSTERS.0 | Self::MISSILE.0);
+    pub(crate) const WORLD_ONLY: Self = Self(Self::NO_MONSTERS.0 | Self::MISSILE.0);
     /// What the box of an entity stops goes on to the entity's model (FTEBI-46.1).
     const HIT_MODEL: Self = Self(1 << 2);
     /// Triggers that may be found stop it.

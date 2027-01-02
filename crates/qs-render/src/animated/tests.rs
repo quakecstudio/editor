@@ -149,8 +149,8 @@ fn a_model_is_where_its_bones_are() {
         );
     }
     // The blend of the entity is shown, and not its frame.
-    let mut shown = Region::default();
-    shown.blends[0] = AnimationBlend {
+    let mut shown = Animation::default();
+    shown.regular.blends[0] = AnimationBlend {
         animation: 0,
         time: 0.1,
         weight: 1.0,
@@ -158,7 +158,7 @@ fn a_model_is_where_its_bones_are() {
     let mut blended = Vec::new();
     mesh.draw(
         &entity(),
-        Some(shown),
+        Some(&shown),
         (0.0, &EYE),
         &palette(),
         &mut blended,

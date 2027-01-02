@@ -46,7 +46,8 @@ fn play(host: MemFs, args: &[&str]) -> Vfs<MemFs> {
 // brings its folders.
 // spec FS-8.1: the game's folders come after the mod's in the search, the last one named first.
 // spec FS-8.2: a folder comes before its own packs.
-// spec FS-7.6: new files go in the last folder of all.
+// spec FS-7.6: new files go in the last folder of all, and the folder told to others is the last
+// that has no `*`.
 #[test]
 fn quake_is_told_by_its_pak() {
     let vfs = play(quake(), &[]);
@@ -58,11 +59,12 @@ fn quake_is_told_by_its_pak() {
     assert_eq!(game.title(), "Quake");
     assert_eq!(game.protocol(), "FTE-Quake DarkPlaces-Quake");
     assert!(game.commands().contains("set sv_bigcoords \"\"\n"));
-    assert_eq!(vfs.game_dir(), "q/fte");
+    assert_eq!((game.public_folder(), vfs.game_dir()), ("qw", "q/fte"));
 
     let vfs = play(quake(), &["-game", "mod"]);
     assert_eq!(names(&vfs)[..2], ["q/mod", "q/fte"]);
-    assert_eq!(vfs.game_dir(), "q/mod");
+    let game = vfs.fteqw_game().unwrap();
+    assert_eq!((game.public_folder(), vfs.game_dir()), ("mod", "q/mod"));
 }
 
 // spec FS-7.6: the folder of new files is a path of the host's, also on Windows where `/` separates

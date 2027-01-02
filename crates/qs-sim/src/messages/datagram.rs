@@ -61,17 +61,28 @@ impl ServerCall<'_, '_, '_> {
     /// Hexen II's server prepares as its own (H2-13.10).
     pub(super) fn client_datagram(&mut self, id: ClientId) -> Result<Vec<u8>, RunError> {
         let client = id.edict();
-        let datagram = self.server.messages.sizes.datagram;
+        // FTENET-1.8: what a client sees of an FTE game is sent whatever its size.
+        let is_ftes = self.is_ftes();
+        let datagram = if is_ftes {
+            usize::MAX
+        } else {
+            self.server.messages.sizes.datagram
+        };
         let mut msg = self.server.messages.message(datagram, Overflow::Fatal);
         msg.write_byte(SVC_TIME);
         msg.write_float(double_to_float(self.clock()));
         self.write_clientdata(client, &mut msg, Inventory::ClientMessage)?;
-        match self.game() {
-            Game::Hexen2 => {
-                self.hexen2_entities(id, &mut msg)?;
-            }
-            Game::Quake | Game::QuakeWorld => {
-                self.write_entities(client, &mut msg);
+        if is_ftes {
+            msg.write_bytes(&self.stats_message(id)?);
+            msg.write_bytes(&self.entities_message(id)?);
+        } else {
+            match self.game() {
+                Game::Hexen2 => {
+                    self.hexen2_entities(id, &mut msg)?;
+                }
+                Game::Quake | Game::QuakeWorld => {
+                    self.write_entities(client, &mut msg);
+                }
             }
         }
         // VIEW-7.11: QuakeSpasm's `stats:` label, where the entities end.

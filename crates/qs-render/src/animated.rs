@@ -11,6 +11,7 @@
 //! IQM and Half-Life models, drawn where their bones put them (FTEMDL-16). They are lit as the
 //! look lights an alias model.
 
+use qs_client::Animation;
 use qs_mdl::animated::{
     AliasModel, AnimatedModel, Blend, BoneMatrix, FrameState, HalfLifeMesh, HalfLifeModel,
     HalfLifeTexture, Region, TextureFlags, Vertex,
@@ -169,14 +170,17 @@ impl AnimatedMesh {
     pub(crate) fn draw(
         &self,
         entity: &AliasEntity,
-        shown: Option<Region>,
+        shown: Option<&Animation>,
         (time, eye): (f32, &Eye),
         palette: &Palette,
         out: &mut Vec<AliasVertex>,
     ) -> Vec<Run> {
-        let state = FrameState {
-            regular: shown.unwrap_or_else(|| still(i32::try_from(entity.frame).unwrap_or(0), time)),
-            ..FrameState::default()
+        let state = match shown {
+            Some(shown) => shown.state(),
+            None => FrameState {
+                regular: still(i32::try_from(entity.frame).unwrap_or(0), time),
+                ..FrameState::default()
+            },
         };
         let light = shade_vector(entity.angles[1]);
         let [pitch, yaw, roll] = entity.angles;
@@ -198,6 +202,7 @@ impl AnimatedMesh {
         let wearer = Wearer {
             color: entity.tint,
             alpha: entity.alpha,
+            mixing: entity.mixing,
             shirt,
             trousers,
         };

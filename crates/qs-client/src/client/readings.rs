@@ -34,6 +34,11 @@ impl Client {
     /// world left out, and QuakeWorld's players and packet entities of the packet last read.
     #[must_use]
     pub fn sent_entities(&self) -> Vec<SentEntity> {
+        if let Some(told) = &self.fteqw
+            && told.has_entities()
+        {
+            return told.sent_with_models();
+        }
         match &self.state {
             GameState::QuakeWorld(quake_world) => quake_world.sent_entities(),
             GameState::Quake | GameState::Hexen2(_) => (0..)

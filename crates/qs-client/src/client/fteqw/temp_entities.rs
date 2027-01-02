@@ -259,7 +259,7 @@ impl Client {
         events: &mut Vec<Event>,
     ) {
         let place = r.coords();
-        let settings = self.settings.effects;
+        let settings = self.settings.fteqw.effects;
         let mut effect = Classic::Explosion;
         let light = match kind {
             TempEntity::TarExplosion => {

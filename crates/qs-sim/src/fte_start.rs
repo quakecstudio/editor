@@ -49,6 +49,13 @@ impl<'a, H: HostFs> FteStart<'a, H> {
         self.files.fteqw_game().map_or_default(FteqwGame::commands)
     }
 
+    /// The command that gives the folder of the game that other computers are told (FS-7.6).
+    fn told_folder(&self) -> String {
+        let game = self.files.fteqw_game();
+        let folder = game.map_or_default(FteqwGame::public_folder);
+        format!("sv_gamedir \"{folder}\"")
+    }
+
     /// `COM_ParsePlusSets`: the settings and the files that the command line gives, each a console
     /// command and its words.
     fn plus_sets(&self) -> Vec<(&str, &[String])> {
@@ -86,11 +93,12 @@ impl<'a, H: HostFs> FteStart<'a, H> {
     }
 
     /// The commands that a new host runs before its first level when it starts on a map with no
-    /// script: the manifest's and the command line's (FTEBI-53.1).
+    /// script: its folder's name, the manifest's and the command line's (FTEBI-53.1).
     #[must_use]
     pub fn bare(&self) -> String {
         let (commands, sets) = (self.commands(), self.plus_text());
-        format!("cl_warncmd 0\n{commands}\ncl_warncmd 1\n{sets}")
+        let folder = self.told_folder();
+        format!("cl_warncmd 0\n{folder}\n{commands}\ncl_warncmd 1\n{sets}")
     }
 
     /// `CL_ExecInitialConfigs`: the commands that a new host runs before its first level, with the
@@ -117,10 +125,11 @@ impl<'a, H: HostFs> FteStart<'a, H> {
             Some(_) => "exec frontend.cfg\n",
             None => "",
         };
+        let folder = self.told_folder();
         format!(
             "unbindall\nalias restart_ents \"changelevel . .\"\nalias {START_ALIAS} \"map start\"\n\
-             alias +attack2 +button3\nalias -attack2 -button3\ncl_warncmd 0\n{commands}\n\
-             {sets}{files}{frontend}cl_warncmd 1\n{sets}"
+             alias +attack2 +button3\nalias -attack2 -button3\ncl_warncmd 0\n{folder}\n\
+             {commands}\n{sets}{files}{frontend}cl_warncmd 1\n{sets}"
         )
     }
 

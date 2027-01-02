@@ -10,6 +10,7 @@ use super::fte_messages::{ALL, FIRST, NONE, SECOND, Setup, calling, who};
 use super::hexen2::{hexen2_ledge, hexen2_with};
 use super::{P, PLAYER_SIZE, Running, entity, ledge, quake_on, running_with};
 use crate::protocol::ProtocolVersion;
+use crate::protocol::fteqw::SVC_UPDATE_ENTITIES;
 use crate::world::quakeworld::tests::{
     REPLY_FRAMES, checked_models, first, frames, quake_world_progs_with, second, settled_on,
     sign_on,
@@ -159,7 +160,8 @@ fn heard(call: &str, maxplayers: i32, settings: &[(&str, &str)]) -> [bool; 2] {
         settings,
         ..calling(&calls)
     };
-    who(&setup.sent(), &at([2000, 0, 100])[..4])
+    let sound = [&[19, 0, 1], &at([2000, 0, 100])[..4]].concat();
+    who(&setup.sent(), &sound)
 }
 
 // spec FTEBI-26.3: a sound that asks for one client is for `msg_entity`, and one that fades reaches
@@ -463,8 +465,7 @@ const FILLS: &str = ".float cnt;\nvoid(float to, float value) WriteLong = #55;\n
 #[test]
 fn a_full_datagram_leaves_the_players() {
     let [packets, _] = packets_in_quake_world(FILLS, "fill(e);", "");
-    // `svc_playerinfo` of the first player.
-    let is_seen = |packet: &Vec<u8>| holds(packet, &[42, 0]);
+    let is_seen = |packet: &Vec<u8>| packet.first() == Some(&SVC_UPDATE_ENTITIES);
     assert!(
         packets.len() > 1 && packets.iter().all(is_seen),
         "{packets:?}"

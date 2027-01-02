@@ -3,13 +3,16 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/protocol.h, svc_setportalstate, svcfte_soundextended, svcfte_soundlistshort, svcfte_lightstylecol, svcfte_modellistshort, svcfte_precache, svcfte_cgamepacket, svcfte_cgamepacket_sized, svcfte_temp_entity_sized, svcfte_spawnstaticsound2, svcfte_particle2, svcfte_particle3, svcfte_particle4, svcfte_customtempent, svcfte_showpic, svcfte_hidepic, svcfte_movepic, svcfte_updatepic, svcfte_effect, svcfte_effect2, svcfte_trailparticles, svcfte_pointparticles, svcfte_pointparticles1, CTE_CUSTOMCOUNT, CTE_ISBEAM, FTESND_MOREFLAGS, FTESND_TIMEOFS, FTESND_PITCHADJ, FTESND_VELOCITY
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/protocol.h, svc_setportalstate, svcfte_spawnstatic2, svcfte_spawnbaseline2, svcfte_csqcentities, svcfte_csqcentities_sized, svcfte_updatestatstring, svcfte_updatestatfloat, svcfte_updateentities, svcfte_soundextended, svcfte_soundlistshort, svcfte_lightstylecol, svcfte_modellistshort, svcfte_precache, svcfte_cgamepacket, svcfte_cgamepacket_sized, svcfte_temp_entity_sized, svcfte_spawnstaticsound2, svcfte_particle2, svcfte_particle3, svcfte_particle4, svcfte_customtempent, svcfte_showpic, svcfte_hidepic, svcfte_movepic, svcfte_updatepic, svcfte_effect, svcfte_effect2, svcfte_trailparticles, svcfte_pointparticles, svcfte_pointparticles1, CTE_CUSTOMCOUNT, CTE_ISBEAM, FTESND_MOREFLAGS, FTESND_TIMEOFS, FTESND_PITCHADJ, FTESND_VELOCITY
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/sound.h, CF_SV_RELIABLE, CF_FORCELOOP, CF_NOSPACIALISE, CF_NOREVERB, CF_FOLLOW, CF_NOREPLACE, CF_SV_UNICAST, CF_SV_SENDVELOCITY, CF_NETWORKED
 
 //! The messages that FTE's server adds to each game's own, from `engine/common/protocol.h`.
 
+pub mod changes;
+mod entity_state;
 mod temp_entities;
 
+pub use entity_state::{BoneState, ClothesUse, EntityState, GROWS_FROM_ORIGIN, SolidSize};
 pub use temp_entities::TempEntity;
 
 /// `svcfte_soundextended`: a sound that QuakeWorld's own message has no room for (FTEBI-26.4).
@@ -55,6 +58,21 @@ pub const SVC_POINTPARTICLES: i32 = 81;
 pub const SVC_POINTPARTICLES1: i32 = 82;
 /// `svcfte_precache`: a name added to a list after the level's start (FTEBI-30.3).
 pub const SVC_PRECACHE: i32 = 77;
+/// `svcfte_spawnstatic2`: an entity that stays as it is (FTENET-3.8).
+pub const SVC_SPAWN_STATIC: u8 = 21;
+/// `svcfte_spawnbaseline2`, which stands for the same in Hexen II, whose number 21 is rain. Ours
+/// sends no baselines.
+pub const SVC_SPAWN_STATIC_HEXEN2: u8 = 66;
+/// `svcfte_csqcentities`: the entities that the client's program is told of (FTENET-4.3).
+pub const SVC_PROGRAM_ENTITIES: u8 = 76;
+/// `svcfte_updatestatstring`: a text about the player (FTENET-5.1).
+pub const SVC_STAT_TEXT: u8 = 78;
+/// `svcfte_updatestatfloat`: a number about the player that has a fraction.
+pub const SVC_STAT_FLOAT: u8 = 79;
+/// `svcfte_updateentities`: what has changed of the entities (FTENET-1.1).
+pub const SVC_UPDATE_ENTITIES: u8 = 86;
+/// `svcfte_csqcentities_sized`: [`SVC_PROGRAM_ENTITIES`] with the length of each entity's part.
+pub const SVC_PROGRAM_ENTITIES_SIZED: u8 = 92;
 /// `svcfte_cgamepacket`: a message for the client program, and the same with its length.
 pub const SVC_CGAMEPACKET: u8 = 83;
 /// `svcfte_cgamepacket_sized`.
@@ -143,4 +161,17 @@ impl EffectStyle {
     pub const fn has(self, part: Self) -> bool {
         self.0 & part.0 != 0
     }
+}
+
+/// The low 16 bits of a number, as C keeps them in an `unsigned short`.
+#[must_use]
+pub const fn low_short(value: i32) -> u16 {
+    let [low, high, ..] = value.to_le_bytes();
+    u16::from_le_bytes([low, high])
+}
+
+/// The low 16 bits of a number, as C keeps them in a `short`.
+#[must_use]
+pub const fn signed_short(value: i32) -> i16 {
+    low_short(value).cast_signed()
 }

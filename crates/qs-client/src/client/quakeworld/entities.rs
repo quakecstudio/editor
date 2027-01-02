@@ -12,7 +12,7 @@ use crate::client::{Client, GameState, ParseError, stat};
 use crate::entity::Baseline;
 use crate::message::{Reader, SHORT_BITS};
 use crate::models::ModelKind;
-use crate::scene::{EntitySlot, PoseBlend, SceneEntity};
+use crate::scene::{EntitySlot, Paint, PoseBlend, SceneEntity};
 use crate::view::{AXES, Footing};
 use qc_vm::convert::float_to_int;
 use qs_sim::protocol::quakeworld::{
@@ -248,6 +248,7 @@ pub(super) fn scene_entity(
     frame: i32,
 ) -> SceneEntity {
     SceneEntity {
+        paint: Paint::default(),
         entity: EntitySlot::NONE,
         model: super::ModelIndex::new(model),
         origin,
@@ -639,7 +640,7 @@ impl Client {
             .and_then(Option::as_ref)
             .map_or(0, |info| match info.kind {
                 ModelKind::Sprite { frames } => frames,
-                ModelKind::Alias { .. } | ModelKind::Animated { .. } | ModelKind::Brush => 0,
+                ModelKind::Alias { .. } | ModelKind::Animated(_) | ModelKind::Brush => 0,
             });
         let Some(qw) = (match &mut self.state {
             GameState::QuakeWorld(state) => Some(&mut **state),

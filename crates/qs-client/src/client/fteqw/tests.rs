@@ -181,7 +181,7 @@ fn a_demo_has_what_the_server_told() {
     // The next level has none of it.
     hear(&mut client, serverinfo(QUAKE)).unwrap();
     assert_eq!(client.scene().style_colors, []);
-    assert_eq!(client.fteqw_messages().count(), 0);
+    assert!(client.fteqw_messages().is_empty());
 }
 
 // spec FTEBI-30.9: a name that the client has read in the list already changes nothing
@@ -266,7 +266,7 @@ fn among_animations() -> Client {
     const LIFE: &[u8] =
         include_bytes!("../../../../../docs/spec/vectors/fte-server/models/life.mdl");
     let read = AnimatedModel::read("life.mdl", LIFE, &|_| None).unwrap();
-    let info = ModelInfo::animated(&read.model);
+    let info = ModelInfo::animated(read.model);
     let mut client = in_a_level();
     client.level.models = vec![None, Some(info.clone()), Some(info)];
     client.player.stats[stat::HEALTH] = 100;
@@ -283,7 +283,7 @@ fn another_weapon_starts_its_animation() {
     client.player.stats[stat::WEAPON] = 1;
     let shown = |client: &mut Client, time: f32| {
         client.clock.time = time;
-        let [new, old, ..] = client.scene().weapon_animation.unwrap().blends;
+        let [new, old, ..] = client.scene().weapon_animation.unwrap().regular.blends;
         [(new.animation, new.time), (old.animation, old.time)]
     };
     assert_eq!(shown(&mut client, 1.0), [(0, 0.0), (0, 0.0)]);
@@ -302,10 +302,10 @@ fn a_muzzle_flash_leaves_the_animation() {
     let times = |client: &mut Client, time: f32| {
         client.clock.time = time;
         client.relink_effects(&mut NoRandom, 1, (Vec3::ZERO, Vec3::ZERO), 0);
-        let entity = client.scene_entity(1).animation.unwrap().blends[0].time;
+        let entity = client.scene_entity(1).animation.unwrap().regular.blends[0].time;
         (
             entity,
-            client.scene().weapon_animation.unwrap().blends[0].time,
+            client.scene().weapon_animation.unwrap().regular.blends[0].time,
         )
     };
     assert_eq!(times(&mut client, 1.0), (0.0, 0.0));

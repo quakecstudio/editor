@@ -324,11 +324,7 @@ impl Client {
                 SVC_UPDATESTAT => {
                     let i = r.byte();
                     let value = r.long();
-                    let slot = usize::try_from(i)
-                        .ok()
-                        .and_then(|i| self.player.stats.get_mut(i))
-                        .ok_or(ParseError::Stat(i))?;
-                    *slot = value;
+                    self.set_stat(i, value)?;
                 }
                 SVC_SPAWNSTATICSOUND | SVC_SPAWNSTATICSOUND2 => {
                     let origin = r.coords();

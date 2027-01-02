@@ -237,8 +237,9 @@ impl World {
     }
 
     /// `SV_Gamedir` (QW-15.4): the serverinfo's `*gamedir` printed, or set to a single file
-    /// name with the search path left as it is.
-    fn sv_gamedir_operator(&mut self, words: &Words) {
+    /// name with the search path left as it is. FTE's console has it in every game (FTEBI-53.3).
+    pub(crate) fn sv_gamedir_operator(&mut self, words: &Words) {
+        let is_ftes = self.server.builtins.engine().profile.starts_as_fte();
         if words.argv.len() == ALONE {
             let current = self
                 .server
@@ -250,7 +251,11 @@ impl World {
                 .text()
                 .to_vec();
             self.server.builtins.engine_mut().sync_info_buffers();
-            let mut line = b"Current *gamedir: ".to_vec();
+            let mut line = if is_ftes {
+                b"Current gamedir: ".to_vec()
+            } else {
+                b"Current *gamedir: ".to_vec()
+            };
             line.extend_from_slice(&current);
             line.push(b'\n');
             self.print(line);
@@ -262,7 +267,11 @@ impl World {
         };
         let dir = String::from_utf8_lossy(dir).into_owned();
         if !is_single_filename(&dir) {
-            self.print("*Gamedir should be a single filename, not a path\n");
+            self.print(if is_ftes {
+                "sv_gamedir should be a single filename, not a path\n"
+            } else {
+                "*Gamedir should be a single filename, not a path\n"
+            });
             return;
         }
         self.set_star_gamedir(&dir);

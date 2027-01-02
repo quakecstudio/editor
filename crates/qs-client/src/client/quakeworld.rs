@@ -30,6 +30,7 @@ mod connectionless;
 mod demo;
 mod download;
 mod entities;
+mod fteqw;
 mod link;
 mod messages;
 mod net_graph;
@@ -63,7 +64,7 @@ const NET_TIMINGS: usize = NET_GRAPH_SIZE[0];
 /// sprite, after the server's (QW-14.6).
 pub(super) const EXPLOSION_SPRITE: &str = "progs/s_explod.spr";
 /// `progs/player.mdl`, whose entities wear their client's colours.
-const PLAYER_MODEL: &str = "progs/player.mdl";
+pub(super) const PLAYER_MODEL: &str = "progs/player.mdl";
 /// The models whose file's CRC the client sends the server, each with its userinfo key:
 /// `Mod_LoadAliasModel`'s `!strcmp(loadmodel->name, "progs/player.mdl") ? pmodel_name :
 /// emodel_name` for `progs/player.mdl` and `progs/eyes.mdl` (QW-14.2).
@@ -545,6 +546,12 @@ impl Client {
             GameState::Quake | GameState::Hexen2(_) => None,
         }?;
         qw.prediction.simangles[2] = 0.0;
+        // FTENET-9.7: FTE's servers may have the player see from where another entity is shown.
+        let viewentity = self.level.viewentity;
+        let other = self
+            .entities
+            .get(viewentity)
+            .filter(|_| self.fteqw.is_some() && viewentity != qw.playernum.entity());
         let flags = qw
             .frame(qw.connection.netchan.incoming())
             .and_then(|f| f.playerstate.get(qw.playernum.index()))
@@ -571,7 +578,7 @@ impl Client {
         };
         Some(SimulatedView {
             view,
-            origin: qw.prediction.simorg,
+            origin: other.map_or(qw.prediction.simorg, |entity| entity.origin),
             angles: qw.prediction.simangles,
             velocity: qw.prediction.simvel,
             forwardmove,

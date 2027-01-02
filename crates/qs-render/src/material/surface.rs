@@ -13,6 +13,8 @@ use core::f32::consts::TAU;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_units::Vec3;
 
+use qs_client::Mixing;
+
 use super::waves::{Noise, sine};
 use super::{AlphaFrom, ColorFrom, Deform, Moved, Pass, PlaceFrom};
 use crate::mesh::HALF;
@@ -41,6 +43,7 @@ pub(crate) struct Wearer {
     /// `shaderRGBAf`.
     pub(crate) color: [f32; RGB],
     pub(crate) alpha: f32,
+    pub(crate) mixing: Mixing,
     pub(crate) shirt: [f32; RGB],
     pub(crate) trousers: [f32; RGB],
 }

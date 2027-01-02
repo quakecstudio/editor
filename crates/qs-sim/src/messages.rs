@@ -41,6 +41,7 @@ mod signon;
 
 pub(crate) use builtins::SoundStart;
 pub(crate) use fteqw::{FteClient, FteLevel, MoveUse, split_block, split_saved};
+pub use fteqw::{ToldEntities, Viewer};
 pub(crate) use hexen2::Inventory;
 pub use message::{Message, Overflow};
 #[cfg(test)]
@@ -464,9 +465,7 @@ impl ServerCall<'_, '_, '_> {
     /// its datagram when it is spawned, and its message when it holds anything, then the
     /// muzzle flashes cleared.
     pub(crate) fn send_client_messages(&mut self) -> Result<(), RunError> {
-        self.follow_players()?;
-        self.tell_centres()?;
-        self.tell_waiting()?;
+        self.start_fte_messages()?;
         let datagram = &mut self.server.messages.datagram;
         // FTEBI-24.7: one that overflowed has the end of a message, and is not sent.
         if datagram.overflowed() {
@@ -518,6 +517,10 @@ impl ServerCall<'_, '_, '_> {
                 }
                 slot.sendsignon = false;
             }
+        }
+        if self.is_ftes() {
+            self.clear_send_flags();
+            return Ok(());
         }
         // SV_CleanupEnts.
         let count = self.vm.machine_view().edicts().num_edicts();

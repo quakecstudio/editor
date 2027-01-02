@@ -106,7 +106,7 @@ impl Client {
                     };
                     brush.bounds
                 }
-                ModelKind::Alias { .. } | ModelKind::Sprite { .. } | ModelKind::Animated { .. } => {
+                ModelKind::Alias { .. } | ModelKind::Sprite { .. } | ModelKind::Animated(_) => {
                     info.bounds
                 }
             };

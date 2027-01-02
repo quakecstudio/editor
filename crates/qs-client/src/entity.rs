@@ -14,9 +14,9 @@
 //! positions from the server, where it is drawn, and the interpolation flags of CLIENT-7.
 
 use crate::models::{FrameInfo, ModelInfo};
-use crate::scene::PoseBlend;
+use crate::scene::{Animation, PoseBlend};
 use crate::view::{AXES, FULL_TURN, HALF_TURN};
-use qc_vm::convert::{double_to_float, double_to_int};
+use qc_vm::convert::{double_to_float, double_to_int, float_to_int};
 use qs_mdl::animated::{Blend, Region};
 use qs_sim::protocol::{EntAlpha, EntScale};
 use qs_units::Vec3;
@@ -105,6 +105,89 @@ pub struct AnimationLerp {
     pub span: f32,
 }
 
+impl AnimationLerp {
+    /// An animation with no other before it.
+    pub(crate) const fn standing(started: Started) -> Self {
+        Self {
+            new: started,
+            old: started,
+            span: 0.0,
+        }
+    }
+
+    /// `CL_UpdateNetFrameLerpState`: another animation takes the place of this one in `span`
+    /// seconds, `longest` at most.
+    pub(crate) const fn change_to(&mut self, started: Started, span: f32, longest: f32) {
+        self.old = self.new;
+        self.new = started;
+        self.span = span.clamp(0.0, longest);
+    }
+
+    /// `CL_LerpNetFrameState`: how much of the new animation shows at `time`.
+    fn share(&self, time: f32, lerp: LerpSettings) -> f32 {
+        if lerp.models && self.span > 0.0 {
+            ((time - self.new.at) / self.span).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// The animations that blend at `time`.
+    pub(crate) fn region(&self, time: f32, lerp: LerpSettings) -> Region {
+        let share = self.share(time, lerp);
+        let shown = |started: Started, weight: f32| Blend {
+            animation: started.frame,
+            time: time - started.at,
+            weight,
+        };
+        let mut region = Region::default();
+        let [first, second, ..] = &mut region.blends;
+        *first = shown(self.new, share);
+        *second = shown(self.old, 1.0 - share);
+        region
+    }
+
+    /// `Alias_GAliasBuildMesh`: the poses of an alias model that blend at `time` (FTENET-9.5).
+    pub(crate) fn poses(&self, model: &ModelInfo, time: f32, lerp: LerpSettings) -> PoseBlend {
+        const HALF: f32 = 0.5;
+        let share = self.share(time, lerp);
+        let lerps = lerp.models && !model.nolerp;
+        let share = match lerps {
+            true => share,
+            false if share < HALF => 0.0,
+            false => 1.0,
+        };
+        let info = |started: Started| {
+            let frame = usize::try_from(started.frame).unwrap_or(0);
+            model.repeated_frame(frame).unwrap_or(FrameInfo::NONE)
+        };
+        let shown = if share > 0.0 { self.new } else { self.old };
+        if share > 0.0 && share < 1.0 && self.new.frame != self.old.frame {
+            return PoseBlend {
+                previous: info(self.old).first_pose,
+                current: info(self.new).first_pose,
+                blend: share,
+            };
+        }
+        let group = info(shown);
+        let passed = if group.interval > 0.0 {
+            (time - self.new.at).max(0.0) / group.interval
+        } else {
+            0.0
+        };
+        let step = usize::try_from(float_to_int(passed)).unwrap_or(0);
+        let pose = |step: usize| {
+            let step = step.checked_rem(group.poses).unwrap_or(0);
+            group.first_pose.saturating_add(step)
+        };
+        PoseBlend {
+            previous: pose(step),
+            current: pose(step.saturating_add(1)),
+            blend: if lerps { passed.fract() } else { 0.0 },
+        }
+    }
+}
+
 /// One entity slot, `entity_t` (CLIENT-1.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Entity {
@@ -181,11 +264,7 @@ impl Entity {
         let lerp_models = lerp.models;
         let frame = model
             .frame(usize::try_from(self.frame).unwrap_or(usize::MAX))
-            .unwrap_or(FrameInfo {
-                first_pose: 0,
-                poses: 1,
-                interval: 0.0,
-            });
+            .unwrap_or(FrameInfo::NONE);
         let mut posenum = frame.first_pose;
         let numposes = frame.poses;
         if numposes > 1 {
@@ -245,43 +324,24 @@ impl Entity {
 
     /// `CL_UpdateNetFrameLerpState` and `CL_LerpNetFrameState` (FTEMDL-16.1): the animations that
     /// the entity blends at `time`.
-    pub(crate) fn setup_animation(&mut self, time: f32, lerp: LerpSettings) -> Region {
+    pub(crate) fn setup_animation(&mut self, time: f32, lerp: LerpSettings) -> Animation {
         let started = Started {
             frame: self.frame,
             at: time,
         };
-        let change = self.lerp.animation.get_or_insert(AnimationLerp {
-            new: started,
-            old: started,
-            span: 0.0,
-        });
+        let first = AnimationLerp::standing(started);
+        let change = self.lerp.animation.get_or_insert(first);
         if change.new.frame != self.frame {
             let span = match self.lerpflags.finish {
                 Some(finish) => finish - time,
                 None => time - change.new.at,
             };
-            *change = AnimationLerp {
-                new: started,
-                old: change.new,
-                span: span.clamp(0.0, CL_LERP_MAXINTERVAL),
-            };
+            change.change_to(started, span, CL_LERP_MAXINTERVAL);
         }
-        let (new, old) = (change.new, change.old);
-        let weight = if lerp.models && change.span > 0.0 {
-            ((time - new.at) / change.span).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let shown = |started: Started, weight: f32| Blend {
-            animation: started.frame,
-            time: time - started.at,
-            weight,
-        };
-        let mut region = Region::default();
-        let [first, second, ..] = &mut region.blends;
-        *first = shown(new, weight);
-        *second = shown(old, 1.0 - weight);
-        region
+        Animation {
+            regular: change.region(time, lerp),
+            ..Animation::default()
+        }
     }
 
     /// `R_SetupEntityTransform` (CLIENT-7.4): where the entity is drawn this frame, `lerp.moves`
@@ -353,7 +413,7 @@ pub const CLIENT_LERP_MOVE_TIME: f32 = 0.1;
 
 /// What FTE's setting `cl_lerp_maxinterval` starts at: the longest change from one animation to
 /// the next, in seconds (FTEMDL-16.1).
-const CL_LERP_MAXINTERVAL: f32 = 0.3;
+pub(crate) const CL_LERP_MAXINTERVAL: f32 = 0.3;
 
 /// Whether the client interpolates animation and stepping moves (CLIENT-7): the FitzQuake
 /// lineage's `r_lerpmodels` and `r_lerpmove`, on by default under ADR-0012.

@@ -70,12 +70,20 @@ pub(super) enum Holds {
     BasePacks,
 }
 
+/// Whether other computers are told a folder's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Told {
+    Everyone,
+    Nobody,
+}
+
 /// A folder that a manifest names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Folder {
     pub(super) name: String,
     pub(super) part: Part,
     pub(super) holds: Holds,
+    pub(super) told: Told,
 }
 
 /// A manifest.
@@ -211,10 +219,11 @@ impl Manifest {
             Some(name) => (name, Holds::FilesAndQuakeSpasm),
             None => (written, Holds::Files),
         };
-        // Nobody else is told of a folder with a `*`, and its files are found like any other's.
-        let private = name.strip_prefix('*');
-        let name = private.unwrap_or(name);
-        if private == Some("") {
+        let (name, told) = match name.strip_prefix('*') {
+            Some(name) => (name, Told::Nobody),
+            None => (name, Told::Everyone),
+        };
+        if name.is_empty() && told == Told::Nobody {
             holds = Holds::BasePacks;
         } else if !self.is_usable(name) {
             return;
@@ -223,6 +232,7 @@ impl Manifest {
             name: name.to_owned(),
             part,
             holds,
+            told,
         };
         self.folders.insert(place, folder);
     }

@@ -19,6 +19,8 @@ use qs_client::{
 use qs_units::Vec3;
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
+mod told;
+
 use super::{CONBACK, FogState, Model, Pics, Play, PlayError, fog_parse_worldspawn};
 use crate::alias::tests::{MdlSpec, SkinSpec, mdl};
 use crate::camera::Camera;

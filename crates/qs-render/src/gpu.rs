@@ -77,6 +77,7 @@ struct SpritePipelines {
     opaque: RenderPipeline,
     decal: RenderPipeline,
     blended: RenderPipeline,
+    added: RenderPipeline,
 }
 
 impl SpritePipelines {
@@ -86,6 +87,7 @@ impl SpritePipelines {
             SpritePass::Opaque => &self.opaque,
             SpritePass::Decal => &self.decal,
             SpritePass::Blended => &self.blended,
+            SpritePass::Added => &self.added,
         }
     }
 }
@@ -139,7 +141,8 @@ pub struct MapRenderer {
     /// The alpha pass's alias pipelines, one for each [`SkinBlend`] (REND-14.2, H2-22.7).
     alias_alpha_pipelines: AliasAlphaPipelines,
     /// Each alias skin image, bound as a surface texture, then [`PLAYER_SKINS`] player skins,
-    /// each a client slot's skin in its colours (REND-4.13).
+    /// each a client slot's skin in its colours (REND-4.13), and one for each skin that FTE's
+    /// server gives colours of their own (FTENET-10.2).
     skins: Vec<BindGroup>,
     /// What the world's shader multiplies a lightmap texel by (REND-13.19).
     light_scale: f32,
@@ -150,7 +153,7 @@ pub struct MapRenderer {
     /// (REND-13.24), which a player's translated skin adds (REND-13.23).
     skin_glows: Vec<wgpu::TextureView>,
     /// What each player skin slot holds, `None` while it is the white placeholder.
-    player_keys: [Option<SkinKey>; PLAYER_SKINS],
+    player_keys: Vec<Option<SkinKey>>,
     /// This frame's alias triangles, and the view model's.
     alias: Grown,
     alias_draws: Vec<AliasDraw>,
@@ -532,14 +535,16 @@ pub enum SpritePass {
     /// Hexen II's: after the water, far to near, writing no depth, blended by its texels'
     /// alpha times its vertices' (H2-22.4).
     Blended,
+    /// The same, but what is behind it only gets lighter (FTENET-10.1).
+    Added,
 }
 
 impl SpritePass {
     /// The entity pass it is drawn in.
-    const fn entity_pass(self) -> EntityPass {
+    pub(crate) const fn entity_pass(self) -> EntityPass {
         match self {
             Self::Opaque | Self::Decal => EntityPass::Opaque,
-            Self::Blended => EntityPass::Alpha,
+            Self::Blended | Self::Added => EntityPass::Alpha,
         }
     }
 }
@@ -680,6 +685,8 @@ enum Pass {
     /// Hexen II's glows: "`glBlendFunc_fp (GL_ONE, GL_ONE)`" with "`glDepthMask_fp (0)`"
     /// (H2-22.11), the fan facing the eye either way.
     Added,
+    /// The same by the alpha of what is added: FTE's `BEF_FORCEADDITIVE` (FTENET-10.1).
+    AddedByAlpha,
 }
 
 impl MapRenderer {
@@ -900,6 +907,7 @@ impl MapRenderer {
             opaque: pipeline(sprite, "sprite_fragment", Pass::Opaque),
             decal: pipeline(sprite, "sprite_fragment", Pass::Decal),
             blended: pipeline(sprite, "sprite_blended_fragment", Pass::BlendedNoDepthWrite),
+            added: pipeline(sprite, "sprite_blended_fragment", Pass::AddedByAlpha),
         };
         let particle_pipeline = pipeline(
             ("particle_vertex", &particle_vertex),
@@ -1176,7 +1184,7 @@ impl MapRenderer {
             light_scale: surfaces.overbright.light_scale(),
             skin_binding: (texture_layout.clone(), skin_sampler, black),
             skin_glows,
-            player_keys: [None; PLAYER_SKINS],
+            player_keys: vec![None; PLAYER_SKINS],
             alias: Grown::new("qs-render alias vertices", ALIAS_VERTEX_BYTES),
             alias_draws: Vec::new(),
             weapon: Grown::new("qs-render view model vertices", ALIAS_VERTEX_BYTES),
@@ -1235,7 +1243,15 @@ impl MapRenderer {
     /// image, mipmapped and filtered as any skin is (REND-4.3), unless the slot already holds
     /// its key. The skin a draw names is the models' skins' count plus the slot.
     pub(crate) fn set_player_skin(&mut self, device: &Device, queue: &Queue, skin: &PlayerSkin) {
-        let Some(held) = self.player_keys.get_mut(skin.slot.get()) else {
+        let slot = skin.slot.get();
+        while self.player_keys.len() <= slot {
+            let Some(white) = self.skins.last().cloned() else {
+                return;
+            };
+            self.skins.push(white);
+            self.player_keys.push(None);
+        }
+        let Some(held) = self.player_keys.get_mut(slot) else {
             return;
         };
         if *held == Some(skin.key) {
@@ -1252,8 +1268,8 @@ impl MapRenderer {
         let at = self
             .skins
             .len()
-            .saturating_sub(PLAYER_SKINS)
-            .saturating_add(skin.slot.get());
+            .saturating_sub(self.player_keys.len())
+            .saturating_add(slot);
         let levels = match skin.levels {
             SkinLevels::Mipmapped => mip_levels(&skin.image),
             SkinLevels::Single => vec![(*skin.image).clone()],
@@ -1686,7 +1702,7 @@ const DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::LessEqual;
 fn depth_stencil(format: TextureFormat, pass: Pass) -> wgpu::DepthStencilState {
     let (write, compare, bias) = match pass {
         Pass::Opaque | Pass::Blended => (true, DEPTH_COMPARE, wgpu::DepthBiasState::default()),
-        Pass::BlendedNoDepthWrite | Pass::Translucent | Pass::Added => {
+        Pass::BlendedNoDepthWrite | Pass::Translucent | Pass::Added | Pass::AddedByAlpha => {
             (false, DEPTH_COMPARE, wgpu::DepthBiasState::default())
         }
         Pass::Flat => (
@@ -1725,17 +1741,21 @@ impl Pass {
                     alpha: inverted,
                 })
             }
-            Pass::Added => {
-                let added = wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Add,
-                };
-                Some(wgpu::BlendState {
-                    color: added,
-                    alpha: added,
-                })
-            }
+            Pass::Added => Some(Self::adding(wgpu::BlendFactor::One)),
+            Pass::AddedByAlpha => Some(Self::adding(wgpu::BlendFactor::SrcAlpha)),
+        }
+    }
+
+    /// What is there, and `source` of what is drawn.
+    const fn adding(source: wgpu::BlendFactor) -> wgpu::BlendState {
+        let added = wgpu::BlendComponent {
+            src_factor: source,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        wgpu::BlendState {
+            color: added,
+            alpha: added,
         }
     }
 
@@ -1746,9 +1766,12 @@ impl Pass {
     fn primitive(self) -> wgpu::PrimitiveState {
         let cull = match self {
             Pass::Opaque | Pass::Blended | Pass::Translucent => Some(wgpu::Face::Front),
-            Pass::BlendedNoDepthWrite | Pass::Flat | Pass::Decal | Pass::Inverted | Pass::Added => {
-                None
-            }
+            Pass::BlendedNoDepthWrite
+            | Pass::Flat
+            | Pass::Decal
+            | Pass::Inverted
+            | Pass::Added
+            | Pass::AddedByAlpha => None,
         };
         wgpu::PrimitiveState {
             front_face: wgpu::FrontFace::Ccw,
@@ -2963,7 +2986,7 @@ mod tests {
     }
 
     // spec REND-4.13: a player skin is uploaded when its key is not the one its slot holds;
-    // a slot past the renderer's is ignored
+    // spec FTENET-10.2: a slot past the players' is added
     // spec QW-25.6: a QuakeWorld texture's new upload is uploaded again
     #[test]
     fn player_skins_are_uploaded_when_their_key_changes() {
@@ -2992,7 +3015,12 @@ mod tests {
         renderer.set_player_skin(&state.device, &state.queue, &skin(3, 0x50));
         assert_eq!(renderer.player_keys[3].map(|k| k.colors), Some(0x50));
         renderer.set_player_skin(&state.device, &state.queue, &skin(PLAYER_SKINS, 0x40));
-        assert!(renderer.player_keys.iter().filter(|k| k.is_some()).count() == 1);
+        assert_eq!(renderer.player_keys.len(), PLAYER_SKINS + 1);
+        assert_eq!(
+            renderer.player_keys[PLAYER_SKINS].map(|k| k.colors),
+            Some(0x40)
+        );
+        assert_eq!(renderer.player_keys[3].map(|k| k.colors), Some(0x50));
         let mut texture = skin(3, 0x50);
         texture.key.upload = Some(TextureUpload::new(7));
         texture.levels = super::SkinLevels::Single;
@@ -3256,6 +3284,7 @@ mod tests {
 
     // spec H2-22.4: a Hexen II sprite is blended by its texels' alpha, uncut, times its
     // vertices' alpha, r_wateralpha for a DRF_TRANSLUCENT one
+    // spec FTENET-10.1: one that is added only makes what is behind it lighter
     #[test]
     fn hexen2_sprites_are_blended() {
         // A 4 by 1 frame: red, red at alpha 0.4 (below Quake's alpha test), then transparent
@@ -3307,6 +3336,9 @@ mod tests {
         let half = pixel(&translucent, 32, 45);
         assert!(half[0] > FACE[0] && half[0] < second[0], "{half:?}");
         assert_eq!(pixel(&translucent, 32, 13), FACE);
+        let added = pixel(&draw(SpritePass::Added, 1.0), 32, 45);
+        assert!(added[0] > FACE[0], "{added:?}");
+        assert_eq!(added[1..3], FACE[1..3]);
     }
 
     // spec PART-3.2: a particle's triangle is drawn in its colour through the particle

@@ -30,7 +30,7 @@ mod manifest;
 mod tests;
 
 use games::{GAMES, Game};
-use manifest::{Folder, Holds, Manifest, Part};
+use manifest::{Folder, Holds, Manifest, Part, Told};
 
 /// The names of the manifests looked for in the base directory, the engine's own first.
 const MANIFESTS: [&str; 2] = ["fteqw", "default"];
@@ -88,6 +88,7 @@ pub struct FteqwGame {
     protocol: String,
     commands: String,
     after_defaults: String,
+    public_folder: String,
     /// How many elements, from the end of the search path, are the game's own folders and their
     /// packs.
     base_elements: usize,
@@ -120,6 +121,12 @@ impl FteqwGame {
         &self.after_defaults
     }
 
+    /// The folder that other computers are told the game is in (FS-7.6).
+    #[must_use]
+    pub fn public_folder(&self) -> &str {
+        &self.public_folder
+    }
+
     /// What FTE says about the manifest and the packs, a line each.
     #[must_use]
     pub fn messages(&self) -> &[String] {
@@ -145,6 +152,7 @@ impl<H: HostFs> Vfs<H> {
             protocol: manifest.protocol.unwrap_or_else(|| "FTE".to_owned()),
             commands: manifest.commands.unwrap_or_default(),
             after_defaults: manifest.after_defaults,
+            public_folder: String::new(),
             base_elements: 0,
             messages: manifest.messages,
         }));
@@ -295,6 +303,11 @@ impl<H: HostFs> Vfs<H> {
         }
         self.game_dir.clone_from(&directory.name);
         self.game_names.push(folder.name.clone());
+        if folder.told == Told::Everyone
+            && let Some(game) = &mut self.fteqw
+        {
+            game.public_folder.clone_from(&folder.name);
+        }
         self.fs_add_path_handle(Element::Directory(directory), folder.holds, 0);
     }
 
