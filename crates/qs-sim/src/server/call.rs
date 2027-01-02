@@ -65,6 +65,15 @@ impl Vm<'_, '_, '_> {
         }
     }
 
+    /// Whether the level still loads, for what may be written to an entity. The frames run once it
+    /// has.
+    pub(crate) fn server(&self) -> ServerState {
+        match self {
+            Self::Builtin(context) => context.server(),
+            Self::Frame { .. } => ServerState::Active,
+        }
+    }
+
     /// The machine and the program it runs.
     pub(crate) fn program(&mut self) -> (&mut Machine, &Progs<'_>) {
         match self {

@@ -19,26 +19,38 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qs_units::{Axis, Vec3};
 
-use super::rules::Gravity;
+use super::rules::{FrameOrder, Gravity};
 use crate::builtins::{PARM0, PARM1};
+use crate::clients::ClientId;
 use crate::collision::contents::Contents;
 use crate::collision::{CONTENTS_EMPTY, Impact, MoveFlags, MoveKind, Solid, Trace, world_move};
+use crate::pmove::DOWN;
+use crate::run_cmd::fteqw::Turn;
 use crate::server::ServerCall;
 use crate::settings::Setting;
 
 /// The step of `tracetoss` in seconds, and the most of them.
 const TOSS_TIME: f64 = 0.05;
 const TOSS_STEPS: usize = 200;
-/// The way down, for an entity and a program that do not say.
-const DOWN: Vec3 = Vec3::new(0.0, 0.0, -1.0);
+/// "NQ physics can't cope with low rates": the shortest frame that moves players as Quake does.
+const LEAST_QUAKE_FRAME: f64 = 0.013;
+/// How many frames a level settles in.
+const SETTLE_FRAMES: usize = 2;
 
 /// What FTEQW's frames keep from one to the next.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct FteFrames {
     /// The entities that have run in the frame at hand, which `lastruntime` is for.
     ran: BTreeSet<usize>,
     /// What the engine finds by name in the program, once it has looked.
     program: Option<Program>,
+    /// `sv.time`, which is ahead of the clock while the clients' moves are read and while the
+    /// frames catch up with it.
+    pub(crate) now: f64,
+    /// `host_frametime`: how long the frame or the command at hand lasts.
+    pub(crate) frametime: f64,
+    /// `physicstime` of a QuakeWorld game: how far the frames have come.
+    pub(crate) ran_to: f64,
 }
 
 /// What the engine finds in a program by name.
@@ -98,16 +110,120 @@ impl ServerCall<'_, '_, '_> {
             Game::Quake | Game::Hexen2 => {}
         }
         let chain = self.chain_start(ent);
-        let custom = self.progs_raw(ent, "customphysics");
-        if custom != 0 {
-            self.set_time(self.clock());
-            let value = self.value_of(ent);
-            self.set_global("self", Slot::from_i32(value));
-            self.run(custom)?;
-        } else if !self.move_entity(ent, frametime)? {
+        if !self.run_customphysics(ent)? && !self.move_entity(ent, frametime)? {
             return Ok(());
         }
         chain.map_or(Ok(()), |chain| self.move_chain(ent, chain))
+    }
+
+    /// Runs the `customphysics` of an entity, which is in place of its `movetype`; whether it has
+    /// one.
+    pub(crate) fn run_customphysics(&mut self, ent: usize) -> Result<bool, RunError> {
+        let custom = self.progs_raw(ent, "customphysics");
+        if custom == 0 {
+            return Ok(false);
+        }
+        self.set_time(self.clock());
+        let value = self.value_of(ent);
+        self.set_global("self", Slot::from_i32(value));
+        self.run(custom)?;
+        Ok(true)
+    }
+
+    /// `SV_Physics` of a program for QuakeWorld (FTEBI-21.59): frames of `sv_maxtic` at most until
+    /// less than `sv_mintic` is left up to the server's clock, and `sv_limittics` of the longest at
+    /// most. `clock` is that of the frame at hand while one runs.
+    pub(super) fn catch_up(&mut self, clients: &[bool]) -> Result<(), RunError> {
+        let now = self.clock();
+        let least = f64::from(self.setting(Setting::MinTic));
+        let least = if self.has_quake_players() {
+            least.max(LEAST_QUAKE_FRAME)
+        } else {
+            least
+        };
+        let most = f64::from(self.setting(Setting::MaxTic)).max(least);
+        let limit = self.server.builtins.engine().cvars.value("sv_limittics");
+        let limit = float_to_int(limit.unwrap_or(0.0));
+        let mut left = if self
+            .server
+            .clients
+            .iter()
+            .any(|(_, slot)| slot.is_spawned())
+        {
+            limit
+        } else {
+            limit.min(1)
+        };
+        loop {
+            let mut lasts = now - self.server.frames.ran_to;
+            if lasts < 0.0 {
+                self.server.frames.ran_to = now;
+                return Ok(());
+            }
+            if lasts == 0.0 || lasts < least {
+                return Ok(());
+            }
+            if lasts > most && most > 0.0 {
+                if left <= 0 {
+                    self.server.frames.ran_to = now;
+                    return Ok(());
+                }
+                left = left.saturating_sub(1);
+                lasts = most;
+            }
+            self.server.builtins.engine_mut().clock = self.server.frames.ran_to;
+            let ran = self.run_frame(lasts, clients);
+            self.server.frames.ran_to = self.clock();
+            self.server.builtins.engine_mut().clock = now;
+            ran?;
+        }
+    }
+
+    /// The frames in which a level settles, each `frametime` long (EDICT-8.9). Those of a program
+    /// for QuakeWorld run without regard to its clock, which is then one more ahead of them.
+    pub(crate) fn settle_down(&mut self, frametime: f64, clients: &[bool]) -> Result<(), RunError> {
+        for _ in 0..SETTLE_FRAMES {
+            // QW-7.3: QuakeWorld's physics take their time from its clock.
+            self.server.builtins.engine_mut().fte.realtime += frametime;
+            match self.server.rules.order {
+                FrameOrder::EveryEdict | FrameOrder::ClientsByPacket => {
+                    self.physics(frametime, clients)?;
+                }
+                FrameOrder::UpToClock => self.run_frame(frametime, clients)?,
+            }
+        }
+        match self.server.rules.order {
+            FrameOrder::EveryEdict | FrameOrder::ClientsByPacket => {}
+            FrameOrder::UpToClock => {
+                let ran_to = self.clock();
+                self.server.frames.ran_to = ran_to;
+                self.server.builtins.engine_mut().clock = ran_to + frametime;
+            }
+        }
+        Ok(())
+    }
+
+    /// A client's entity in its turn (FTEBI-21.16): nothing when the client's commands move it as
+    /// they come. The time that the frame has for the entities after it.
+    pub(super) fn run_client_turn(
+        &mut self,
+        id: ClientId,
+        frametime: f64,
+    ) -> Result<f64, RunError> {
+        let Some(slot) = self.server.clients.get(id) else {
+            return Ok(frametime);
+        };
+        match slot.fte.commands.turn {
+            Turn::Now => return Ok(frametime),
+            Turn::Waits => {}
+        }
+        let is_spawned = slot.is_spawned();
+        if !is_spawned || self.has_quake_players() || self.has_player_physics() {
+            self.run_fte_client(id, frametime)?;
+            return self.run_newmis(frametime);
+        }
+        self.run_idle_player(id)?;
+        Ok(frametime)
     }
 
     /// The end of `SV_Physics`: the program's `EndFrame`, at the time that the frame ends
@@ -129,9 +245,9 @@ impl ServerCall<'_, '_, '_> {
         if let Some(program) = self.server.frames.program {
             return program;
         }
-        let players = if self.function_named(b"SV_RunClientCommand") != 0 {
+        let players = if self.moves_by_commands() {
             Players::Commands
-        } else if self.function_named(b"SV_PlayerPhysics") != 0 {
+        } else if self.has_player_physics() {
             Players::Frames
         } else {
             Players::Unsaid
@@ -145,7 +261,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Whether the frames move the players, as in `NetQuake`: `SV_NQPhysicsUpdate` (FTEBI-21.16).
-    pub(super) fn has_quake_players(&mut self) -> bool {
+    pub(crate) fn has_quake_players(&mut self) -> bool {
         let cvars = &self.server.builtins.engine().cvars;
         let text = cvars.text("sv_nqplayerphysics").unwrap_or_default();
         if !text.is_empty() && text != "auto" {

@@ -50,7 +50,6 @@ mod log;
 mod master;
 pub(crate) mod move_message;
 pub(crate) mod operator;
-pub(crate) mod run_cmd;
 mod snap;
 mod stats;
 #[cfg(test)]
@@ -95,6 +94,7 @@ impl World {
             let time = f64::from(double_to_float(frametime));
             self.server.quakeworld.realtime += time;
             self.server.builtins.engine_mut().clock += time;
+            self.server.frames.now = self.server.builtins.engine().clock;
         }
         // QW-9.7: `SV_CheckTimeouts ();`.
         self.check_timeouts(progs)?;

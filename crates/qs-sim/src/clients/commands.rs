@@ -59,18 +59,32 @@ struct Way {
     kind: MoveType,
     /// `solid` while the player moves so; `None` leaves it.
     solid: Option<f32>,
-    name: &'static str,
+    /// What the player is told as it starts, and as it walks again.
+    says: [&'static str; 2],
 }
 
 const NOCLIP: Way = Way {
     kind: MoveType::Noclip,
     solid: Some(SOLID_TRIGGER),
-    name: "noclip",
+    says: ["noclip ON\n", "noclip OFF\n"],
 };
 const FLY: Way = Way {
     kind: MoveType::Fly,
     solid: None,
-    name: "flymode",
+    says: ["flymode ON\n", "flymode OFF\n"],
+};
+const SIX_DEGREES: Way = Way {
+    kind: MoveType::SixDegrees,
+    solid: None,
+    says: ["6dof mode ON\n", "6dof mode OFF\n"],
+};
+const WALL_WALK: Way = Way {
+    kind: MoveType::WallWalk,
+    solid: Some(SOLID_TRIGGER),
+    says: [
+        "Spider-Pig, Spider-Pig, does whatever a Spider-Pig does...\n",
+        "Spider-Pig, Spider-Pig!\n",
+    ],
 };
 
 impl ServerCall<'_, '_, '_> {
@@ -111,11 +125,7 @@ impl ServerCall<'_, '_, '_> {
                 self.print_to(id, PRINT_HIGH, b"Voting is dissallowed on this server\n")?;
             }
             b"god" | b"notarget" | b"noclip" | b"fly" | b"give" | b"setpos" => {
-                if self.may_cheat() {
-                    self.cheat(id, name, &words)?;
-                } else {
-                    self.print_to(id, PRINT_HIGH, NO_CHEATS)?;
-                }
+                self.cheat(id, name, &words)?;
             }
             _ => {
                 return match self.game() {
@@ -135,6 +145,7 @@ impl ServerCall<'_, '_, '_> {
         words: &Words,
     ) -> Result<bool, RunError> {
         match name {
+            b"6dof" | b"spiderpig" => self.cheat(id, name, words)?,
             b"sayone" => self.say_one(id, words)?,
             b"join" | b"observe" => {
                 let text = b"Your game client doesn't support this command\n";
@@ -181,14 +192,19 @@ impl ServerCall<'_, '_, '_> {
             || self.server.clients.max().get() == 1
     }
 
-    /// The cheat `name` of client `id`, which may cheat.
+    /// The cheat `name` of client `id`, when it may cheat.
     fn cheat(&mut self, id: ClientId, name: &[u8], words: &Words) -> Result<(), RunError> {
+        if !self.may_cheat() {
+            return self.print_to(id, PRINT_HIGH, NO_CHEATS);
+        }
         let n = id.edict();
         let text = match name {
             b"god" => self.toggle_flag(n, FL_GODMODE).line("godmode"),
             b"notarget" => self.toggle_flag(n, BUILTIN_FL_NOTARGET).line("notarget"),
             b"noclip" => self.move_as(n, NOCLIP),
             b"fly" => self.move_as(n, FLY),
+            b"6dof" => self.move_as(n, SIX_DEGREES),
+            b"spiderpig" => self.move_as(n, WALL_WALK),
             b"give" => return self.give_cheat(id, words),
             _ => return self.setpos(id, words),
         };
@@ -197,16 +213,16 @@ impl ServerCall<'_, '_, '_> {
 
     /// Lets player `n` move in the way `way`, or walk again when it does already.
     fn move_as(&mut self, n: usize, way: Way) -> Vec<u8> {
-        let state = self.toggle_movetype(n, way.kind);
-        let solid = match state {
-            Switched::On => way.solid,
-            Switched::Off if self.float(n, "health") > 0.0 => Some(SOLID_SLIDEBOX),
-            Switched::Off => Some(SOLID_NOT),
+        let [starts, ends] = way.says;
+        let (solid, text) = match self.toggle_movetype(n, way.kind) {
+            Switched::On => (way.solid, starts),
+            Switched::Off if self.float(n, "health") > 0.0 => (Some(SOLID_SLIDEBOX), ends),
+            Switched::Off => (Some(SOLID_NOT), ends),
         };
         if let Some(solid) = solid {
             self.set_float(n, "solid", solid);
         }
-        state.line(way.name)
+        text.as_bytes().to_vec()
     }
 
     /// `Cmd_Give_f`.

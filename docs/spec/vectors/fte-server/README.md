@@ -20,6 +20,8 @@ those lines by hand.
 | [`programs.qc`](programs.qc) | The program's own functions and globals by name, and words that are watched |
 | [`moves.qc`](moves.qc) | Points and boxes moved past the map and its entities, portals, and triggers that are touched |
 | [`physics.qc`](physics.qc) | Entities that fall, bounce, fly, follow, push and turn, one frame of 0.05 seconds at a time |
+| [`bots.qc`](bots.qc) | A bot that the frames move as Quake moves a player, by steps, water, ladders and edges |
+| [`player.qc`](player.qc) | A player that the program moves by its own commands, and every setting of that move |
 | [`walking.qc`](walking.qc) | Monsters that step, and entities put on the ground |
 | [`spawning.qc`](spawning.qc) | How a level's entities are read, chosen and spawned |
 | [`commands.qc`](commands.qc) | The commands that a program gives the console, and those that the console asks it about |

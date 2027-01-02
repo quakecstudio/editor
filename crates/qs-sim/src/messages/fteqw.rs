@@ -44,6 +44,7 @@ use super::quakeworld::Delivery;
 use super::{Message, Overflow};
 use crate::clients::{ClientId, ClientSlot, NameChanges, SlotKind};
 use crate::protocol::Protocol;
+use crate::run_cmd::fteqw::Commands;
 use crate::server::{Life, ServerCall, Waiting};
 
 /// `sv.nqmulticast.maxsize`: the longest message.
@@ -99,6 +100,8 @@ pub(crate) struct FteClient {
     waiting: BTreeSet<Subject>,
     /// `msecs`: how long a bot of the program's has not moved yet, in milliseconds (FTEBI-33.12).
     pub(crate) unmoved: f64,
+    /// What the server keeps of its commands.
+    pub(crate) commands: Commands,
 }
 
 impl FteClient {

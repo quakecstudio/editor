@@ -19,7 +19,7 @@ use qs_bsp::MapChecksums;
 use super::rules::NewMissile;
 use crate::clients::connection::{Datagram, NetAdr};
 use crate::messages::Redirect;
-use crate::pmove::{MoveVars, PmoveGlobals};
+use crate::pmove::PmoveGlobals;
 use crate::server::ModelFiles;
 use crate::settings::Setting;
 use crate::world::WorldError;
@@ -31,15 +31,13 @@ use crate::world::quakeworld::{
 /// `SV_RunNewmis`'s `host_frametime = 0.05;` (QW-5.5).
 const NEWMIS_FRAMETIME: f64 = 0.05;
 
-/// QuakeWorld's server state the physics read: its clocks and the level's movement settings.
+/// QuakeWorld's server state, its clocks among it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct QuakeWorldServer {
     /// `realtime`, the time the server has run, which `SV_Frame` advances unless paused (QW-5.1).
     pub(crate) realtime: f64,
     /// `SV_Physics`'s `static double old_time`, the `realtime` of its last run (QW-5.2).
     pub(crate) old_time: f64,
-    /// `movevars`, set when the level spawns (QW-7.3).
-    pub(crate) movevars: MoveVars,
     /// `svs.spawncount`, which each level's spawn counts up from 0, and `spawn` and `begin`
     /// name (QW-8.2, QW-8.3).
     pub(crate) spawncount: i32,
@@ -121,35 +119,16 @@ impl ModelChecks {
 
 impl QuakeWorldServer {
     /// The server as `SV_SpawnServer` starts a level on it (QW-7.1): `svs.spawncount++`, with
-    /// `realtime` and `SV_Physics`'s `old_time` going on, and `movevars` set again once the
-    /// entities spawn (QW-7.3).
+    /// `realtime` and `SV_Physics`'s `old_time` going on.
     pub(crate) fn next_level(self) -> Self {
         Self {
             spawncount: self.spawncount.wrapping_add(1),
-            movevars: MoveVars::default(),
             ..self
         }
     }
 }
 
 impl ServerCall<'_, '_, '_> {
-    /// `SV_SetMoveVars` (QW-7.3): the movement settings, read once when the level spawns,
-    /// `entgravity` 1.
-    pub(crate) fn set_move_vars(&mut self) {
-        self.server.quakeworld.movevars = MoveVars {
-            gravity: self.setting(Setting::Gravity),
-            stopspeed: self.setting(Setting::StopSpeed),
-            maxspeed: self.setting(Setting::MaxSpeed),
-            spectatormaxspeed: self.setting(Setting::SpectatorMaxSpeed),
-            accelerate: self.setting(Setting::Accelerate),
-            airaccelerate: self.setting(Setting::AirAccelerate),
-            wateraccelerate: self.setting(Setting::WaterAccelerate),
-            friction: self.setting(Setting::Friction),
-            waterfriction: self.setting(Setting::WaterFriction),
-            entgravity: 1.0,
-        };
-    }
-
     /// The start of QuakeWorld's `SV_Physics` (QW-5.2): the frame time of a run, or `None` until
     /// `sv_mintic` has passed since the last one.
     pub(super) fn begin_run(&mut self) -> Option<f64> {

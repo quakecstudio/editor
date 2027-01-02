@@ -27,6 +27,7 @@ use crate::collision::{
     CONTENTS_EMPTY, CONTENTS_WATER, FL_MONSTER, Impact, MoveKind, Solid, Trace,
 };
 use crate::messages::{LERP_FINISH_STEPS, SoundStart, TENTH_STEPS, ThinkInterval, ThinkMark};
+use crate::pmove::MoveRules;
 use crate::protocol::{DEFAULT_SOUND_PACKET_VOLUME, q_rint};
 use crate::server::{FL_ONGROUND, ServerCall};
 use crate::settings::Setting;
@@ -109,6 +110,10 @@ pub(crate) enum MoveType {
     Swim,
     /// FTE's `MOVETYPE_ANGLENOCLIP` (FTEBI-21.17).
     AngleNoclip,
+    /// FTE's `MOVETYPE_6DOF`, a player's that flies and turns every way (FTEBI-21.17).
+    SixDegrees,
+    /// FTE's `MOVETYPE_WALLWALK`, a player's (FTEBI-21.17).
+    WallWalk,
     /// FTE's `MOVETYPE_FLY_WORLDONLY` (FTEBI-21.17).
     FlyWorldOnly,
     /// Any other value.
@@ -132,6 +137,8 @@ const MOVETYPE_PUSHPULL: f32 = 13.0;
 const MOVETYPE_SWIM: f32 = 14.0;
 /// FTE's own `movetype` values (FTEBI-21.17).
 const MOVETYPE_ANGLENOCLIP: f32 = 1.0;
+const MOVETYPE_6DOF: f32 = 30.0;
+const MOVETYPE_WALLWALK: f32 = 31.0;
 const MOVETYPE_FLY_WORLDONLY: f32 = 33.0;
 
 impl MoveType {
@@ -152,6 +159,8 @@ impl MoveType {
             () if whole(MOVETYPE_PUSHPULL) => Self::PushPull,
             () if whole(MOVETYPE_SWIM) => Self::Swim,
             () if whole(MOVETYPE_ANGLENOCLIP) => Self::AngleNoclip,
+            () if whole(MOVETYPE_6DOF) => Self::SixDegrees,
+            () if whole(MOVETYPE_WALLWALK) => Self::WallWalk,
             () if whole(MOVETYPE_FLY_WORLDONLY) => Self::FlyWorldOnly,
             () => Self::Other(value),
         }
@@ -174,6 +183,8 @@ impl MoveType {
             Self::PushPull => MOVETYPE_PUSHPULL,
             Self::Swim => MOVETYPE_SWIM,
             Self::AngleNoclip => MOVETYPE_ANGLENOCLIP,
+            Self::SixDegrees => MOVETYPE_6DOF,
+            Self::WallWalk => MOVETYPE_WALLWALK,
             Self::FlyWorldOnly => MOVETYPE_FLY_WORLDONLY,
             Self::Other(value) => value,
         }
@@ -222,23 +233,36 @@ impl ServerCall<'_, '_, '_> {
         self.server.builtins.engine().clock
     }
 
-    /// `SV_Physics` (PHYS-1): `StartFrame`, then every edict in turn. QuakeWorld's waits for its
-    /// own clock and leaves the clients to their packets (QW-5.2, QW-5.3).
+    /// `SV_Physics` (PHYS-1): a frame, when it is time for one. QuakeWorld's waits for its own
+    /// clock (QW-5.2), which FTE's catches up with (FTEBI-21.59).
     pub(crate) fn physics(&mut self, frametime: f64, clients: &[bool]) -> Result<(), RunError> {
-        let order = self.server.rules.order;
-        let mut frametime = match order {
-            FrameOrder::EveryEdict => frametime,
-            FrameOrder::ClientsByPacket => match self.begin_run() {
-                Some(frametime) => frametime,
-                None => return Ok(()),
-            },
-        };
         match self.server.rules.calls {
             Calls::Id => {}
-            Calls::Fteqw => {
-                let frametime = Slot::from_f32(double_to_float(frametime));
-                self.set_global("frametime", frametime);
-            }
+            // "keep gravity tracking the cvar properly"
+            Calls::Fteqw => self.server.movevars.gravity = self.setting(Setting::Gravity),
+        }
+        match self.server.rules.order {
+            FrameOrder::EveryEdict => self.run_frame(frametime, clients),
+            FrameOrder::ClientsByPacket => match self.begin_run() {
+                Some(frametime) => self.run_frame(frametime, clients),
+                None => Ok(()),
+            },
+            FrameOrder::UpToClock => self.catch_up(clients),
+        }
+    }
+
+    /// One frame of `SV_Physics` (PHYS-1): `StartFrame`, then every edict in turn. QuakeWorld's
+    /// leaves the clients to their packets (QW-5.3), and FTE's leaves it to each client's commands
+    /// (FTEBI-21.16).
+    pub(crate) fn run_frame(
+        &mut self,
+        mut frametime: f64,
+        clients: &[bool],
+    ) -> Result<(), RunError> {
+        let order = self.server.rules.order;
+        match self.server.rules.calls {
+            Calls::Id => {}
+            Calls::Fteqw => self.set_frametime(frametime),
         }
         self.prog_start_frame()?;
         // H2-12.6: `sv_player`, the last client `SV_RunClients` ran.
@@ -263,10 +287,19 @@ impl ServerCall<'_, '_, '_> {
                 if touches {
                     self.link_and_touch(n)?;
                 }
-                match order {
-                    FrameOrder::EveryEdict => {
+                match (self.server.rules.commands, order) {
+                    (MoveRules::Fteqw, _) => {
+                        frametime = match self.client_of(n) {
+                            Some(id) => self.run_client_turn(id, frametime)?,
+                            None => {
+                                self.run_entity(n, frametime)?;
+                                self.run_newmis(frametime)?
+                            }
+                        };
+                    }
+                    (MoveRules::QuakeWorld, FrameOrder::EveryEdict) => {
                         match n.checked_sub(1).and_then(|slot| clients.get(slot)) {
-                            Some(true) => self.run_player(n, frametime, sv_player)?,
+                            Some(true) => self.physics_client(n, frametime, sv_player)?,
                             // PHYS-8.1: an unconnected slot does nothing.
                             Some(false) => {}
                             None => self.run_entity(n, frametime)?,
@@ -274,8 +307,8 @@ impl ServerCall<'_, '_, '_> {
                         frametime = self.run_newmis(frametime)?;
                     }
                     // "clients are run directly from packets"
-                    FrameOrder::ClientsByPacket if (1..=QW_LIMIT_MAX_CLIENTS).contains(&n) => {}
-                    FrameOrder::ClientsByPacket => {
+                    (MoveRules::QuakeWorld, _) if (1..=QW_LIMIT_MAX_CLIENTS).contains(&n) => {}
+                    (MoveRules::QuakeWorld, _) => {
                         self.run_entity(n, frametime)?;
                         frametime = self.run_newmis(frametime)?;
                     }
@@ -286,7 +319,7 @@ impl ServerCall<'_, '_, '_> {
                 match order {
                     FrameOrder::EveryEdict => self.mark_send_interval(n),
                     // Only the datagram of Quake's own protocols reads it (NET-6.9).
-                    FrameOrder::ClientsByPacket => {}
+                    FrameOrder::ClientsByPacket | FrameOrder::UpToClock => {}
                 }
             }
             n = n.saturating_add(1);
@@ -300,7 +333,7 @@ impl ServerCall<'_, '_, '_> {
             self.set_global("force_retouch", Slot::from_f32(left));
         }
         match order {
-            FrameOrder::EveryEdict => {
+            FrameOrder::EveryEdict | FrameOrder::UpToClock => {
                 let clock = self.clock() + frametime;
                 self.server.builtins.engine_mut().clock = clock;
             }
@@ -336,16 +369,6 @@ impl ServerCall<'_, '_, '_> {
         }
     }
 
-    /// A client's player in its turn. FTE reads its move chain here, once the triggers are touched.
-    fn run_player(&mut self, ent: usize, frametime: f64, sv_player: usize) -> Result<(), RunError> {
-        let chain = match self.server.rules.run {
-            EntityRun::InTurn | EntityRun::OncePerClock => None,
-            EntityRun::OncePerFrame => self.chain_start(ent),
-        };
-        self.physics_client(ent, frametime, sv_player)?;
-        chain.map_or(Ok(()), |chain| self.move_chain(ent, chain))
-    }
-
     /// An entity that is no client, when the engine has it run now.
     fn run_entity(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
         match self.server.rules.run {
@@ -358,7 +381,7 @@ impl ServerCall<'_, '_, '_> {
     /// Moves an entity that is no client by its movetype (PHYS-1.2, QW-5.4, H2-12.1, FTEBI-21.17);
     /// whether it is still there, for one that the engine ends the run of when its think removes
     /// it.
-    fn move_entity(&mut self, ent: usize, frametime: f64) -> Result<bool, RunError> {
+    pub(crate) fn move_entity(&mut self, ent: usize, frametime: f64) -> Result<bool, RunError> {
         let movetypes = self.server.rules.movetypes;
         let movetype = match movetypes {
             MoveTypes::Id | MoveTypes::Hexen2 => self.movetype(ent),
@@ -391,7 +414,8 @@ impl ServerCall<'_, '_, '_> {
                 self.walk(ent, frametime)?;
                 self.link_and_touch(ent)?;
             }
-            (MoveType::Other(_), MoveTypes::Fteqw) => {}
+            // A command moves a player of the first two, and nothing moves anything else.
+            (MoveType::SixDegrees | MoveType::WallWalk | MoveType::Other(_), MoveTypes::Fteqw) => {}
             (other, MoveTypes::Id | MoveTypes::Hexen2) => {
                 let value = float_to_int(other.to_float());
                 return Err(self.vm.run_error(ErrorKind::Fatal {
@@ -911,7 +935,7 @@ impl ServerCall<'_, '_, '_> {
     fn gravity(&self) -> f32 {
         match self.server.rules.gravity {
             Gravity::Scaled | Gravity::Directed => self.setting(Setting::Gravity),
-            Gravity::Level => self.server.quakeworld.movevars.gravity,
+            Gravity::Level => self.server.movevars.gravity,
         }
     }
 

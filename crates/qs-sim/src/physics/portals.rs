@@ -4,22 +4,30 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_phys.c, WPhys_PortalTransform, WPhys_FlyMove, WPhys_PushEntity
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/pmove.c, PM_PortalTransform
 
 //! Moves that go on through a portal, which only FTEQW has (PRULE-2.19, FTEBI-21.21).
 
 use qc_builtins::fte::Axes;
 use qc_types::Slot;
 use qc_vm::RunError;
-use qs_units::Vec3;
+use qs_units::{DVec3, Vec3};
 
 use super::Met;
 use crate::builtins::{PARM0, PARM1};
 use crate::clients::ClientId;
 use crate::collision::{FL_MONSTER, MoveFlags, MoveKind, Solid};
+use crate::player::angle_vectors;
+use crate::pmove::{Crossing, DOWN, to_eighth};
 use crate::server::ServerCall;
 
-/// The way down, for an entity with no `gravitydir`.
-const DOWN: Vec3 = Vec3::new(0.0, 0.0, -1.0);
+/// A player that comes out of a portal another way up than it went in goes this fast at least.
+const EXIT_SPEED: f32 = 200.0;
+/// The cosine of the most that its way down turns without that.
+const SAME_WAY_DOWN: f32 = 0.7;
+
+/// The globals that hold the vectors a `camera_transform` turns.
+const VECTORS: [&str; 3] = ["v_forward", "v_right", "v_up"];
 
 impl ServerCall<'_, '_, '_> {
     /// The move of `ent` from where it is to `end`, and the rest of it on the other side when it
@@ -70,17 +78,11 @@ impl ServerCall<'_, '_, '_> {
         let transform = self.progs_raw(portal, "camera_transform");
         let gravity = self.progs_vector(ent, "gravitydir");
         let falls_as_world = gravity.is_zero();
-        self.vm.set_parm_vector(PARM0, from);
-        let angles = Vec3::from(self.angles(ent, "angles"));
-        self.vm.set_parm_vector(PARM1, angles);
-        self.set_global_vector("v_forward", self.vector(ent, "velocity"));
-        self.set_global_vector("v_right", rest);
-        self.set_global_vector("v_up", if falls_as_world { DOWN } else { gravity });
-        self.run(transform)?;
-        let from = self.vm.returned_vector();
-        let velocity = self.global_vector("v_forward");
+        let down = if falls_as_world { DOWN } else { gravity };
+        let vectors = [self.vector(ent, "velocity"), rest, down];
+        let (from, [velocity, rest, _]) =
+            self.transform(transform, (from, self.angles(ent, "angles")), vectors)?;
         self.set_vector(ent, "velocity", velocity);
-        let rest = self.global_vector("v_right");
         // "monsters get their gravitydir set if it isn't already, to ensure that they still work"
         if self.flags(ent) & FL_MONSTER != 0 && falls_as_world {
             self.set_progs_vector(ent, "gravitydir", DOWN);
@@ -88,6 +90,70 @@ impl ServerCall<'_, '_, '_> {
         self.turn_through_portal(ent, transform, from)?;
         self.set_global("self", was);
         Ok((from, rest))
+    }
+
+    /// Runs a portal's `camera_transform`, with `self` the portal, for what is at a place with these
+    /// angles: where it comes out, and its `vectors` there.
+    fn transform(
+        &mut self,
+        transform: i32,
+        (from, angles): (Vec3, [f32; 3]),
+        vectors: [Vec3; 3],
+    ) -> Result<(Vec3, [Vec3; 3]), RunError> {
+        self.vm.set_parm_vector(PARM0, from);
+        self.vm.set_parm_vector(PARM1, Vec3::from(angles));
+        for (name, vector) in VECTORS.into_iter().zip(vectors) {
+            self.set_global_vector(name, vector);
+        }
+        self.run(transform)?;
+        let from = self.vm.returned_vector();
+        Ok((from, VECTORS.map(|name| self.global_vector(name))))
+    }
+
+    /// `PM_PortalTransform` (FTEBI-21.49): a player's move as it goes on beyond `portal`, at an
+    /// eighth of a unit; `None` when it does not fit there, as `fits` says.
+    pub(crate) fn cross_portal(
+        &mut self,
+        portal: usize,
+        crossing: Crossing,
+        fits: impl FnOnce(&Self, Vec3) -> Result<bool, RunError>,
+    ) -> Result<Option<Crossing>, RunError> {
+        let was = self.global("self");
+        let value = self.value_of(portal);
+        self.set_global("self", Slot::from_i32(value));
+        let transform = self.progs_raw(portal, "camera_transform");
+        let down = if crossing.down.is_zero() {
+            DOWN
+        } else {
+            crossing.down
+        };
+        let vectors = [crossing.velocity, crossing.rest, down];
+        let (from, [mut velocity, rest, turned]) =
+            self.transform(transform, (crossing.from, crossing.angles), vectors)?;
+        let from = from.map(to_eighth);
+        let beyond = if fits(self, from)? {
+            if turned.dot(crossing.down) < SAME_WAY_DOWN {
+                let speed = f64::from(velocity.dot(velocity)).sqrt();
+                if speed < f64::from(EXIT_SPEED) {
+                    velocity = (DVec3::from(velocity) * (f64::from(EXIT_SPEED) / speed)).to_f32();
+                }
+            }
+            let (forward, right, up) = angle_vectors(crossing.angles);
+            let (_, [forward, _, up]) =
+                self.transform(transform, (from, crossing.angles), [forward, right, up])?;
+            let faced = Axes::of_directions([forward.get(), Vec3::ZERO.get(), up.get()]);
+            Some(Crossing {
+                from,
+                rest,
+                velocity,
+                angles: faced.view_angles(),
+                down: crossing.down,
+            })
+        } else {
+            None
+        };
+        self.set_global("self", was);
+        Ok(beyond)
     }
 
     /// The portal's second run: turns `ent`, which comes out at `from`, by the axes that it faces
@@ -108,16 +174,11 @@ impl ServerCall<'_, '_, '_> {
         } else {
             flipped(self.angles(ent, "angles"))
         };
-        self.vm.set_parm_vector(PARM0, from);
-        self.vm.set_parm_vector(PARM1, Vec3::from(angles));
         let [forward, left, up] = Axes::of_angles(angles).directions().map(Vec3::from);
-        self.set_global_vector("v_forward", forward);
-        self.set_global_vector("v_right", -left);
-        self.set_global_vector("v_up", up);
-        self.run(transform)?;
-        let forward = self.global_vector("v_forward").get();
-        let up = self.global_vector("v_up").get();
-        let faced = Axes::of_directions([forward, Vec3::ZERO.get(), up]).mesh_angles(signs);
+        let (_, [forward, _, up]) =
+            self.transform(transform, (from, angles), [forward, -left, up])?;
+        let faced = Axes::of_directions([forward.get(), Vec3::ZERO.get(), up.get()]);
+        let faced = faced.mesh_angles(signs);
         self.set_angles(ent, "angles", faced);
         if is_player {
             self.set_angles(ent, "v_angle", flipped(faced));

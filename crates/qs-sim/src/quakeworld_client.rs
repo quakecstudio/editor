@@ -9,6 +9,7 @@ pub use crate::clients::Role;
 pub use crate::clients::connection::{NetAdr, Netchan, Show, Shown, Side};
 pub use crate::collision::{BrushModel, Collision, CollisionError, Trace};
 pub use crate::pmove::{
-    Life, MoveCmd, MoveVars, PLAYER_MAXS, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,
+    Kind, MoveCmd, MoveRules, MoveSettings, MoveVars, PLAYER_MAXS, PLAYER_MINS, PhysEnt, PhysEnts,
+    PlayerMove, PmoveGlobals, Shape,
 };
 pub use crate::world::quakeworld::move_message::MoveMessage;

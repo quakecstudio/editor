@@ -327,6 +327,7 @@ impl Client {
                         &value,
                         HighChars::Client,
                     );
+                    self.read_move_settings();
                 }
                 SVC_DOWNLOAD => self.parse_download(&mut r, models, events)?,
                 SVC_PLAYERINFO => self.parse_playerinfo(&mut r)?,
@@ -406,6 +407,7 @@ impl Client {
             friction: r.float(),
             waterfriction: r.float(),
             entgravity: r.float(),
+            ..MoveVars::default()
         };
         let playernum = PlayerNum(usize::try_from(playernum).unwrap_or(0));
         self.level.viewentity = playernum.entity();
@@ -414,6 +416,8 @@ impl Client {
         qw.playernum = playernum;
         qw.role = role;
         qw.prediction.movevars = movevars;
+        self.read_move_settings();
+        let qw = self.qw_reading()?;
         qw.connection.stage = Stage::OnServer;
         let mut divider = b"\n\n\x1d".to_vec();
         divider.extend([DIVIDER_MIDDLE; DIVIDER_LENGTH]);
@@ -689,6 +693,7 @@ impl Client {
                         if let Some(qw) = self.qw_mut() {
                             qw.serverinfo = InfoString::of(info, MAX_SERVERINFO_STRING);
                         }
+                        self.read_move_settings();
                     } else {
                         events.push(Event::Print(
                             b"usage: fullserverinfo <complete info string>\n".to_vec(),

@@ -810,7 +810,7 @@ groups:
           - 'docs/spec/: FTEBI-21, the parts on players and on entering, and FTEBI-49'
         acceptance:
           - The player movement of QuakeWorld and FTE is one implementation, with the differences as rules
-          - A player in FreeCS walks, jumps, crouches and climbs a ladder, in a scenario
+          - A player that a program moves by its commands, and one that the frames move, go where FTE's own server has them go
           - Each statement of the spec has a test that cites it
           - The PR names what in the running preview host calls each new module
         verify:
@@ -924,9 +924,12 @@ groups:
 
           **The spec.** FTEMDL-1 to FTEMDL-5 and the sections of the formats, FTEBI-43, FTEBI-44, FTEBI-46 and FTEBI-47.4 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
+          **The scenario.** FreeCS asks for a model's animations and bones as soon as its player moves. So its player plays in a scenario once this is here.
+
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends:
           - P9-06
+          - P9-09
         deliverable:
           - 'crates/qs-mdl/src/: the code above, in the structure of Phase 8'
           - 'crates/qs-sim/src/: the code above, in the structure of Phase 8'
@@ -934,6 +937,7 @@ groups:
         acceptance:
           - The PR lists every model of the two mods with its format, and each loads
           - A model of each format is drawn in the preview host, with a picture in the PR
+          - A player in FreeCS walks, jumps, crouches and climbs a ladder, in a scenario
           - Each statement of the spec has a test that cites it
           - The PR names what in the running preview host calls each new module
         verify:

@@ -13,7 +13,7 @@ use qc_builtins::math::vectoangles;
 use qc_vm::convert::float_to_int;
 use qs_sim::angle_vectors;
 use qs_sim::protocol::quakeworld::{CLC_TMOVE, MAX_CLIENTS};
-use qs_sim::quakeworld_client::{CollisionError, MoveCmd, PlayerMove, Trace};
+use qs_sim::quakeworld_client::{CollisionError, MoveCmd, PhysEnts, Trace};
 use qs_units::Vec3;
 
 use super::predict::WORLD_MODEL;
@@ -168,7 +168,7 @@ impl Cam {
 /// The traces the camera makes: `Cam_DoTrace`, "`VectorCopy (vec1, pmove.origin); return
 /// PM_PlayerMove(pmove.origin, vec2);`", through the physents `CL_SetSolidEntities` left
 /// (QW-19.4).
-struct Tracer<'a>(PlayerMove<'a>);
+struct Tracer<'a>(PhysEnts<'a>);
 
 impl Tracer<'_> {
     /// `Cam_DoTrace (start, end)`.
@@ -342,9 +342,9 @@ impl QuakeWorld {
         let Some(world) = collision.model(WORLD_MODEL).copied() else {
             return Ok(Moves::Kept);
         };
-        let mut pmove = PlayerMove::new(collision, world, &self.prediction.pmove);
-        pmove.physents.clone_from(&self.prediction.physents);
-        let tracer = Tracer(pmove);
+        let mut around = PhysEnts::new(collision, world);
+        around.list.clone_from(&self.prediction.physents);
+        let tracer = Tracer(around);
         let mut cam = self.cam;
         let realtime = self.connection.realtime;
         if cam.locked == Lock::Free || !tracer.is_visible(&player, cam.desired_position)? {

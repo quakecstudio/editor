@@ -603,8 +603,12 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
 `server/sv_phys.c`, `SV_Physics`, `World_Physics_Frame`, `WPhys_RunEntity`, `WPhys_RunNewmis`, `WPhys_CheckVelocity`,
 `WPhys_RunThink`, `WPhys_PortalTransform`, `WPhys_FlyMove`, `WPhys_PushEntity`, `WPhys_Impact`,
 `WPhys_Physics_Follow`, `WPhys_CheckWaterTransition`, `WPhys_Physics_Toss`, `WPhys_Physics_Step`, `WPhys_MoveChain`,
-`WPhys_Trace_Toss`, `WPhys_Physics_Pusher`, `WPhys_Push`, `WPhys_PushAngles`; `server/sv_user.c`,
-`SV_NQPhysicsUpdate`; `common/pr_bgcmd.c`, `PF_pushmove`.
+`WPhys_Trace_Toss`, `WPhys_Physics_Pusher`, `WPhys_Push`, `WPhys_PushAngles`, `WPhys_CheckStuck`, `WPhys_CheckWater`,
+`WPhys_WallFriction`, `WPhys_WalkMove`, `SV_SetMoveVars`; `server/sv_user.c`, `SV_NQPhysicsUpdate`, `SV_Begin_Core`,
+`SV_PMTypeForClient`, `SV_RunCmd`, `SV_PostRunCmd`, `SV_UserFriction`, `SV_AirMove`, `SV_WaterMove`, `SV_LadderMove`,
+`SV_ClientThink`; `server/pr_cmds.c`, `SV_SetEntityButtons`, `SV_SetSSQCInputs`, `SV_RunFullQCMovement`,
+`PF_runclientphys`; `common/pmove.c`, `PM_PlayerMove`, `PM_SlideMove`, `PM_StepSlideMove`, `PM_Friction`,
+`PM_AirAccelerate`, `PM_CategorizePosition`, `PM_CheckJump`, `PM_NudgePosition`; `common/pr_bgcmd.c`, `PF_pushmove`.
 
 - **FTEBI-21.1** What fills a place is a set of bits, and more than one can be set. Solid is 1, lava 8, slime 16, water
   32, a ladder 0x4000, what stops only players 0x10000, what stops only monsters 0x20000, a body 0x2000000, a corpse
@@ -673,7 +677,8 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
   - In a program for QuakeWorld, or in a game for more than one player, the commands do.
   - In any other game the frames do.
 
-  Any other text is a number, and the frames move them when it is not 0.
+  Any other text is a number, and the frames move them when it is not 0. In a game for Quake or Hexen II the commands
+  move the players of a program with `SV_RunClientCommand` whatever the setting is, and whatever else it has.
 - **FTEBI-21.17** A frame moves each entity in order, by its `movetype` cut to a whole number:
 
   - 0 only thinks.
@@ -734,24 +739,105 @@ the first program that has the name, and -3 the last. FTEVM-24 says how there co
 - **FTEBI-21.65** An entity that the program's `newmis` names runs at once, for a frame of 0.05 seconds. `newmis` is
   then the world. The entity does not run again in that frame. With `sv_gameplayfix_multiplethinks` 0 it does not run at
   once.
-
 - **FTEBI-21.68** The program's `EndFrame` runs once everything has moved. `time` is then when the frame ends, and
   `self` and `other` are the world.
 
-### Where ours differs
+### A player that the frames move
+
+- **FTEBI-21.34** A player that is stuck goes back to its `oldorigin`. When it is stuck there too it goes to the first
+  free place near it, from low to high, up to the height of a step.
+- **FTEBI-21.35** A player on a ladder has the bit 2 of `pmove_flags`. It is on one when it stands in a ladder's
+  contents and has a wall within 24 units in front.
+- **FTEBI-21.36** A player that walks falls first, unless it is in water to its waist, on a ladder, or leaping out of
+  water.
+- **FTEBI-21.37** A player that walks into a wall goes up a step of `pm_stepheight`, and down to what is there. It does
+  so in the air only with `pm_airstep`. A player that looks at the wall it runs into is slowed, unless `sv_wallfriction`
+  is 0.
+- **FTEBI-21.38** Before it moves, a player has its velocity set by its last command: in water, on a ladder, or on the
+  ground. With `SV_PlayerPhysics`, the program does this itself.
+- **FTEBI-21.39** Friction on the ground is twice as strong for a player whose feet are over a drop.
+
+### A player that commands move
+
+- **FTEBI-21.40** In a game for Quake or Hexen II, a command lasts as long as it is since the client's last one, in
+  whole milliseconds. It lasts 250 at most. A command of a QuakeWorld client says itself how long it lasts. A command of
+  no time moves nobody, but its buttons and its impulse count.
+- **FTEBI-21.41** The command is in the program's `input_` globals: its length, angles, moves, buttons, impulse and
+  number.
+- **FTEBI-21.42** Bits 0 and 1 of the buttons are `button0` and `button2`. Bit 2 is `button1`, only for a program for
+  QuakeWorld and when `pr_allowbutton1` is on. Bits 2 to 18 are `button3` and the others after it, `buttonuse` bit 8 and
+  `buttonchat` bit 9 among them.
+- **FTEBI-21.43** A program with `SV_RunClientCommand` moves the player itself. That function runs after
+  `PlayerPreThink` and the player's think.
+- **FTEBI-21.44** Otherwise the engine moves the player between `PlayerPreThink` and `PlayerPostThink`. A command longer
+  than 50 milliseconds is done in halves, and its impulse in the first alone. The engine jumps itself, so what a
+  program for NetQuake adds for a jump is taken off again.
+- **FTEBI-21.45** When a client sends no command, its last one goes on in each frame, for as long as it is since a
+  command ran. Its impulse is not done again. FTE means this for a command more than 12 milliseconds old. But it also
+  compares that time with -10 as a number without a sign, so that any time passes.
+- **FTEBI-21.46** `runstandardplayerphysics` moves any entity as a player, by the command in the `input_` globals. It
+  does so in parts of 50 milliseconds at most. It reads no `pm_` setting itself. It has those that the last command of
+  any client read, or those of the level's start.
+- **FTEBI-21.47** A player's move has these parts, in order: it is brought out of what it is stuck in, it finds the
+  ground, it jumps, it is slowed, it goes, and it finds the ground again.
+- **FTEBI-21.48** A player that is stuck is moved an eighth of a unit about, then a quarter along each axis, then up to
+  the height of a step. When none is free it goes to the last place that was, for a program that is not for QuakeWorld.
+- **FTEBI-21.49** A `movetype` of 5 or 33 flies, and 8 goes through everything. One of 0 stands still. A player that
+  goes into a portal comes out at an eighth of a unit, and stays in front when it does not fit there.
+  With `sv_brokenmovetypes` a client moves as in QuakeWorld, whatever its `movetype` is: as a spectator, dead or alive.
+- **FTEBI-21.50** A player that runs into planes goes along them, and along the crease of two. With `pm_walljump` it
+  jumps off a wall that it meets at more than 200 while it holds jump, and with 2 it bounces off everything.
+  With `sv_pushplayers` it pushes another player that it runs into, by that much of how straight it goes at them.
+- **FTEBI-21.51** A player on the ground goes over a step when that takes it further. In the air it needs `pm_airstep`,
+  and is slowed by how far it rose. With `pm_stepdown` it stays on the ground down a step.
+- **FTEBI-21.52** Friction slows a player on the ground, in water, on a ladder and in flight, each by its own setting.
+  It is stronger at an edge, by `pm_edgefriction` or twice.
+- **FTEBI-21.53** A jump is 270 upwards, once for each press of the button unless `pm_autobunny` is on. In water it
+  swims up. On a ladder it climbs. At an edge, a player in water to its waist leaps out.
+- **FTEBI-21.54** In the air a player speeds up by 30 at most along the way it wishes. `pm_bunnyspeedcap` holds the
+  speed it gains to that many times its top speed.
+- **FTEBI-21.55** The ground is what faces up by 0.7 within a unit below the player. A `movetype` of 31 stands on what
+  is nearest below it, in front of it, or round the edge, whichever way that faces.
+- **FTEBI-21.56** The model of a player that stands on a wall stands on the wall too, and leans towards where the player
+  looks. Any other player that walks looks no further up and down than `minpitch` and `maxpitch`, which are -70 and 80
+  when they are not set.
+
+### Entering, and the level
 
 - **FTEBI-21.57** A client's entity starts empty, except for a program for NetQuake, which finds what it left there. The
   engine sets its name, colours, `gravity` 1, `maxspeed` and a `movetype` of 8.
 - **FTEBI-21.58** `ClientConnect` and then `PutClientInServer` run when a client enters. A program without
-  `PutClientInServer` gets a player of its own size with 100 health. A spectator starts at the first
-  `info_player_start` and runs `SpectatorConnect`. A game that is loaded runs `RestoreGame` in place of these.
+  `PutClientInServer` gets a player of its own size with 100 health. A spectator starts at the first `info_player_start`
+  and runs `SpectatorConnect`. A command of no time follows for a new player. None follows for a spectator, nor for a
+  player that `ClientReEnter` takes. A game that is loaded runs `RestoreGame` in place of all these.
+  Each of them is then told where to look.
+- **FTEBI-21.59** A server of a program for QuakeWorld runs as many frames as bring it up to its clock. Each is
+  `sv_maxtic` long at most, and there are `sv_limittics` of them at most. No frame is shorter than `sv_mintic`.
+- **FTEBI-21.60** A level reads these settings once, when it has settled, and keeps them: `sv_stopspeed`,
+  `sv_spectatormaxspeed`, `sv_accelerate`, `sv_wateraccelerate`, `sv_friction`, `sv_waterfriction` and
+  `pm_stepheight`. A change shows on the next level. Each command of a client reads the other `pm_` settings.
+- **FTEBI-21.61** With `sv_bigcoords` 0 a player moved by commands is put on a grid of eighths before each move. With 1
+  it is not, and 1 is what FTE has unless a game says otherwise. When the setting is empty, as FTE has it for Quake,
+  there is a grid, unless an entity starts further than 4096 from the middle of the map.
+
+### Where ours differs
+
+- **FTEBI-21.62** Ours differs from FTE in these ways:
+
+  - While a level's first two frames run, FTE has a step height of 0 on the first level and of the last level's on the
+    others. Ours has the setting's.
+  - A frame of a Quake or Hexen II program is as long as the host makes it. FTE's is never shorter than `sv_mintic` or
+    0.013.
+  - A Hexen II program reads `light_level`, the crouch button and the chosen item from our client's command. FTE's
+    client sends none of them.
+  - Ours keeps no count of how much time a client's commands ask for, which FTE does to stop cheats. It does not move
+    other players back to where a client saw them either.
 - **FTEBI-21.67** Ours differs from FTE in these ways when things move:
 
   - A push by 0 does not try what is stuck 1/8 further on. FTE divides by 0 there, and the entity's place is then no
     number.
   - When a pusher that turns has nudged one entity (FTEBI-21.32), FTE takes the place of that entity for the step of the
     ones after it. Ours goes on with the pusher's step.
-  - FTE reads `pm_stepheight` once for a level. Ours reads it at each step.
 
 ## FTEBI-22 Moves that a program asks for
 
@@ -1356,7 +1442,8 @@ FTE's server calls these functions by name when the program has them.
   a game for one player, and on a level that started with `sv_cheats` set. Any other time the client reads "Cheats are
   not allowed on this server". `setpos` takes a place, or a place and angles, and starts `noclip`. With any other number
   of words it prints where the player is. `give` with a word that is no item says "give: unknown item", where FTE's
-  reads the words as an expression of the program's.
+  reads the words as an expression of the program's. A player in QuakeWorld also has `6dof`, to fly and turn every way,
+  and `spiderpig`, to walk on walls.
 - **FTEBI-38.11** A client's `setinfo` sets a key of its info string, up to 128 keys and 8192 bytes. A key that starts
   with a star is refused. In NetQuake games `bottomcolor` also sets the `team` field, `model` sets `playermodel` and
   `skin` sets `playerskin`. `rate` is kept but limits nothing here, because no client of ours is behind a slow line.
@@ -1376,7 +1463,7 @@ FTE's server calls these functions by name when the program has them.
   - In NetQuake games, `kick` and `ban` do nothing.
 
 These commands of FTE's clients are not in our server: `efpslist`, `observe` in a NetQuake game, votes while `votelevel`
-is set, `6dof` and `spiderpig`, and the ones for voices, for more players on one connection, and for the files of
+is set, and the ones for voices, for more players on one connection, and for the files of
 recorded games. A program is still asked about each of them.
 
 ## FTEBI-39 Commands that a program gives

@@ -352,8 +352,12 @@ pub fn ours(vector: &Vector, bsp: &[u8], work: &Path) -> Result<Vec<String>, Box
     folders.set_out(vector)?;
     let files = folders.files();
     let mut settings = FteStart::new(&files, &[]).settings();
-    // The manifest's `set com_parseutf8 0` for Quake is for the host's console, which is not here.
-    let set = [("com_parseutf8", "0"), ("developer", "1")];
+    // The manifest's commands for Quake are for the host's console, which is not here.
+    let set = [
+        ("com_parseutf8", "0"),
+        ("sv_bigcoords", ""),
+        ("developer", "1"),
+    ];
     settings.extend(set.map(|(name, text)| (name.to_owned(), text.to_owned())));
     let bsp = Bsp::read(bsp, BspLoader::default())?;
     let profile = GameProfile::new(Game::Quake, Engine::Fteqw)?;
@@ -557,6 +561,7 @@ mod tests {
             names,
             [
                 "addons",
+                "bots",
                 "checking",
                 "commands",
                 "digests",
@@ -569,6 +574,7 @@ mod tests {
                 "moves",
                 "numbers",
                 "physics",
+                "player",
                 "programs",
                 "server",
                 "settings",
@@ -799,13 +805,13 @@ mod tests {
     // spec FTEBI-21.1: the bits of what fills a place
     // spec FTEBI-21.2: the hull of a box, and how far before a wall it stops
     // spec FTEBI-21.3: a move through water, and out of it
-    // spec FTEBI-21.4: a brush model that is turned
+    // spec FTEBI-21.4, PRULE-2.23: a brush model that is turned
     // spec FTEBI-21.6: where a linked entity's box is
-    // spec FTEBI-21.7: the triggers that a mover is in, the last linked first
+    // spec FTEBI-21.7, PRULE-2.25: the triggers that a mover is in, the last linked first
     // spec FTEBI-21.8: a brush model that is water, and a corpse
     // spec FTEBI-21.9: the contents that stop a mover
-    // spec FTEBI-21.10: what does not stop a move, and its kinds
-    // spec FTEBI-21.11: the nearest of two
+    // spec FTEBI-21.10, PRULE-2.20: what does not stop a move, and its kinds
+    // spec FTEBI-21.11, PRULE-2.21: the nearest of two
     // spec FTEBI-21.12: holes in a wall
     // spec FTEBI-21.13: triggers, everything, a chain, and one entity alone
     // spec FTEBI-21.14: the contents of brush models
@@ -834,7 +840,7 @@ mod tests {
     // spec FTEBI-21.30: a door that stops at its think, and one that its think moves
     // spec FTEBI-21.31: a push that takes an entity along, and one that is blocked
     // spec FTEBI-21.32: a push that turns what is on the pusher
-    // spec FTEBI-21.33: what does not stop a pusher
+    // spec FTEBI-21.33, PRULE-2.8: what does not stop a pusher
     // spec FTEBI-21.64: `pushmove`
     // spec FTEBI-21.65: `newmis`, and the setting that stops it
     // spec PRULE-2.4: gravity along x, by half
@@ -850,6 +856,30 @@ mod tests {
     #[test]
     fn things_move_as_ftes_do() {
         prints_what_ftes_printed("physics");
+    }
+
+    // spec FTEBI-21.34: a stuck bot goes back, or up to the nearest place that is free
+    // spec FTEBI-21.35, PRULE-2.14: a ladder with a wall behind it, and the water of the map
+    // spec FTEBI-21.36: what falls, and what does not in water, on a ladder and out of water
+    // spec FTEBI-21.37, PRULE-2.13: stairs, in the air too by a setting, and a wall that it looks at
+    // spec FTEBI-21.38: the velocity that the frame gives it, its punch and its lean
+    // spec FTEBI-21.39: friction at an edge
+    #[test]
+    fn the_frames_move_a_bot_as_ftes_do() {
+        prints_what_ftes_printed("bots");
+    }
+
+    // spec FTEBI-21.46: `runstandardplayerphysics`, with the settings of a client's last command
+    // spec FTEBI-21.48: stuck in a block, and beside it
+    // spec FTEBI-21.49: flying, passing through walls and standing still
+    // spec FTEBI-21.50, FTEBI-21.51: walls, corners and stairs, with each setting for them
+    // spec FTEBI-21.52, FTEBI-21.54: friction by its settings, and turning in the air
+    // spec FTEBI-21.53: jumps, held and again, and out of water and down a ladder
+    // spec FTEBI-21.55: standing on a wall
+    // spec PRULE-2.26, PRULE-2.27: the move and its settings
+    #[test]
+    fn a_player_moves_as_ftes_does() {
+        prints_what_ftes_printed("player");
     }
 
     // spec FTEBI-22.1: the steps trace as a program's `tracebox` does

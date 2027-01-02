@@ -51,6 +51,7 @@ impl ServerCall<'_, '_, '_> {
         self.set_float(n, "movetype", MoveType::Noclip.to_float());
         self.set_float(n, "frags", 0.0);
         self.give_team(id);
+        self.forget_commands(id);
     }
 
     /// The field that `teamfield` has named holds `client->team`, which follows the client's team
@@ -70,9 +71,14 @@ impl ServerCall<'_, '_, '_> {
             .set_field(entity, field, Slot::from_i32(value));
     }
 
-    /// `SV_Begin_Core`: a client enters the game, with the parms it came with in the program's
-    /// globals (FTEBI-21.58).
+    /// `SV_Begin_Core`: a client enters the game, and is told where it looks (FTEBI-21.58).
     pub(crate) fn bring_in_fte_client(&mut self, id: ClientId) -> Result<(), RunError> {
+        self.enter_game(id)?;
+        self.start_view(id)
+    }
+
+    /// The program lets a client in, with the parms it came with in its globals.
+    fn enter_game(&mut self, id: ClientId) -> Result<(), RunError> {
         let n = id.edict();
         let Some(slot) = self.server.clients.get(id) else {
             return Ok(());
@@ -148,7 +154,7 @@ impl ServerCall<'_, '_, '_> {
         }
         let origin = self.vector(n, "origin");
         self.set_vector(n, "oldorigin", origin);
-        Ok(())
+        self.command_at_rest(id)
     }
 
     /// The player that left the last level comes back with its fields, and `reenter` runs with the
@@ -180,7 +186,7 @@ impl ServerCall<'_, '_, '_> {
         function: i32,
         parameter: f32,
     ) -> Result<(), RunError> {
-        self.set_time(self.clock());
+        self.set_time(self.physics_time());
         let value = self.value_of(id.edict());
         self.set_global("self", Slot::from_i32(value));
         self.vm
@@ -191,12 +197,12 @@ impl ServerCall<'_, '_, '_> {
     /// `RestoreGame`, which tells a program that a saved game has been loaded (FTEBI-21.58).
     pub(crate) fn restore_fte_client(&mut self, id: ClientId) -> Result<(), RunError> {
         let restore = self.function_named(b"RestoreGame");
-        if restore == 0 {
-            return Ok(());
+        if restore != 0 {
+            self.set_time(self.physics_time());
+            let value = self.value_of(id.edict());
+            self.set_global("self", Slot::from_i32(value));
+            self.run(restore)?;
         }
-        self.set_time(self.clock());
-        let value = self.value_of(id.edict());
-        self.set_global("self", Slot::from_i32(value));
-        self.run(restore)
+        self.start_view(id)
     }
 }

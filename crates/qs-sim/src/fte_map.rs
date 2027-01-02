@@ -318,6 +318,13 @@ impl ServerCall<'_, '_, '_> {
         float_to_int(cvars.value(name).unwrap_or(0.0)) != 0
     }
 
+    /// The number of the setting `name`, or nothing when it is empty.
+    pub(crate) fn number_when_set(&self, name: &str) -> Option<f32> {
+        let cvars = &self.server.builtins.engine().cvars;
+        let is_set = cvars.text(name).is_some_and(|text| !text.is_empty());
+        cvars.value(name).filter(|_| is_set)
+    }
+
     /// The faces of the model of the entity that is the first parameter.
     fn surfaces(&self) -> Result<Option<&Surfaces>, RunError> {
         let entity = self.vm.parm_edict(PARM0)?;

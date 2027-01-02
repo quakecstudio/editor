@@ -12,51 +12,76 @@ use qs_bsp::ClipNode;
 use qs_units::{Bounds, Vec3};
 
 use super::{
-    BUTTON_JUMP, CONTENTS_SLIME, Life, MoveCmd, MoveVars, PhysEnt, PlayerMove, PmoveGlobals, Shape,
-    clip_velocity,
+    BUTTON_JUMP, Fit, Kind, MoveCmd, MoveRules, MoveSettings, MoveVars, PhysEnt, PhysEnts,
+    PlayerMove, PmoveGlobals, PointContents, Shape, Surroundings, Wish, clip_velocity,
 };
-use crate::clients::Role;
-use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision};
+use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, HULL1};
 use crate::fixtures::{MapSpec, bsp, node, plane};
+use crate::pmove::{EdgeLook, WallJump};
+
+mod fteqw;
 
 /// QuakeWorld's default movement settings (`sv_phys.c`), with the client's gravity scale 1.
-const VARS: MoveVars = MoveVars {
-    gravity: 800.0,
-    stopspeed: 100.0,
-    maxspeed: 320.0,
-    spectatormaxspeed: 500.0,
-    accelerate: 10.0,
-    airaccelerate: 0.7,
-    wateraccelerate: 10.0,
-    friction: 4.0,
-    waterfriction: 4.0,
-    entgravity: 1.0,
-};
+fn vars() -> MoveVars {
+    MoveVars {
+        gravity: 800.0,
+        stopspeed: 100.0,
+        maxspeed: 320.0,
+        spectatormaxspeed: 500.0,
+        accelerate: 10.0,
+        airaccelerate: 0.7,
+        wateraccelerate: 10.0,
+        friction: 4.0,
+        waterfriction: 4.0,
+        entgravity: 1.0,
+        rules: MoveRules::QuakeWorld,
+        settings: MoveSettings::default(),
+    }
+}
 
 /// Where a player stands on the default map's floor: its hull 1 floor is at z = 24.
 const STANDING: Vec3 = Vec3::new(0.0, 0.0, 24.0);
 
+const CONTENTS_SLIME: i32 = -4;
 const CONTENTS_LAVA: i32 = -5;
+
+/// No wish to go anywhere.
+const NO_WISH: Wish = Wish {
+    way: Vec3::ZERO,
+    speed: 0.0,
+};
+
+/// The wish to go along x.
+fn ahead(speed: f32) -> Wish {
+    Wish {
+        way: Vec3::new(1.0, 0.0, 0.0),
+        speed,
+    }
+}
+
+/// The places among the physents of what the move touched.
+fn touched(pm: &PlayerMove<PhysEnts<'_>>) -> Vec<usize> {
+    pm.touches.iter().map(|touch| touch.physent).collect()
+}
 
 /// A move through the map `spec` with QuakeWorld's settings, off the ground and out of water,
 /// set up by `setup`, then `run` on it; what `run` returns.
 fn with_move<T>(
     spec: &MapSpec,
-    setup: impl FnOnce(&mut PlayerMove<'_>),
-    run: impl FnOnce(&mut PlayerMove<'_>) -> T,
+    setup: impl FnOnce(&mut PlayerMove<PhysEnts<'_>>),
+    run: impl FnOnce(&mut PlayerMove<PhysEnts<'_>>) -> T,
 ) -> T {
     let collision = Collision::new(&bsp(spec));
     let world = *collision.model(1.0).unwrap();
     let mut pm = PlayerMove::new(
-        &collision,
-        world,
+        PhysEnts::new(&collision, world),
         &PmoveGlobals {
             onground: None,
             watertype: CONTENTS_EMPTY,
             ..PmoveGlobals::default()
         },
     );
-    pm.vars = VARS;
+    pm.vars = vars();
     setup(&mut pm);
     run(&mut pm)
 }
@@ -170,7 +195,7 @@ fn a_spectator_keeps_its_angles() {
     let (origin, angles) = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.role = Role::Spectator;
+            pm.kind = Kind::OldSpectator;
             pm.origin = Vec3::new(0.0, 0.0, -100.0);
             pm.cmd = MoveCmd {
                 msec: 100,
@@ -195,7 +220,7 @@ fn a_trace_keeps_the_nearest_physent() {
     let trace = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.physents.push(box_ent(
+            pm.around.list.push(box_ent(
                 Vec3::new(64.0, 0.0, 24.0),
                 Vec3::splat(-8.0),
                 Vec3::splat(8.0),
@@ -203,7 +228,8 @@ fn a_trace_keeps_the_nearest_physent() {
             ));
         },
         |pm| {
-            pm.player_trace(STANDING, Vec3::new(100.0, 0.0, 24.0))
+            pm.around
+                .player_trace(STANDING, Vec3::new(100.0, 0.0, 24.0))
                 .unwrap()
         },
     );
@@ -222,7 +248,8 @@ fn a_trace_keeps_the_nearest_physent() {
         &MapSpec::default(),
         |_| {},
         |pm| {
-            pm.player_trace(STANDING, Vec3::new(100.0, 0.0, 24.0))
+            pm.around
+                .player_trace(STANDING, Vec3::new(100.0, 0.0, 24.0))
                 .unwrap()
         },
     );
@@ -239,7 +266,8 @@ fn a_trace_from_solid_goes_nowhere() {
         &MapSpec::default(),
         |_| {},
         |pm| {
-            pm.player_trace(Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 0.0, 12.0))
+            pm.around
+                .player_trace(Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 0.0, 12.0))
                 .unwrap()
         },
     );
@@ -254,14 +282,14 @@ fn the_player_fits_outside_every_physent() {
         with_move(
             &MapSpec::default(),
             |pm| {
-                pm.physents.push(box_ent(
+                pm.around.list.push(box_ent(
                     Vec3::new(64.0, 0.0, 24.0),
                     Vec3::splat(-8.0),
                     Vec3::splat(8.0),
                     7,
                 ));
             },
-            |pm| pm.test_player_position(at).unwrap(),
+            |pm| pm.around.fit(at, HULL1).unwrap() == Fit::Free,
         )
     };
     assert!(fits(STANDING));
@@ -279,9 +307,18 @@ fn point_contents_read_hull_0_and_keep_currents() {
         |_| {},
         |pm| {
             (
-                pm.point_contents(Vec3::new(0.0, 0.0, 1.0)).unwrap(),
-                pm.point_contents(Vec3::new(0.0, 0.0, 41.0)).unwrap(),
-                pm.point_contents(Vec3::new(0.0, 0.0, -1.0)).unwrap(),
+                pm.around
+                    .point_contents(Vec3::new(0.0, 0.0, 1.0))
+                    .unwrap()
+                    .contents,
+                pm.around
+                    .point_contents(Vec3::new(0.0, 0.0, 41.0))
+                    .unwrap()
+                    .contents,
+                pm.around
+                    .point_contents(Vec3::new(0.0, 0.0, -1.0))
+                    .unwrap()
+                    .contents,
             )
         },
     );
@@ -302,7 +339,8 @@ fn a_bad_node_names_the_player_move() {
         &trace_spec,
         |_| {},
         |pm| {
-            pm.player_trace(Vec3::new(0.0, 0.0, 30.0), Vec3::new(0.0, 0.0, 40.0))
+            pm.around
+                .player_trace(Vec3::new(0.0, 0.0, 30.0), Vec3::new(0.0, 0.0, 40.0))
                 .unwrap_err()
         },
     );
@@ -314,7 +352,11 @@ fn a_bad_node_names_the_player_move() {
     let error = with_move(
         &point_spec,
         |_| {},
-        |pm| pm.point_contents(Vec3::new(0.0, 0.0, 1.0)).unwrap_err(),
+        |pm| {
+            pm.around
+                .point_contents(Vec3::new(0.0, 0.0, 1.0))
+                .unwrap_err()
+        },
     );
     assert_eq!(error.to_string(), "PM_HullPointContents: bad node number");
 }
@@ -356,8 +398,8 @@ fn a_fly_move_slides_along_the_floor() {
             pm.frametime = 0.1;
         },
         |pm| {
-            pm.fly_move().unwrap();
-            (pm.origin, pm.velocity, pm.touches.clone())
+            pm.slide().unwrap();
+            (pm.origin, pm.velocity, touched(pm))
         },
     );
     assert_eq!(velocity, Vec3::new(100.0, 0.0, 0.0));
@@ -379,7 +421,7 @@ fn a_fly_move_from_solid_stops_dead() {
             pm.frametime = 0.1;
         },
         |pm| {
-            pm.fly_move().unwrap();
+            pm.slide().unwrap();
             (pm.origin, pm.velocity)
         },
     );
@@ -398,7 +440,7 @@ fn a_water_jump_keeps_its_velocity() {
             pm.frametime = 0.1;
         },
         |pm| {
-            pm.fly_move().unwrap();
+            pm.slide().unwrap();
             pm.velocity
         },
     );
@@ -409,11 +451,11 @@ fn a_water_jump_keeps_its_velocity() {
 #[test]
 fn clipping_zeroes_small_components() {
     assert_eq!(
-        clip_velocity(Vec3::new(1.0, 0.05, -5.0), Vec3::new(0.0, 0.0, 1.0)),
+        clip_velocity(Vec3::new(1.0, 0.05, -5.0), Vec3::new(0.0, 0.0, 1.0), 1.0),
         Vec3::new(1.0, 0.0, 0.0)
     );
     assert_eq!(
-        clip_velocity(Vec3::new(1.0, -0.1, -5.0), Vec3::new(0.0, 0.0, 1.0)),
+        clip_velocity(Vec3::new(1.0, -0.1, -5.0), Vec3::new(0.0, 0.0, 1.0), 1.0),
         Vec3::new(1.0, -0.1, 0.0)
     );
 }
@@ -430,7 +472,7 @@ fn a_clear_ground_move_goes_straight() {
                 pm.frametime = 0.1;
             },
             |pm| {
-                pm.ground_move().unwrap();
+                pm.run(NO_WISH, 0.0).unwrap();
                 (pm.origin, pm.velocity)
             },
         )
@@ -451,7 +493,8 @@ fn a_ground_move_steps_up_a_stair() {
             pm.origin = STANDING;
             pm.velocity = Vec3::new(320.0, 0.0, 0.0);
             pm.frametime = 0.1;
-            pm.physents.push(box_ent(
+            pm.onground = Some(0);
+            pm.around.list.push(box_ent(
                 Vec3::new(100.0, 0.0, 0.0),
                 Vec3::new(-60.0, -60.0, 0.0),
                 Vec3::new(60.0, 60.0, 10.0),
@@ -459,7 +502,7 @@ fn a_ground_move_steps_up_a_stair() {
             ));
         },
         |pm| {
-            pm.ground_move().unwrap();
+            pm.run(NO_WISH, 0.0).unwrap();
             (pm.origin, pm.velocity)
         },
     );
@@ -479,7 +522,8 @@ fn a_ground_move_stops_at_a_wall() {
             pm.origin = STANDING;
             pm.velocity = Vec3::new(320.0, 0.0, 0.0);
             pm.frametime = 0.1;
-            pm.physents.push(box_ent(
+            pm.onground = Some(0);
+            pm.around.list.push(box_ent(
                 Vec3::new(100.0, 0.0, 0.0),
                 Vec3::new(-60.0, -60.0, 0.0),
                 Vec3::new(60.0, 60.0, 100.0),
@@ -487,7 +531,7 @@ fn a_ground_move_stops_at_a_wall() {
             ));
         },
         |pm| {
-            pm.ground_move().unwrap();
+            pm.run(NO_WISH, 0.0).unwrap();
             pm.origin
         },
     );
@@ -510,7 +554,7 @@ fn the_ground_is_a_unit_below() {
             },
             |pm| {
                 pm.categorize_position().unwrap();
-                (pm.onground, pm.waterjumptime, pm.touches.clone())
+                (pm.onground, pm.waterjumptime, touched(pm))
             },
         )
     };
@@ -526,7 +570,7 @@ fn ground_on_an_entity_is_touched() {
         &MapSpec::default(),
         |pm| {
             pm.origin = Vec3::new(0.0, 0.0, 74.0);
-            pm.physents.push(box_ent(
+            pm.around.list.push(box_ent(
                 Vec3::ZERO,
                 Vec3::new(-32.0, -32.0, 0.0),
                 Vec3::new(32.0, 32.0, 50.0),
@@ -535,7 +579,7 @@ fn ground_on_an_entity_is_touched() {
         },
         |pm| {
             pm.categorize_position().unwrap();
-            (pm.onground, pm.touches.clone())
+            (pm.onground, touched(pm))
         },
     );
     assert_eq!(ground, (Some(1), vec![1]));
@@ -563,27 +607,207 @@ fn the_water_level_is_measured_at_three_heights() {
 // spec QW-10.7: a jump from the ground once a press; the dead and the airborne do not jump
 #[test]
 fn a_jump_is_once_a_press() {
-    let jump = |onground, oldbuttons, life| {
+    let jump = |onground, oldbuttons, kind| {
         with_move(
             &MapSpec::default(),
             |pm| {
                 pm.onground = onground;
                 pm.oldbuttons = oldbuttons;
-                pm.life = life;
+                pm.kind = kind;
             },
             |pm| {
-                pm.jump_button();
+                pm.cmd.buttons = BUTTON_JUMP;
+                pm.check_jump();
                 (pm.velocity.z(), pm.oldbuttons, pm.onground)
             },
         )
     };
-    assert_eq!(jump(Some(0), 0, Life::Alive), (270.0, BUTTON_JUMP, None));
+    assert_eq!(jump(Some(0), 0, Kind::Normal), (270.0, BUTTON_JUMP, None));
     assert_eq!(
-        jump(Some(0), BUTTON_JUMP, Life::Alive),
+        jump(Some(0), BUTTON_JUMP, Kind::Normal),
         (0.0, BUTTON_JUMP, Some(0))
     );
-    assert_eq!(jump(None, 0, Life::Alive), (0.0, 0, None));
-    assert_eq!(jump(Some(0), 0, Life::Dead), (0.0, BUTTON_JUMP, Some(0)));
+    assert_eq!(jump(None, 0, Kind::Normal), (0.0, 0, None));
+    assert_eq!(jump(Some(0), 0, Kind::Dead), (0.0, BUTTON_JUMP, Some(0)));
+}
+
+// spec PRULE-2.27: `pm_ktjump` gives a player that falls a share of the speed of a jump
+#[test]
+fn a_falling_player_jumps_as_high_by_a_setting() {
+    let jump = |kt_jump, falls: f32| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.vars.rules = MoveRules::Fteqw;
+                pm.vars.settings.kt_jump = kt_jump;
+                // The ground does not take the speed into it away.
+                pm.vars.settings.keeps_ground = true;
+                pm.onground = Some(0);
+                pm.velocity = Vec3::new(0.0, 0.0, falls);
+            },
+            |pm| {
+                pm.cmd.buttons = BUTTON_JUMP;
+                pm.check_jump();
+                pm.velocity.z()
+            },
+        )
+    };
+    assert_eq!(jump(0.0, -100.0), 170.0);
+    assert_eq!(jump(0.5, -100.0), 220.0);
+    assert_eq!(jump(1.0, -100.0), 270.0);
+    assert_eq!(
+        jump(1.0, 30.0),
+        300.0,
+        "a player that rises keeps its speed"
+    );
+}
+
+// spec PRULE-2.27: with `pm_slidyslopes` a player that stands on a slope slides down it
+#[test]
+fn a_player_slides_down_a_slope_by_a_setting() {
+    let goes = |slidy_slopes| {
+        let mut slope = MapSpec::default();
+        slope.planes[1] = plane([0.6, 0.0, 0.8], STANDING.z() * 0.8, 3);
+        with_move(
+            &slope,
+            |pm| {
+                pm.vars.rules = MoveRules::Fteqw;
+                pm.vars.settings.slide_fix = true;
+                pm.vars.settings.slidy_slopes = slidy_slopes;
+                pm.origin = STANDING.with_z(STANDING.z() + 0.1);
+                pm.cmd.msec = 50;
+            },
+            |pm| {
+                pm.player_move().unwrap();
+                assert!(!pm.on_ladder, "no map of Quake's has a ladder");
+                pm.origin.x()
+            },
+        )
+    };
+    assert_eq!(goes(false), 0.0);
+    assert!(goes(true) > 0.1, "{}", goes(true));
+}
+
+// spec PRULE-2.27: which setting is which, and what each is when it is empty
+#[test]
+fn each_setting_is_read_by_its_name() {
+    let only = |name: &'static str, value: f32| {
+        let read = move |asked: &str| (asked == name).then_some(value);
+        (
+            MoveSettings::of_level(read),
+            MoveSettings::default().with(read),
+        )
+    };
+    let usual = MoveSettings::default();
+    assert_eq!(only("pm_other", 1.0), (usual, usual));
+    // The level has these, and each command reads them again.
+    for (name, wanted) in [
+        (
+            "pm_watersinkspeed",
+            MoveSettings {
+                sink_speed: 7.0,
+                ..usual
+            },
+        ),
+        (
+            "pm_flyfriction",
+            MoveSettings {
+                fly_friction: 7.0,
+                ..usual
+            },
+        ),
+        (
+            "pm_edgefriction",
+            MoveSettings {
+                edge_friction: 7.0,
+                edge_look: EdgeLook::Line,
+                ..usual
+            },
+        ),
+    ] {
+        assert_eq!(only(name, 7.0), (wanted, wanted), "{name}");
+    }
+    let steps = MoveSettings {
+        step_height: 7.0,
+        ..usual
+    };
+    assert_eq!(only("pm_stepheight", 7.5), (steps, usual));
+    // The level has none of these.
+    for (name, wanted) in [
+        (
+            "pm_bunnyspeedcap",
+            MoveSettings {
+                bunny_speed_cap: 3.0,
+                ..usual
+            },
+        ),
+        (
+            "pm_ktjump",
+            MoveSettings {
+                kt_jump: 1.0,
+                ..usual
+            },
+        ),
+        (
+            "pm_walljump",
+            MoveSettings {
+                wall_jump: WallJump::Jumps,
+                ..usual
+            },
+        ),
+        (
+            "pm_slidefix",
+            MoveSettings {
+                slide_fix: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_airstep",
+            MoveSettings {
+                air_step: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_pground",
+            MoveSettings {
+                keeps_ground: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_stepdown",
+            MoveSettings {
+                step_down: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_slidyslopes",
+            MoveSettings {
+                slidy_slopes: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_bunnyfriction",
+            MoveSettings {
+                bunny_friction: true,
+                ..usual
+            },
+        ),
+        (
+            "pm_autobunny",
+            MoveSettings {
+                auto_bunny: true,
+                ..usual
+            },
+        ),
+    ] {
+        assert_eq!(only(name, 3.0), (usual, wanted), "{name}");
+    }
+    assert_eq!(only("pm_ktjump", 0.25).1.kt_jump, 0.25);
 }
 
 // spec QW-10.7: in deep liquid the button swims up, by the liquid
@@ -595,10 +819,11 @@ fn the_jump_button_swims_up() {
             |pm| {
                 pm.onground = Some(0);
                 pm.waterlevel = 2;
-                pm.watertype = watertype;
+                pm.swim_up = PointContents::swim_up(watertype);
             },
             |pm| {
-                pm.jump_button();
+                pm.cmd.buttons = BUTTON_JUMP;
+                pm.check_jump();
                 (pm.velocity.z(), pm.onground)
             },
         )
@@ -620,7 +845,8 @@ fn the_jump_button_counts_a_water_jump_down() {
                 pm.frametime = 0.1;
             },
             |pm| {
-                pm.jump_button();
+                pm.cmd.buttons = BUTTON_JUMP;
+                pm.check_jump();
                 (pm.waterjumptime, pm.velocity.z())
             },
         )
@@ -651,26 +877,26 @@ fn no_button_releases_the_jump() {
 // and nothing for the dead or in a water jump
 #[test]
 fn acceleration_reaches_the_wished_speed() {
-    let accelerate = |speed, life, waterjumptime| {
+    let accelerate = |speed, kind, waterjumptime| {
         with_move(
             &MapSpec::default(),
             |pm| {
                 pm.velocity = Vec3::new(speed, 0.0, 0.0);
-                pm.life = life;
+                pm.kind = kind;
                 pm.waterjumptime = waterjumptime;
                 pm.frametime = 0.01;
             },
             |pm| {
-                pm.accelerate(Vec3::new(1.0, 0.0, 0.0), 320.0, 10.0);
+                pm.accelerate(ahead(320.0), 10.0);
                 pm.velocity.x()
             },
         )
     };
-    assert!(close(accelerate(0.0, Life::Alive, 0.0), 32.0));
-    assert_eq!(accelerate(300.0, Life::Alive, 0.0), 320.0);
-    assert_eq!(accelerate(400.0, Life::Alive, 0.0), 400.0);
-    assert_eq!(accelerate(0.0, Life::Dead, 0.0), 0.0);
-    assert_eq!(accelerate(0.0, Life::Alive, 1.0), 0.0);
+    assert!(close(accelerate(0.0, Kind::Normal, 0.0), 32.0));
+    assert_eq!(accelerate(300.0, Kind::Normal, 0.0), 320.0);
+    assert_eq!(accelerate(400.0, Kind::Normal, 0.0), 400.0);
+    assert_eq!(accelerate(0.0, Kind::Dead, 0.0), 0.0);
+    assert_eq!(accelerate(0.0, Kind::Normal, 1.0), 0.0);
 }
 
 // spec QW-10.8: air acceleration aims at 30 but adds by the whole wished speed
@@ -684,7 +910,7 @@ fn air_acceleration_aims_at_30() {
                 pm.frametime = 0.001;
             },
             |pm| {
-                pm.air_accelerate(Vec3::new(1.0, 0.0, 0.0), wishspeed, 10.0);
+                pm.air_accelerate(ahead(wishspeed));
                 pm.velocity.x()
             },
         )
@@ -888,6 +1114,9 @@ fn a_water_jump_climbs_a_ledge() {
     assert_eq!(jump(&water_to(40.0), 0.0, 0.0), (Vec3::ZERO, 0.0, 0));
     // a wall with no air above it
     assert_eq!(jump(&water_to(100.0), 0.0, 0.0), (Vec3::ZERO, 0.0, 0));
+    let mut higher = ledge();
+    higher.planes[2].dist = 60.0;
+    assert_eq!(jump(&higher, 0.0, 0.0), (Vec3::ZERO, 0.0, 0));
 }
 
 // spec QW-10.12: a spectator's friction is half again the ground's, and with nothing to add it
@@ -897,7 +1126,7 @@ fn a_spectator_coasts_to_a_stop_in_place() {
     let (origin, velocity) = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.role = Role::Spectator;
+            pm.kind = Kind::OldSpectator;
             pm.velocity = Vec3::new(1000.0, 0.0, 0.0);
             pm.cmd.msec = 100;
         },
@@ -910,6 +1139,74 @@ fn a_spectator_coasts_to_a_stop_in_place() {
     assert!(close(velocity.x(), 400.0), "{velocity:?}");
 }
 
+// spec QW-10.12: friction takes no more than the speed that a spectator has
+#[test]
+fn a_slow_spectator_stops() {
+    let velocity = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.kind = Kind::OldSpectator;
+            pm.velocity = Vec3::new(10.0, 0.0, 0.0);
+            pm.cmd.msec = 100;
+        },
+        |pm| {
+            pm.player_move().unwrap();
+            pm.velocity
+        },
+    );
+    assert_eq!(velocity, Vec3::ZERO);
+}
+
+// spec QW-10.6: what is too steep to stand on is no ground
+#[test]
+fn a_steep_slope_is_no_ground() {
+    let mut spec = MapSpec::default();
+    spec.planes[1] = plane([-0.8, 0.0, 0.6], 0.0, 3);
+    let onground = with_move(
+        &spec,
+        |pm| pm.origin = Vec3::new(0.0, 0.0, 0.5),
+        |pm| {
+            pm.categorize_position().unwrap();
+            pm.onground
+        },
+    );
+    assert_eq!(onground, None);
+}
+
+// spec FTEBI-21.55: a wall right in front of a player is no ladder where the map has none
+#[test]
+fn a_wall_is_no_ladder() {
+    let mut spec = MapSpec::default();
+    spec.planes[1] = plane([-1.0, 0.0, 0.0], -1.0, 3);
+    let on_ladder = with_move(
+        &spec,
+        |pm| {
+            pm.origin = Vec3::ZERO;
+            pm.forward = Vec3::new(1.0, 0.0, 0.0);
+        },
+        |pm| {
+            pm.categorize_position().unwrap();
+            pm.on_ladder
+        },
+    );
+    assert!(!on_ladder);
+}
+
+// spec QW-10.4: a wall that is met twice is one that the player goes along
+#[test]
+fn a_wall_met_twice_is_gone_along() {
+    let wall = Vec3::new(-1.0, 0.0, 0.0);
+    let velocity = with_move(
+        &MapSpec::default(),
+        |_| {},
+        |pm| {
+            pm.slide_along(&[wall, wall], Vec3::new(100.0, 50.0, 0.0));
+            pm.velocity
+        },
+    );
+    assert_eq!(velocity, Vec3::new(0.0, 50.0, 0.0));
+}
+
 // spec QW-10.12: a spectator flies along its view and the up move, cut to
 // spectatormaxspeed
 #[test]
@@ -917,7 +1214,7 @@ fn a_spectator_flies_up_to_its_top_speed() {
     let velocity = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.role = Role::Spectator;
+            pm.kind = Kind::OldSpectator;
             pm.cmd = MoveCmd {
                 msec: 100,
                 moves: [508, 0, 508],
@@ -954,9 +1251,9 @@ fn a_spectator_keeps_the_last_moves_ground_and_water() {
         watertype: CONTENTS_SLIME,
         ..start
     };
-    let mut pm = PlayerMove::new(&collision, world, &left);
-    pm.vars = VARS;
-    pm.role = Role::Spectator;
+    let mut pm = PlayerMove::new(PhysEnts::new(&collision, world), &left);
+    pm.vars = vars();
+    pm.kind = Kind::OldSpectator;
     pm.cmd.msec = 13;
     pm.cmd.moves = [200, 0, 0];
     pm.player_move().unwrap();
@@ -966,8 +1263,8 @@ fn a_spectator_keeps_the_last_moves_ground_and_water() {
         (after.onground, after.waterlevel, after.watertype),
         (Some(3), 2, CONTENTS_SLIME)
     );
-    let mut pm = PlayerMove::new(&collision, world, &left);
-    pm.vars = VARS;
+    let mut pm = PlayerMove::new(PhysEnts::new(&collision, world), &left);
+    pm.vars = vars();
     pm.origin = STANDING;
     pm.player_move().unwrap();
     let after = left.after(&pm);
@@ -986,9 +1283,9 @@ fn the_ground_is_read_from_the_place_onground_names() {
     let world = *collision.model(1.0).unwrap();
     let start = PmoveGlobals::default();
     assert_eq!(start.ground(), Some(0));
-    let mut pm = PlayerMove::new(&collision, world, &start);
+    let mut pm = PlayerMove::new(PhysEnts::new(&collision, world), &start);
     for info in [5, 9] {
-        pm.physents.push(PhysEnt {
+        pm.around.list.push(PhysEnt {
             origin: Vec3::ZERO,
             shape: Shape::Box(Bounds::new(Vec3::splat(-1.0), Vec3::splat(1.0))),
             info,
@@ -997,9 +1294,9 @@ fn the_ground_is_read_from_the_place_onground_names() {
     pm.onground = Some(2);
     let earlier = start.after(&pm);
     assert_eq!(earlier.ground(), Some(9));
-    let mut pm = PlayerMove::new(&collision, world, &earlier);
-    pm.role = Role::Spectator;
-    pm.physents.push(PhysEnt {
+    let mut pm = PlayerMove::new(PhysEnts::new(&collision, world), &earlier);
+    pm.kind = Kind::OldSpectator;
+    pm.around.list.push(PhysEnt {
         origin: Vec3::ZERO,
         shape: Shape::Brush(world),
         info: 7,

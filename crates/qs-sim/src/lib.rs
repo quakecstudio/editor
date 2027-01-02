@@ -28,6 +28,7 @@ mod pmove;
 pub mod protocol;
 pub mod quakeworld_client;
 pub mod rerelease;
+mod run_cmd;
 pub mod scenario;
 mod server;
 mod settings;

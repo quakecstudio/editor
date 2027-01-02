@@ -316,6 +316,9 @@ impl World {
             Game::Quake | Game::QuakeWorld => false,
         };
         if restored {
+            if is_ftes {
+                call.start_view(id).map_err(WorldError::Frame)?;
+            }
             return call.spawn_message(id).map_err(WorldError::Frame);
         }
         if is_ftes {

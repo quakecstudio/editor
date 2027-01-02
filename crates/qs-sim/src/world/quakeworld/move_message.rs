@@ -10,13 +10,16 @@
 //! commands, each written as its difference from the one before, after a check byte over them
 //! that the server takes again and compares.
 
+use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_bytes::crc::crc_block;
 
+use crate::clients::ClientId;
 use crate::pmove::MoveCmd;
 use crate::protocol::quakeworld::{
     CLC_DELTA, CLC_MOVE, CM_ANGLES, CM_BUTTONS, CM_IMPULSE, CM_MOVES,
 };
+use crate::server::ServerCall;
 
 /// `CL_CalcNet`'s loss, which the oracle's client sends as 0: no packet is lost on the
 /// loopback.
@@ -264,6 +267,30 @@ pub(crate) struct ClientReader<'a> {
     data: &'a [u8],
     count: usize,
     badread: bool,
+}
+
+impl ServerCall<'_, '_, '_> {
+    /// `SV_ExecuteClientMessage`'s check byte that differs (QW-11.5): `Con_DPrintf ("Failed
+    /// command checksum for %s(%d) (%d != %d)\n", cl->name, cl->netchan.incoming_sequence,
+    /// checksum, calculatedChecksum);`, and the rest of the packet is not read.
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error.
+    pub(crate) fn failed_command_checksum(
+        &mut self,
+        id: ClientId,
+        sequence: u32,
+        read: ClientMove,
+    ) -> Result<(), RunError> {
+        let mut text = b"Failed command checksum for ".to_vec();
+        if let Some(slot) = self.server.clients.get(id) {
+            text.extend_from_slice(&slot.name);
+        }
+        let numbers = format!("({sequence}) ({} != {})\n", read.checksum, read.calculated);
+        text.extend_from_slice(numbers.as_bytes());
+        self.con_dprintf(&text)
+    }
 }
 
 impl<'a> ClientReader<'a> {

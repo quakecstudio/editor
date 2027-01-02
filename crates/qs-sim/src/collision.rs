@@ -18,6 +18,7 @@
 mod area;
 pub(crate) mod contents;
 mod fte_move;
+mod fte_player;
 mod fte_trace;
 mod grid;
 mod hull;
@@ -37,7 +38,10 @@ pub use area::{
     link_edict, sv_move, test_entity_position,
 };
 pub use fte_move::FteBody;
-pub(crate) use fte_move::{MoveFlags, all_contents, liquid_at, touch_all_links, world_move};
+pub(crate) use fte_move::{
+    MoveFlags, all_contents, liquid_at, touch_all_links, world_move, world_move_past,
+};
+pub(crate) use fte_player::{FtePhysEnts, Portals};
 pub(crate) use fte_trace::Impact;
 pub use hull::{
     BoxHull, BrushModel, CONTENTS_CURRENT_0, CONTENTS_CURRENT_DOWN, CONTENTS_EMPTY, CONTENTS_SOLID,

@@ -235,7 +235,8 @@ stop.
 - **PHYS-8.7** `SV_CheckStuck`: a player not in solid has its `origin` kept as `oldorigin`. One in
   solid is tried at `oldorigin`. It is then tried at its `origin` moved by -1 to 1 on x and y and 0
   to 17 up, x outermost after z. It is linked touching triggers at the first not in solid. When none
-  is free it stays where it was.
+  is free it stays where it was. With `developer` set the console says "Unstuck." of the one and
+  "player is stuck." of the other.
 
 ## PHYS-9 The client's command
 

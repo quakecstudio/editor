@@ -12,6 +12,7 @@
 
 use crate::client::quakeworld::entities::{Entities, PlayerState};
 use qc_builtins::math::anglemod;
+use qs_bsp::{Bsp, ClipNode};
 use qs_sim::protocol::quakeworld::{
     CLC_DELTA, CLC_MOVE, CLC_UPLOAD, PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM,
     PF_VELOCITY1, PF_WEAPONFRAME, PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_CHOKECOUNT,
@@ -21,10 +22,11 @@ use qs_sim::protocol::quakeworld::{
     TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNING2, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3,
     U_COLORMAP, U_MODEL, U_MOREBITS, U_ORIGIN1, U_REMOVE,
 };
-use qs_sim::quakeworld_client::{MoveCmd, NetAdr, Show, Shown};
+use qs_sim::quakeworld_client::{Collision, Kind, MoveCmd, MoveRules, NetAdr, Show, Shown};
 use qs_units::{Axis, Vec3};
 
-use super::{QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
+use super::predict::PlayerPrediction;
+use super::{Presence, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
 use qc_builtins::info::{InfoString, MAX_INFO_STRING};
 
 use crate::client::{
@@ -35,7 +37,8 @@ use crate::console::KeyDest;
 use crate::hud::{Anchor, HudItem, LmpX, Placed, Sbar};
 use crate::models::{ModelInfo, ModelKind, Models, Random, flags};
 use crate::screen::ScreenSettings;
-use crate::view::{Body, Contents};
+use crate::tests::devstats::halves;
+use crate::view::{Body, Contents, Footing};
 
 /// The map's `checksum2` the tests' clients play.
 pub(super) const MAP_CHECK: u32 = 0xdead_beef;
@@ -703,6 +706,39 @@ fn the_server_cannot_set_a_star_key_in_the_serverinfo() {
     assert_eq!(qw(&client).serverinfo(), b"\\maxfps\\72");
 }
 
+// spec PRULE-2.27: the client moves its player by the settings that FTE's server tells it in the
+// serverinfo, and one of another server by none
+#[test]
+fn the_serverinfo_has_the_settings_of_a_move() {
+    let told = || {
+        Msg::default()
+            .byte(SVC_SERVERINFO)
+            .string("pm_airstep")
+            .string("1")
+            .byte(SVC_SERVERINFO)
+            .string("pm_stepheight")
+            .string("24")
+    };
+    let on = |client: Client| {
+        let mut client = client;
+        read(&mut client, 0.0, serverdata(0)).unwrap();
+        let before = qw(&client).prediction.movevars;
+        read(&mut client, 0.0, told()).unwrap();
+        let after = qw(&client).prediction.movevars;
+        (before, after)
+    };
+    let client = || Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
+    let (before, after) = on(client().on_fteqw_server());
+    assert_eq!(before.rules, MoveRules::Fteqw);
+    assert!(!before.settings.air_step && after.settings.air_step);
+    assert_eq!(after.settings.step_height.to_bits(), 24_f32.to_bits());
+    assert_ne!(before.settings.step_height.to_bits(), 24_f32.to_bits());
+    assert_eq!(after.gravity.to_bits(), before.gravity.to_bits());
+    let (before, after) = on(client());
+    assert_eq!(after.rules, MoveRules::QuakeWorld);
+    assert_eq!(after.settings, before.settings);
+}
+
 /// The last packet the client sent ends `clc_delta` from `sequence`.
 fn asks_delta_from(client: &mut Client, sequence: u32) -> bool {
     let sent = client.take_sent_packets();
@@ -1139,6 +1175,38 @@ fn no_prediction_puts_the_view_where_the_server_last_had_it() {
     assert_eq!(qw(&client).prediction.simorg, Vec3::new(8.0, 16.0, 24.0));
     assert_eq!(qw(&client).prediction.simvel, Vec3::new(100.0, 0.0, 0.0));
     assert_eq!(client.own_velocity(), Vec3::new(100.0, 0.0, 0.0));
+}
+
+// spec VIEW-5.3: the view is that of a player on the ground when its last predicted move ended
+// there
+#[test]
+fn the_view_knows_where_the_player_stands() {
+    let mut client = signed_on();
+    let floor = ClipNode {
+        planenum: 0,
+        children: [-1, -2],
+    };
+    client.set_collision(Collision::new(&Bsp {
+        clipnodes: vec![floor],
+        ..halves()
+    }));
+    let mut footing = |height| {
+        let from = PlayerState {
+            origin: Vec3::new(0.0, 0.0, height),
+            ..PlayerState::default()
+        };
+        let cmd = MoveCmd {
+            msec: 10,
+            ..MoveCmd::default()
+        };
+        let qw = client.qw_mut().unwrap();
+        let world = qw.prediction.physents.clone();
+        qw.predict_usercmd(&from, cmd, Kind::Normal, &world)
+            .unwrap();
+        client.quakeworld_view().unwrap().view.moved
+    };
+    assert_eq!(footing(100.0), Footing::InAir);
+    assert_eq!(footing(0.0), Footing::OnGround);
 }
 
 // spec VIEW-5.1: QuakeWorld's eye is `cl.simorg` even when the own player has no model, as a
@@ -1725,4 +1793,36 @@ fn a_quake_client_refuses_quakeworld_commands() {
     assert_eq!(quake.record_quakeworld(&words), refused);
     assert_eq!(quake.rerecord_quakeworld(&words), refused);
     assert!(matches!(quake.game_state(), GameState::Quake));
+}
+
+// spec QW-14.15: each player of the newest packet is where its state has it
+// spec QW-14.14: another player is predicted as dead as the client's own
+#[test]
+fn the_other_players_are_set_up() {
+    let mut client = signed_on();
+    let mut msg = playerinfo(0, [0.0; 3], [0.0; 3], 0);
+    msg.0
+        .extend(playerinfo(1, [-8.0, 0.0, 24.0], [0.0; 3], 0).0);
+    msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
+    read(&mut client, 1.0, msg).unwrap();
+    let qw = client.qw_mut().unwrap();
+    for player in &mut qw.prediction.predicted {
+        player.active = Presence::Absent;
+    }
+    qw.set_up_player_prediction(PlayerPrediction::Unmoved, Kind::Normal)
+        .unwrap();
+    let origins: Vec<_> = qw
+        .prediction
+        .predicted
+        .iter()
+        .filter(|player| player.active == Presence::Present)
+        .map(|player| player.origin)
+        .collect();
+    assert_eq!(origins.len(), 2);
+    assert_eq!(origins[1], Vec3::new(-8.0, 0.0, 24.0));
+
+    for (health, kind) in [(0, Kind::Dead), (1, Kind::Normal), (100, Kind::Normal)] {
+        client.player.stats[stat::HEALTH] = health;
+        assert_eq!(client.others_kind(), kind);
+    }
 }

@@ -514,6 +514,22 @@ impl ClientSlot {
         }
     }
 
+    /// `oldbuttons` or `jump_held`: the buttons that its last move left held, which its next one
+    /// reads.
+    pub(crate) fn oldbuttons(&self) -> u8 {
+        match &self.lifecycle {
+            Lifecycle::QuakeWorld(client) => client.oldbuttons,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => self.fte.commands.oldbuttons,
+        }
+    }
+
+    pub(crate) fn set_oldbuttons(&mut self, buttons: u8) {
+        match &mut self.lifecycle {
+            Lifecycle::QuakeWorld(client) => client.oldbuttons = buttons,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => self.fte.commands.oldbuttons = buttons,
+        }
+    }
+
     /// Whether it is a person's client that has connected, which FTE tells of every change.
     pub(crate) fn is_told(&self) -> bool {
         self.kind == SlotKind::Local && self.is_in_use()

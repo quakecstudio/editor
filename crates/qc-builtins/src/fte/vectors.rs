@@ -168,6 +168,12 @@ impl Axes {
         vector_angles(self.0[0], Some(self.0[2]), signs)
     }
 
+    /// The angles of a view along the axes, `VectorAngles` without `meshpitch`.
+    #[must_use]
+    pub fn view_angles(self) -> [f32; 3] {
+        direction_angles(self.0[0], Some(self.0[2])).map(whole_turn)
+    }
+
     /// `World_changeyaw` for an entity that falls along these axes: its new angles, and its new yaw
     /// as it stands.
     #[must_use]

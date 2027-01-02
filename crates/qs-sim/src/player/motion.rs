@@ -94,7 +94,7 @@ impl World {
                 }
             }
             Game::QuakeWorld => {
-                let vars = self.server.quakeworld.movevars;
+                let vars = self.server.movevars;
                 Motion {
                     gravity: vars.gravity,
                     friction: vars.friction,
