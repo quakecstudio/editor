@@ -630,7 +630,6 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         self.run_for(prethink, n)?;
         let velocity = self.vector(n, "velocity");
         #[expect(
-            clippy::float_cmp,
             clippy::float_cmp_const,
             reason = "spec FTEBI-21.44: FTE looks for just 225"
         )]
@@ -1025,6 +1024,7 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
 }
 
 /// What a move begins with that its entity does not say alone.
+#[derive(Clone, Copy)]
 struct Start {
     cmd: MoveCmd,
     kind: Kind,
