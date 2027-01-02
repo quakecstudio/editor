@@ -41,7 +41,7 @@ const PRESPAWN_CHECK_ARG: usize = 3;
 /// `ClientReliableWrite_Begin (host_client, svc_stufftext, 8);` for `stopul`.
 const STOPUL_BYTES: usize = 8;
 
-mod admin;
+pub(crate) mod admin;
 mod connectionless;
 mod files;
 mod filter;

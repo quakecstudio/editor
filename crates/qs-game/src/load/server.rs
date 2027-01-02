@@ -134,7 +134,10 @@ impl Args {
         let (debugger, level) = request.watched.map(|w| (w.debugger, w.level)).unzip();
         let (held, mut stopped) = match opening {
             Opening::Level => spawn(&mut world, &progs, &lines, debugger)?,
-            Opening::Menu => (None, None),
+            Opening::Menu => {
+                world.forget_level();
+                (None, None)
+            }
         };
         let is_spawned = opening == Opening::Level && held.is_none() && stopped.is_none();
         if is_spawned {

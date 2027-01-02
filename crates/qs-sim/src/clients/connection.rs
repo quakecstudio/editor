@@ -341,7 +341,8 @@ impl Link {
 
     /// `ClientReliableCheckBlock (cl, maxsize)` (QW-12.6): a write of up to `maxsize` bytes
     /// that might not fit in the message goes to a backbuffer, a new one when the last might
-    /// not take it; past the last there may be the message is marked overflowed, which drops the client.
+    /// not take it; past the last there may be the message is marked overflowed, which drops the
+    /// client.
     pub(crate) fn check_block(&mut self, maxsize: usize) {
         let message = &self.netchan.message;
         // `cursize > maxsize - size - 1`, without the int going below 0.

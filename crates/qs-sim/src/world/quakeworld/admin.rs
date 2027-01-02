@@ -20,6 +20,7 @@ use crate::clients::{ClientId, ClientSlot, Lifecycle, Phase, Role};
 use crate::messages::PRINT_HIGH;
 use crate::physics::MoveType;
 use crate::protocol::quakeworld::{SVC_DISCONNECT, SVC_PRINT};
+use crate::server::ServerCall;
 use crate::user_commands::{FL_GODMODE, Words, atoi};
 use crate::world::quakeworld::ucmds::PRINT_CHAT;
 
@@ -163,74 +164,19 @@ impl World {
         self.drop_quakeworld(progs, id)
     }
 
-    /// `SV_Status_f` (QW-23.6): the server's address, its load over the last hundred frames
-    /// and the engine strings, then a line for each slot in use, forty columns wide when
-    /// redirected to a client or an `rcon`, and a blank line.
+    /// `SV_Status_f` (QW-23.6) on the server's console, whose text may be going to a client or an
+    /// `rcon`.
     fn status_operator(&mut self, progs: &Progs<'_>) {
-        let stats = &self.server.quakeworld.stats;
-        let (active, idle) = (
-            stats.latched_active.as_secs_f64(),
-            stats.latched_idle.as_secs_f64(),
-        );
-        // `float cpu, avg, pak;`, each worked in double and stored.
-        let mut cpu = double_to_float(active + idle);
-        if cpu != 0.0 {
-            cpu = double_to_float(PERCENT * active / f64::from(cpu));
-        }
-        let avg = double_to_float(MILLISECONDS * active / f64::from(STATFRAMES));
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "spec QW-23.6: (float)svs.stats.latched_packets, an int made a float"
-        )]
-        let pak = stats.latched_packets as f32 / int_to_float(STATFRAMES);
-        let strings = self.server.builtins.engine().strings.num_prstr();
-        self.print(format!("net address      : {}\n", NetAdr::SERVER));
-        self.print(format!("cpu utilization  : {:3}%\n", float_to_int(cpu)));
-        self.print(format!("avg response time: {} ms\n", float_to_int(avg)));
-        self.print(format!("packets/frame    : {pak:5.2} ({strings})\n"));
-        let redirected = self.server.quakeworld.redirect.is_some();
-        if redirected {
-            // "most remote clients are 40 columns"
-            self.print("name               userid frags\n");
-            self.print("  address          rate ping drop\n");
-            self.print("  ---------------- ---- ---- -----\n");
+        let is_redirected =
+            self.server.quakeworld.redirect.is_some() || self.server.fte.reader.is_some();
+        let columns = if is_redirected {
+            Columns::Narrow
         } else {
-            self.print("frags userid address         name            rate ping drop  qport\n");
-            self.print("----- ------ --------------- --------------- ---- ---- ----- -----\n");
+            Columns::Wide
+        };
+        for line in self.call(progs).quakeworld_status(columns) {
+            self.print(line);
         }
-        for id in self.maxplayers().ids() {
-            let Some(row) = self.status_row(progs, id) else {
-                continue;
-            };
-            let text = if redirected { row.narrow() } else { row.wide() };
-            self.print(text);
-        }
-        self.print("\n");
-    }
-
-    /// What `status` prints of slot `id`, `None` for a slot free.
-    fn status_row(&mut self, progs: &Progs<'_>, id: ClientId) -> Option<StatusRow> {
-        let frags = self.call(progs).float(id.edict(), "frags");
-        let slot = self.server.clients.get(id)?;
-        let state = match slot.lifecycle() {
-            Lifecycle::QuakeWorld(client) => Some(&**client),
-            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
-        }?;
-        let phase = state.connection.phase()?;
-        let link = state.connection.link()?;
-        let chan = &link.netchan;
-        Some(StatusRow {
-            name: slot.name.clone(),
-            userid: state.userid,
-            frags: float_to_int(frags),
-            role: state.role,
-            address: chan.remote_address.base_text(),
-            phase,
-            rate: float_to_int(MILLISECONDS_FLOAT * chan.frame_rate),
-            ping: link.ping(),
-            drop: PERCENT * f64::from(chan.drop_count) / f64::from(chan.incoming_sequence),
-            qport: link.qport,
-        })
     }
 
     /// `SV_ConSay_f` (QW-23.7): `"console: "` and the words after `say`, without the quotes
@@ -404,6 +350,90 @@ impl World {
             }
             _ => self.print("Usage: floodprotmsg \"<message>\"\n"),
         }
+    }
+}
+
+/// How wide the lines of `status` are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Columns {
+    /// For the server's own console.
+    Wide,
+    /// "most remote clients are 40 columns".
+    Narrow,
+}
+
+impl ServerCall<'_, '_, '_> {
+    /// `SV_Status_f`'s text (QW-23.6): the server's address, its load over the last hundred frames
+    /// and the engine strings, then a line for each slot in use, and a blank line.
+    pub(crate) fn quakeworld_status(&self, columns: Columns) -> Vec<Vec<u8>> {
+        let stats = &self.server.quakeworld.stats;
+        let (active, idle) = (
+            stats.latched_active.as_secs_f64(),
+            stats.latched_idle.as_secs_f64(),
+        );
+        // `float cpu, avg, pak;`, each worked in double and stored.
+        let mut cpu = double_to_float(active + idle);
+        if cpu != 0.0 {
+            cpu = double_to_float(PERCENT * active / f64::from(cpu));
+        }
+        let avg = double_to_float(MILLISECONDS * active / f64::from(STATFRAMES));
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "spec QW-23.6: (float)svs.stats.latched_packets, an int made a float"
+        )]
+        let pak = stats.latched_packets as f32 / int_to_float(STATFRAMES);
+        let strings = self.server.builtins.engine().strings.num_prstr();
+        let mut lines = vec![
+            format!("net address      : {}\n", NetAdr::SERVER).into_bytes(),
+            format!("cpu utilization  : {:3}%\n", float_to_int(cpu)).into_bytes(),
+            format!("avg response time: {} ms\n", float_to_int(avg)).into_bytes(),
+            format!("packets/frame    : {pak:5.2} ({strings})\n").into_bytes(),
+        ];
+        let heads: &[&[u8]] = match columns {
+            Columns::Narrow => &[
+                b"name               userid frags\n",
+                b"  address          rate ping drop\n",
+                b"  ---------------- ---- ---- -----\n",
+            ],
+            Columns::Wide => &[
+                b"frags userid address         name            rate ping drop  qport\n",
+                b"----- ------ --------------- --------------- ---- ---- ----- -----\n",
+            ],
+        };
+        lines.extend(heads.iter().map(|head| head.to_vec()));
+        let ids = self.server.clients.max().ids();
+        let rows = ids.filter_map(|id| self.status_row(id));
+        lines.extend(rows.map(|row| match columns {
+            Columns::Narrow => row.narrow(),
+            Columns::Wide => row.wide(),
+        }));
+        lines.push(b"\n".to_vec());
+        lines
+    }
+
+    /// What `status` prints of slot `id`, `None` for a slot free.
+    fn status_row(&self, id: ClientId) -> Option<StatusRow> {
+        let frags = self.float(id.edict(), "frags");
+        let slot = self.server.clients.get(id)?;
+        let state = match slot.lifecycle() {
+            Lifecycle::QuakeWorld(client) => Some(client),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }?;
+        let phase = state.connection.phase()?;
+        let link = state.connection.link()?;
+        let chan = &link.netchan;
+        Some(StatusRow {
+            name: slot.name.clone(),
+            userid: state.userid,
+            frags: float_to_int(frags),
+            role: state.role,
+            address: chan.remote_address.base_text(),
+            phase,
+            rate: float_to_int(MILLISECONDS_FLOAT * chan.frame_rate),
+            ping: link.ping(),
+            drop: PERCENT * f64::from(chan.drop_count) / f64::from(chan.incoming_sequence),
+            qport: link.qport,
+        })
     }
 }
 

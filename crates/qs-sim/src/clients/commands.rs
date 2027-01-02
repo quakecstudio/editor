@@ -24,6 +24,7 @@ use crate::protocol::SVC_STUFFTEXT;
 use crate::server::{ServerCall, size_of_pairs};
 use crate::spawn::c_atof;
 use crate::user_commands::{FL_GODMODE, Switched, Words, atoi};
+use crate::world::quakeworld::admin::Columns;
 
 /// `SOLID_NOT`, `SOLID_TRIGGER` and `SOLID_SLIDEBOX`.
 const SOLID_NOT: f32 = 0.0;
@@ -114,9 +115,11 @@ impl ServerCall<'_, '_, '_> {
                 self.change_key(id, b"name", name)?;
             }
             b"status" => {
-                for line in self.status_lines() {
-                    self.print_to(id, PRINT_HIGH, &line)?;
+                let before = self.server.console_out.len();
+                for line in self.status_lines(Columns::Narrow) {
+                    self.server.console_out.extend_from_slice(&line);
                 }
+                self.tell_printed(id, before)?;
             }
             b"vote" if !self.is_on("votelevel") => {
                 self.print_to(id, PRINT_HIGH, b"Voting is dissallowed on this server\n")?;

@@ -25,12 +25,12 @@ use crate::builtins::{PARM0, PARM1};
 use crate::clients::{ClientId, ClientSlot};
 use crate::console::{Change, command_names, next_fteqw_line};
 use crate::messages::{Delivery, PRINT_HIGH};
+use crate::protocol::fteqw::{PORTAL_SHORTS, PORTAL_STATE, SVC_SETPORTALSTATE};
 use crate::user_commands::Words;
+use crate::world::quakeworld::admin::Columns;
 
-/// `svc_setportalstate`, and what its first byte says beside the state of the portal.
-const SVC_SETPORTALSTATE: i32 = 62;
-const PORTAL_STATE: i32 = 0xe0;
-const PORTAL_SHORTS: i32 = 2;
+/// Half of FTEQW's `MAX_BACKBUFLEN`, which `SV_FlushRedirect` cuts a long text into.
+const REDIRECTED_PIECE: usize = 600;
 /// The least width of a key in a list of an info string.
 const KEY_WIDTH: usize = 20;
 /// A value longer than this is not printed.
@@ -145,13 +145,13 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// What the console has printed since it had `before` bytes goes to client `id` and not to the
-    /// server's console.
+    /// server's console. A long text goes in pieces, as `SV_FlushRedirect` sends it.
     pub(crate) fn tell_printed(&mut self, id: ClientId, before: usize) -> Result<(), RunError> {
         let printed = self.printed_since(before);
-        if printed.is_empty() {
-            return Ok(());
+        for piece in printed.chunks(REDIRECTED_PIECE) {
+            self.print_to(id, PRINT_HIGH, piece)?;
         }
-        self.print_to(id, PRINT_HIGH, &printed)
+        Ok(())
     }
 
     /// `PF_sv_registercommand` (FTEBI-39.5).
@@ -241,7 +241,7 @@ impl ServerCall<'_, '_, '_> {
         }
         let name = String::from_utf8_lossy(first).into_owned();
         if name.eq_ignore_ascii_case("status") {
-            for line in self.status_lines() {
+            for line in self.status_lines(Columns::Wide) {
                 self.con_printf(&line)?;
             }
             return Ok(Line::Done);
@@ -278,14 +278,12 @@ impl ServerCall<'_, '_, '_> {
         Ok(Line::Done)
     }
 
-    /// `Cbuf_InsertText`: puts `text`, a line or more, in front of what the console does next.
+    /// `Cbuf_InsertText`: puts `text`, one or more whole lines, in front of what the console does
+    /// next.
     fn insert_commands(&mut self, text: &[u8]) {
         let buffer = &mut self.server.builtins.engine_mut().command_buffer;
         let rest = core::mem::take(buffer);
         buffer.extend_from_slice(text);
-        if text.last().is_some_and(|last| *last != b'\n') {
-            buffer.push(b'\n');
-        }
         buffer.extend_from_slice(&rest);
     }
 

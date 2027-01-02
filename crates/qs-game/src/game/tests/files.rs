@@ -186,10 +186,15 @@ fn a_level_that_stays_keeps_its_open_files() {
         let words = ["quakec-engine", "-basedir", disk.path().to_str().unwrap()];
         let words = engine_style(words.map(str::to_owned));
         let args = <Args as clap::Parser>::try_parse_from(words).unwrap();
+        // A map that is there, but is none.
+        std::fs::create_dir_all(disk.path().join("id1/maps")).unwrap();
+        for map in ["broken", "test"] {
+            std::fs::write(disk.path().join(format!("id1/maps/{map}.bsp")), b"").unwrap();
+        }
         let mut game = playing(&disk, "info_keep", "    self.count = 7;");
         let mut demos = Demos::new();
         let mut client = qs_client::Client::new(qs_client::MissionPacks::Standard);
-        let level = next_level("nosuchmap", game.world());
+        let level = next_level("broken", game.world());
         let actions = match name {
             "level" => vec![HostAction::Level(level)],
             _ => ["s0"; 2]

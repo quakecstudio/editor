@@ -54,7 +54,7 @@ impl World {
     /// bring it in (NET-7.4, PHYS-10): every stage of [`Signon`] at once, as a host that does
     /// not count the frames between them does. Returns its slot, `None` when every slot is
     /// active, where id's server stops with "Host_CheckForNewClients: no free clients" and the
-    /// world refuses the client instead (NET-7.4).
+    /// world refuses the client instead (NET-7.4), and when the program keeps it out (FTEBI-38.8).
     ///
     /// # Errors
     ///
@@ -71,14 +71,14 @@ impl World {
             }
             Game::Quake | Game::Hexen2 => {}
         }
-        self.connect_stages(progs, id)?;
-        Ok(Some(id))
+        Ok(self.connect_stages(progs, id)?.then_some(id))
     }
 
     /// A local client enters the game in slot `id`, as [`World::connect`] brings one into the
     /// first free slot: the preview host's other local players come back to their own slots
     /// on the next level, so each takes the parms its slot carried (NET-7.13). Returns false,
-    /// and does nothing, when the slot is active or past the last.
+    /// and does nothing, when the slot is active or past the last, or when the program keeps the
+    /// client out (FTEBI-38.8).
     ///
     /// # Errors
     ///
@@ -98,12 +98,12 @@ impl World {
             }
             Game::Quake | Game::Hexen2 => {}
         }
-        self.connect_stages(progs, id)?;
-        Ok(true)
+        self.connect_stages(progs, id)
     }
 
-    /// Every stage of [`Signon`] for a local client in slot `id`, at once.
-    fn connect_stages(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<(), WorldError> {
+    /// Every stage of [`Signon`] for a local client in slot `id`, at once. Gives `false` for one
+    /// that the program keeps out (FTEBI-38.8).
+    fn connect_stages(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<bool, WorldError> {
         for stage in [
             Signon::Connect,
             Signon::Prespawn,
@@ -117,13 +117,16 @@ impl World {
                 self.restore_client(progs, id).map_err(WorldError::Hub)?;
             }
             self.signon(progs, id, stage)?;
+            if !self.server.clients.is_active(id) {
+                return Ok(false);
+            }
             // PHYS-10.8: the spawn stage's frame ends with `SV_UpdateToReliableMessages`, so
             // the name and colours the client sent follow the spawn message.
             if stage == Signon::Spawn {
                 self.call(progs).update_to_reliable_messages();
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// `CL_SignonReply`'s answer before `spawn` (PHYS-10.8): the first client's `name` and

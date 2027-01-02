@@ -1092,7 +1092,10 @@ impl World {
         let cvars = &self.server.builtins.engine().cvars;
         let Some(text) = own_text.or_else(|| cvars.text(&name).map(str::to_owned)) else {
             let asked = match self.console_kind {
-                ConsoleKind::Host => self.call(progs).program_runs(line),
+                // The console has no frame that a breakpoint could hold.
+                ConsoleKind::Host => {
+                    self.without_debugger(|world| world.call(progs).program_runs(line))
+                }
                 ConsoleKind::Client | ConsoleKind::Bot => Ok(false),
             };
             let is_done = asked.unwrap_or_else(|error| {

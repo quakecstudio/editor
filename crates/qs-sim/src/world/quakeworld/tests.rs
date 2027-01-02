@@ -60,6 +60,10 @@ pub(crate) fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
     let files = [("defs.qc", defs.defs_source()), ("bodies.qc", bodies)];
     let names = files.each_ref().map(|(name, _)| (*name).to_owned());
     let mut db = Db::new();
+    // Only FTEQCC finds a builtin by its name.
+    if rest.contains("= #0;") {
+        db.set_dialect(qc_sema::Dialect::Fteqcc);
+    }
     let mut input = ModuleInput::default();
     for (i, (name, text)) in files.into_iter().enumerate() {
         db.set_file(FileId::new(i), PathBuf::from(name), text.into_bytes());
