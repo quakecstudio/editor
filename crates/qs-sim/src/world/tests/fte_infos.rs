@@ -909,6 +909,38 @@ fn a_client_of_ids_wants_no_aim() {
     assert!(!aims(1, "1"));
 }
 
+// spec FTEBI-33.5: a bot of a QuakeWorld program's has a number, a start and the usual gravity
+#[test]
+fn a_bot_of_quakeworlds_is_a_client() {
+    let bytes = quake_world_progs_with(
+        "",
+        "entity(entity e) nextent = #47;\nentity() spawnclient = #454;\n\
+         void() StartFrame = { local entity e; e = nextent(world); if (!e.frags) return; \
+         e.frags = 0; spawnclient(); };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = quakeworld(&progs);
+    world.set_float_field(P, "frags", 1.0);
+    frames(&mut world, &progs, 1);
+    let started = world.server.quakeworld.realtime;
+    let slot = world.server.clients.get(second_client()).unwrap();
+    let bot = slot.quake_world().unwrap();
+    assert!(bot.userid > 0);
+    assert_eq!(bot.userid, slot.fte.userid);
+    assert_eq!(bot.connection_started.to_bits(), started.to_bits());
+    assert_eq!(bot.entgravity.to_bits(), 1.0_f32.to_bits());
+}
+
+// spec PHYS-11.1: a game without classes does not know the command for one
+#[test]
+fn a_quake_player_has_no_class() {
+    let mut told = asking("", &[]).played();
+    told.run.world.server.console_out.clear();
+    command(&mut told, ClientId::FIRST, "playerclass");
+    let console = String::from_utf8_lossy(&told.run.world.server.console_out).into_owned();
+    assert_eq!(console, "");
+}
+
 // spec FTEBI-34.2: the engine reads a value of any length too
 // spec FTEBI-33.2: a client that wants no aim
 #[test]

@@ -1090,6 +1090,22 @@ fn a_silent_client_times_out() {
     assert!(connected(&world, second()), "b keeps sending");
 }
 
+// spec QW-9.10: `if (cl->netchan.last_received < droptime)`
+#[test]
+fn a_client_times_out_after_its_time() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    assert!(world.cvar_set(&progs, "timeout", "10").unwrap());
+    world.server.quakeworld.realtime = 100.0;
+    for (heard, stays) in [(91.0, true), (90.0, true), (88.0, false)] {
+        world.link_mut(first()).unwrap().netchan.last_received = heard;
+        world.check_timeouts(&progs).unwrap();
+        assert_eq!(connected(&world, first()), stays, "{heard}");
+    }
+}
+
 // spec QW-15.8, QW-15.11: a new QuakeWorld host runs `gamedir` with its game directory before
 // its startup text, and `cl_warncmd 1` after it; with no game directory, only the warning
 #[test]
