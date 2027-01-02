@@ -176,6 +176,66 @@ fn a_skin_has_its_images() {
     assert_eq!(of("$loweroverlay", &[], Some(BLUE)), [BLUE]);
 }
 
+// spec FTEMAT-7.9: the first image of a pass names those that the script does not
+#[test]
+fn an_image_names_the_others() {
+    let of = |images: &str, file: &str| {
+        let spec = Spec {
+            script: &format!("{{ {images}\n {{ map $upperoverlay }} }}"),
+            files: &[(file, RED)],
+            ..Spec::default()
+        };
+        spec.colors().contains(&RED)
+    };
+    for images in [
+        "{ map b/one } { map b/two }",
+        "{ map $whiteimage } { map b/one }",
+        "{ map32 b/one }",
+        "{ animmap 1 b/one b/two\n }",
+        "{ map $whiteimage\n nextbundle\n map b/one }",
+        "{ tcgen environment\n map b/two } { map b/one }",
+        "{ map b/two } diffusemap b/one",
+        "{ clampmap b/two } { map b/one }",
+    ] {
+        assert!(of(images, "b/one_shirt.tga"), "{images}");
+        assert!(!of(images, "b/two_shirt.tga"), "{images}");
+    }
+    // It is the skin's own image too, before that with the material's name, and as it is.
+    let skin = Spec {
+        script: "{ { map $diffuse } { map b/one } }",
+        files: &[("b/one.tga", SEEN_THROUGH), ("a/skin.tga", GREEN)],
+        ..Spec::default()
+    };
+    assert_eq!(skin.colors()[0], SEEN_THROUGH);
+}
+
+// spec FTEMAT-7.4: only images with the material's own name are sought beside the model
+#[test]
+fn a_script_says_where_its_images_are() {
+    let of = |script: &str, file: &str| {
+        Spec {
+            name: "skin",
+            script,
+            files: &[(file, RED)],
+            ..Spec::default()
+        }
+        .colors()
+        .contains(&RED)
+    };
+    for folder in ["progs", "models"] {
+        let other = format!("{folder}/one.tga");
+        assert!(!of("{ { map one } }", &other), "{other}");
+        assert!(
+            !of("{ diffusemap one\n { map $diffuse } }", &other),
+            "{other}"
+        );
+        assert!(of("{ { map $diffuse } }", &format!("{folder}/skin.tga")));
+        let shirt = format!("{folder}/skin_shirt.tga");
+        assert!(of("{ { map $upperoverlay } }", &shirt));
+    }
+    assert!(of("{ { map one } }", "textures/one.tga"));
+}
+
 // spec FTEMAT-7.8: the image of a material's name is solid, unless the name starts with a brace
 #[test]
 fn a_skin_is_solid_unless_it_has_holes() {

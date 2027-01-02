@@ -479,6 +479,51 @@ fn doom_3_s_stages_are_told_apart() {
     assert_eq!(material.images.diffuse, Some(ImageUse::new("base")));
 }
 
+// spec FTEMAT-4.11: `requires` leaves out the whole pass, wherever it stands
+#[test]
+fn a_pass_may_require_something() {
+    let of = |script: &str| read(&format!("{{\n{script}\n{{\nmap z\n}}\n}}")).passes;
+    for script in [
+        "{\nmap a\nrequires 0\n}",
+        "{\nrequires 0\nmap a\nnextbundle\nmap b\n}",
+        "{\nmap a\nnextbundle\nmap b\nrequires 0\nnextbundle\nmap c\n}",
+    ] {
+        let passes = of(script);
+        assert_eq!(passes.len(), 1, "{script}");
+        assert_eq!(passes[0].source, image("z"), "{script}");
+    }
+    assert_eq!(of("{\nmap a\nrequires 1\nnextbundle\nmap b\n}").len(), 3);
+}
+
+// spec FTEMAT-4.7: what follows `nextbundle` is still of the first pass, but for its images
+// spec FTEMAT-4.1: the bundles of a pass count too
+#[test]
+fn a_bundle_has_only_an_image() {
+    let of = |lines: &str| read(&format!("{{\n{{\n{lines}\n}}\n}}")).passes;
+    let passes = of("map a\nnextbundle\nmap b\ntcmod scale 2 2\nrgbgen entity");
+    assert_eq!(passes[0].moves, [Moved::Scaled([2.0, 2.0])]);
+    assert_eq!(passes[0].color, ColorFrom::Entity);
+    assert_eq!(passes[1].color, ColorFrom::Unsaid);
+    assert!(passes[1].moves.is_empty());
+
+    let depths = |blend: &str| {
+        let lines = format!("map a\ndepthfunc less\nnextbundle\nmap b\nblendfunc {blend}");
+        let passes = of(&lines);
+        passes.iter().map(|pass| pass.depth).collect::<Vec<_>>()
+    };
+    let equal = [DepthTest::Closer, DepthTest::Equal];
+    assert_eq!(depths("replace"), equal);
+    assert_eq!(depths("gl_one gl_zero"), equal);
+    assert_eq!(depths("filter"), [DepthTest::Closer; 2]);
+    assert_eq!(depths("gl_zero src_color"), [DepthTest::Closer; 2]);
+    assert_eq!(depths("add"), [DepthTest::Closer]);
+    assert_eq!(depths("blend"), [DepthTest::Closer]);
+
+    let many = |bundles: usize| of(&format!("map a{}", "\nnextbundle\nmap b".repeat(bundles)));
+    assert_eq!(many(15).len(), 16);
+    assert!(many(16)[0].source == Source::Diffuse);
+}
+
 // spec FTEMAT-4.7: another bundle is multiplied with the one before
 #[test]
 fn a_bundle_is_a_pass_of_its_own() {
@@ -558,6 +603,10 @@ fn the_light_of_the_map_becomes_that_of_the_corners() {
     assert_eq!(first.passes.len(), 1);
     assert_eq!(first.passes[0].source, image("a"));
     assert_eq!(first.passes[0].blend, None);
+    let alone = read("{\n{\nmap $lightmap\nblendfunc add\n}\n}");
+    assert_eq!(alone.passes.len(), 1);
+    assert_eq!(alone.passes[0].source, image(ImageUse::WHITE));
+    assert_eq!(alone.passes[0].color, ColorFrom::Vertex);
     let corners = read("{\n{\nmap a\n}\n{\nmap b\nrgbgen vertex\n}\n{\nmap $lightmap\n}\n}");
     assert_eq!(corners.passes[0].source, image("b"));
     assert_eq!(corners.sort, Sort::Opaque);
@@ -607,7 +656,48 @@ fn a_material_with_a_program_is_drawn_by_its_passes() {
         let passes = read(&format!("{{\nprogram {name}\n}}")).passes;
         assert_eq!(passes[0].color, color, "{name}");
     }
-    let late = read("{\nprogram water\n{\nmap a\nmap b\n}\nprogblendfunc blend\n}");
-    assert_eq!(late.passes[0].source, image("a"));
+    let late = read("{\nprogram water\n{\nmap a\n}\nprogblendfunc blend\n}");
     assert_eq!(late.passes[0].blend, Some(Blend::ALPHA));
+    let early = |lines: &str| {
+        let script =
+            format!("{{\nprogram water\nprogblendfunc add\n{{\n{lines}\n}}\n{{\nmap b\n}}\n}}");
+        let passes = read(&script).passes;
+        passes.iter().map(|pass| pass.blend).collect::<Vec<_>>()
+    };
+    assert_eq!(early("map a"), [Some(Blend::ADD), None]);
+    assert_eq!(
+        early("map a\nblendfunc filter"),
+        [Some(Blend::FILTER), None]
+    );
+}
+
+// spec FTEMAT-4.9: the last of several images counts, unless the pass names a program
+#[test]
+fn a_pass_has_one_of_the_images_that_it_names() {
+    let of = |lines| pass(lines).source;
+    assert_eq!(of("map a\nmap b"), image("b"));
+    assert_eq!(of("map a\nanimmap 1 b\nmap c"), image("c"));
+    assert_eq!(
+        of("map a\nmap $lightmap\nclampmap $nearest:a\nmap b"),
+        image("b")
+    );
+    assert_eq!(of("program water\nmap a\nmap b"), image("a"));
+    assert_eq!(of("map a\nprogram water\nmap b"), image("a"));
+}
+
+// spec FTEMAT-4.10: a pass of QFusion's shows the skin in the light of the corners
+#[test]
+fn a_pass_may_be_the_whole_material() {
+    let of = |line: &str| {
+        let material = read(&format!("{{\n{{\n{line}\nblendfunc add\n}}\n}}"));
+        let pass = &material.passes[0];
+        assert_eq!(pass.source, Source::Diffuse, "{line}");
+        assert_eq!(pass.color, ColorFrom::Vertex, "{line}");
+        assert_eq!(pass.blend, Some(Blend::ADD), "{line}");
+        material.images.diffuse
+    };
+    assert_eq!(of("material a bumps shine"), Some(ImageUse::new("a")));
+    assert_eq!(of("material a\nmap b"), Some(ImageUse::new("a")));
+    assert_eq!(of("material - bumps"), None);
+    assert_eq!(of("material"), None);
 }

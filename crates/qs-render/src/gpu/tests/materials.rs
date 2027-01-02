@@ -290,6 +290,10 @@ fn fog_leaves_no_trace_of_a_pass() {
         Some(Blend::ADD),
         Some(Blend::FILTER),
         Some(Blend::FILTER_OF_SOURCE),
+        Some(Blend::MULTIPLIED),
+        Some(Blend::DOUBLED),
+        Some(Blend::of(Factor::Zero, Factor::LessSourceColor)),
+        Some(Blend::of(Factor::LessTargetColor, Factor::LessSourceColor)),
     ] {
         let pass = Layer {
             state: PassState {

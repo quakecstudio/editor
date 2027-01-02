@@ -7,6 +7,8 @@
 
 //! The images of a game of FTEQW's engine, found by their names (FTEMAT-7).
 
+mod blocks;
+mod dds;
 mod ktx;
 
 use qs_wad::QPic;
@@ -51,6 +53,8 @@ pub(crate) enum Opacity {
 pub(crate) enum Home {
     WithModel,
     Apart,
+    /// The script says where they are.
+    Said,
 }
 
 impl Home {
@@ -121,6 +125,7 @@ impl<'a> ModelImages<'a> {
         let folders = match (asked.home, self.folder) {
             (Home::WithModel, Some(folder)) => format!("{folder}:models"),
             (Home::WithModel, None) | (Home::Apart, _) => "models".to_owned(),
+            (Home::Said, _) => String::new(),
         };
         let Asked { image: wanted, .. } = &asked;
         let image = self.files.image(&wanted.name, &folders);
@@ -212,7 +217,8 @@ impl ImageFiles<'_> {
                 }
                 let base = base_name(stem, one);
                 for form in ["textures/", ""] {
-                    for folder in folders.split(':').filter(|_| !base.is_empty()) {
+                    let folders = folders.split(':').filter(|folder| !folder.is_empty());
+                    for folder in folders.filter(|_| !base.is_empty()) {
                         let file = format!("{form}{folder}/{base}");
                         extended(file).into_iter().for_each(&mut consider);
                     }
@@ -262,18 +268,17 @@ impl Image {
     /// is a picture of Quake's.
     fn of_file(bytes: &[u8], palette: &Palette) -> Option<Self> {
         use image::ImageFormat as Format;
-        const MARKS: [(&[u8], Format); 4] = [
+        const MARKS: [(&[u8], Format); 3] = [
             (b"\x89PNG", Format::Png),
             (b"\xff\xd8\xff", Format::Jpeg),
             (b"BM", Format::Bmp),
-            (b"DDS ", Format::Dds),
         ];
         let marked = MARKS.iter().find(|(mark, _)| bytes.starts_with(mark));
         if let Some(image) = marked.and_then(|(_, format)| decode(bytes, *format)) {
             return Some(image);
         }
-        if let Some(blocks) = ktx::as_dds(bytes) {
-            return decode(&blocks, Format::Dds);
+        if let Some(image) = dds::read(bytes).or_else(|| ktx::read(bytes)) {
+            return Some(image);
         }
         if is_targa(bytes)
             && let Some(image) = decode(bytes, Format::Tga)

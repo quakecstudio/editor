@@ -11,7 +11,7 @@
 use qc_vm::convert::float_to_int;
 
 use super::{
-    ImageUse, Kind, Material, Pass, PassState, Sight, Sort, Source, Surface, Wearer,
+    ImageUse, Images, Kind, Material, Pass, PassState, Sight, Sort, Source, Surface, Wearer,
     without_extension,
 };
 use crate::RGBA_BYTES;
@@ -154,10 +154,15 @@ impl Finder<'_, '_> {
     }
 
     fn find(&mut self, asked: &ImageUse) -> Option<usize> {
-        self.find_with(asked.clone(), Opacity::Kept)
+        self.images.find(Asked {
+            image: asked.clone(),
+            opacity: Opacity::Kept,
+            home: Home::Said,
+        })
     }
 
-    fn find_with(&mut self, image: ImageUse, opacity: Opacity) -> Option<usize> {
+    /// `image`, which has the material's own name and may be beside the model.
+    fn of_material(&mut self, image: ImageUse, opacity: Opacity) -> Option<usize> {
         self.images.find(Asked {
             image,
             opacity,
@@ -168,8 +173,11 @@ impl Finder<'_, '_> {
     /// `T_GEN_DIFFUSE`: the image of the skin, of the material's `diffusemap` or of the material's
     /// name, which is solid unless the name starts with `{`.
     fn diffuse(&mut self) -> usize {
-        let said = self.material.images.diffuse.as_ref();
-        if let Some(own) = self.skin.diffuse.or_else(|| self.find(said?)) {
+        let Images { diffuse, named, .. } = &self.material.images;
+        let said = diffuse.as_ref();
+        let named = named.as_deref().map(ImageUse::new);
+        let own = self.skin.diffuse.or_else(|| self.find(said?));
+        if let Some(own) = own.or_else(|| self.find(&named?)) {
             return own;
         }
         let asked = ImageUse {
@@ -181,7 +189,7 @@ impl Finder<'_, '_> {
         } else {
             Opacity::Solid
         };
-        self.find_with(asked, opacity)
+        self.of_material(asked, opacity)
             .or_else(|| self.find(&ImageUse::new(ImageUse::MISSING)))
             .unwrap_or(0)
     }
@@ -197,19 +205,17 @@ impl Finder<'_, '_> {
         if let Some(found) = own.or_else(|| self.find(said?)) {
             return Some(found);
         }
-        let diffuse = self.material.images.diffuse.as_ref();
-        let names = [
-            diffuse.map_or("", |image| image.name.as_str()),
-            self.material.clean_name(),
-        ];
-        names
-            .into_iter()
-            .filter(|name| !name.is_empty())
-            .find_map(|name| {
-                let stem = without_extension(name);
-                let all: Vec<String> = ends.iter().map(|end| format!("{stem}{end}")).collect();
-                self.find(&ImageUse::new(&all.join(":")))
-            })
+        let ended = |name: &str| {
+            let stem = without_extension(name);
+            let all: Vec<String> = ends.iter().map(|end| format!("{stem}{end}")).collect();
+            ImageUse::new(&all.join(":"))
+        };
+        let named = self.material.images.named.as_deref();
+        let named = named.filter(|name| !name.is_empty()).map(ended);
+        let own = ended(self.material.clean_name());
+        named
+            .and_then(|named| self.find(&named))
+            .or_else(|| self.of_material(own, Opacity::Kept))
     }
 }
 

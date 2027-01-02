@@ -112,10 +112,14 @@ impl PassState {
         const FOG: f64 = 0.0;
         const BLACK: f64 = 1.0;
         const WHITE: f64 = 2.0;
+        const GRAY: f64 = 3.0;
+        const FOG_BY_ALPHA: f64 = 4.0;
         match self.blend {
             Some(Blend::FILTER | Blend::FILTER_OF_SOURCE) => WHITE,
+            Some(Blend::DOUBLED) => GRAY,
+            Some(Blend::MULTIPLIED) => FOG_BY_ALPHA,
             Some(Blend {
-                target: Factor::One,
+                target: Factor::One | Factor::LessSourceColor,
                 ..
             }) => BLACK,
             Some(_) | None => FOG,

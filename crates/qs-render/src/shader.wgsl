@@ -98,10 +98,14 @@ override material_test: u32 = 0;
 const TEST_NOT_CLEAR: u32 = 1;
 const TEST_BELOW_HALF: u32 = 2;
 const TEST_FROM_HALF: u32 = 3;
-// FTEMAT-8.4: what colour fog gives a pass: its own, black or white.
+// FTEMAT-8.4: what colour fog gives a pass: its own, black, white, gray, or its own by the alpha.
 override material_fog: u32 = 0;
 const FOG_TO_BLACK: u32 = 1;
 const FOG_TO_WHITE: u32 = 2;
+const FOG_TO_GRAY: u32 = 3;
+const FOG_BY_ALPHA: u32 = 4;
+// What twice the product of a pass and what is there leaves as it is.
+const GRAY: f32 = 0.5;
 
 struct View {
     clip_from_world: mat4x4<f32>,
@@ -430,12 +434,18 @@ fn is_left_out(drawn: vec4<f32>) -> bool {
     }
 }
 
-fn fog_of_material() -> vec3<f32> {
+// The pass `drawn` in so much fog, corrected. What is there has been corrected, so the colour that
+// changes nothing of it is none to correct.
+fn in_fog(drawn: vec4<f32>, share: f32) -> vec3<f32> {
+    var unseen: vec3<f32>;
     switch material_fog {
-        case FOG_TO_BLACK: { return vec3<f32>(0.0); }
-        case FOG_TO_WHITE: { return vec3<f32>(1.0); }
-        default: { return view.fog.rgb; }
+        case FOG_TO_BLACK: { unseen = vec3<f32>(0.0); }
+        case FOG_TO_WHITE: { unseen = vec3<f32>(1.0); }
+        case FOG_TO_GRAY: { unseen = vec3<f32>(GRAY); }
+        case FOG_BY_ALPHA: { unseen = corrected(view.fog.rgb) * drawn.a; }
+        default: { return corrected(mix(drawn.rgb, view.fog.rgb, share)); }
     }
+    return mix(corrected(drawn.rgb), unseen, share);
 }
 
 // FTEMAT-8.1: a pass of a material, its image times the colour of its corners.
@@ -450,8 +460,7 @@ fn material_fragment(input: AliasOut) -> @location(0) vec4<f32> {
     if is_left_out(drawn) {
         discard;
     }
-    let seen = mix(drawn.rgb, fog_of_material(), fog_share(input.world));
-    return vec4<f32>(corrected(seen), drawn.a);
+    return vec4<f32>(in_fog(drawn, fog_share(input.world)), drawn.a);
 }
 
 struct SpriteIn {

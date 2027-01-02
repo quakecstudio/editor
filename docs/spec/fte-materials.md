@@ -79,10 +79,11 @@ them.
 
 **Source:** `gl/gl_shader.c`, `Shader_Readpass`, `Shader_EndPass`, `Shaderpass_MapGen`,
 `Shaderpass_RGBGen`, `Shaderpass_BlendFunc`, `Shader_BlendFactor`, `Shaderpass_TcMod`,
-`Shaderpass_CoD_NextBundle`.
+`Shaderpass_CoD_NextBundle`, `Shaderpass_CoD_Requires`, `Shaderpass_DefineMap`,
+`Shaderpass_QF_Material`; `gl/gl_backend.c`, `DrawPass`.
 
-- **FTEMAT-4.1** A material has at most 16 passes. Those that follow are ignored. Each pass is drawn
-  over the one before.
+- **FTEMAT-4.1** A material has at most 16 passes, and each `nextbundle` counts as one. Those that
+  follow are ignored. Each pass is drawn over the one before.
 - **FTEMAT-4.2** The keys of a pass say its image, its colour and alpha, where each corner is on the
   image, how it is mixed, and what it does with the depth. A pass that says none of this has its
   image as it is, and replaces what is there.
@@ -93,10 +94,18 @@ them.
   too.
 - **FTEMAT-4.5** A pass that mixes with `one` and `zero` writes its depth.
 - **FTEMAT-4.6** A pass for bumps or for shine, as Doom 3 has them, is not drawn.
-- **FTEMAT-4.7** `nextbundle` starts another pass, which is multiplied with the one before where
-  that one was drawn.
+- **FTEMAT-4.7** `nextbundle` gives a pass one more image, which the next `map` names. The pass is
+  multiplied with it. All other keys are still of the pass itself. Not FTE's: each image more is a
+  pass of its own, drawn where the first was. So it is only drawn when the first replaces what is
+  there or multiplies it, because FTE mixes the product of all of them.
 - **FTEMAT-4.8** A block in braces in a pass is ignored. FTE also ignores all up to the next `}`,
   which loses the rest of the material. This is a divergence.
+- **FTEMAT-4.9** A pass that names several images has the last one. After the key `program` in the
+  pass, it has the first. The others are then more images for the program.
+- **FTEMAT-4.10** A pass with the key `material` shows the image of the skin in the light of the
+  corners. The first word behind the key is that image, unless it is `-`.
+- **FTEMAT-4.11** When the condition of `requires` is false, the whole pass is left out with all its
+  images, wherever the key stands.
 
 ## FTEMAT-5 What the script leaves open
 
@@ -116,7 +125,8 @@ them.
   writes the depth.
 - **FTEMAT-5.4** What is not a surface of the map has no lightmap. A pass of the light alone becomes
   the colours of the corners. Otherwise the material becomes one pass, the first that is in the
-  colours of its corners.
+  colours of its corners. A material that has no other pass than the light is white in the colours
+  of its corners.
 
 ## FTEMAT-6 What is not here
 
@@ -132,8 +142,8 @@ them.
 ## FTEMAT-7 The images
 
 **Source:** `gl/gl_shader.c`, `R_BuildDefaultTexnums`, `Shader_FindImage`; `client/image.c`,
-`Image_LocateHighResTexture`, `ReadRawImageFile`, `Image_ReadKTX1File`; `gl/gl_backend.c`,
-`Shader_BindTextureForPass`.
+`Image_LocateHighResTexture`, `ReadRawImageFile`, `Image_ReadKTX1File`, `Image_ReadDDSFile`;
+`gl/gl_backend.c`, `Shader_BindTextureForPass`.
 
 - **FTEMAT-7.1** An image is read once for a model, and once more for each other way that it is
   asked for.
@@ -151,23 +161,49 @@ them.
   and none. A name after `file:` is sought as it is, and nowhere else.
 - **FTEMAT-7.3** Of the files of FTEMAT-7.2 that are there, the one that is the soonest in the
   search path counts. Of two that are as soon, the one that is sought first does.
-- **FTEMAT-7.4** The folders of models are `models`, and before it that of the model itself. The
-  model's own is only sought in for a material without a folder in its name.
+- **FTEMAT-7.4** The folders of models are `models`, and before it that of the model itself. They
+  are only sought in for an image with the material's own name, with or without an ending. The
+  model's own is only sought in when that name has no folder. An image that a script names is not
+  sought in any of them.
 - **FTEMAT-7.5** An image may be taken without its alpha, which makes it solid, or with its colours
   multiplied by its alpha.
 - **FTEMAT-7.6** `$whiteimage` and `$blackimage` are no files. An image that a pass names and that
   is not there is black. A skin that is not there is the checker of a missing texture, in the black
   and white of the palette.
 - **FTEMAT-7.7** What is in a file says which kind it is, whatever its extension: PNG, JPEG, BMP,
-  DDS, KTX, TGA, PCX, or a picture of Quake's. Not FTE's: of a `.ktx` file ours reads the blocks of
-  S3's compression alone. Another one counts as a file that is there and cannot be read.
+  DDS, KTX, TGA, PCX, or a picture of Quake's. A file that cannot be read counts as one that is
+  there. Not FTE's: of a `.ktx` file ours reads the blocks of S3's compression alone.
 - **FTEMAT-7.8** The first of these that is there is an image of a skin:
-  - For the skin itself: the model's own picture, the material's `diffusemap`, and the image with
-    the material's name. The last is solid, unless the name starts with `{`.
+  - For the skin itself: the model's own picture, the material's `diffusemap`, the image of
+    FTEMAT-7.9, and the image with the material's name. The last is solid, unless the name starts
+    with `{`.
   - For what lies over it: the model's own picture, the one that the material names, and a file with
-    the name of one of its images and an ending. The ending is `_luma` or `_glow` for what shines,
-    `_shirt` for the shirt and `_pants` for the trousers. A pass of one that is not there is not
-    drawn.
+    the name of FTEMAT-7.9 or of the material, and an ending. The ending is `_luma` or `_glow` for
+    what shines, `_shirt` for the shirt and `_pants` for the trousers. A pass of one that is not
+    there is not drawn.
+- **FTEMAT-7.9** The image that names the others of its skin is that of `diffusemap`. Without one it
+  is the first that a `map` or an `animmap` names, when both of these hold:
+  - Its name does not start with `$`.
+  - The pass has not said before that its corners are elsewhere on the image.
+- **FTEMAT-7.10** A block of S3's compression has the colours of four by four texels. Two colours of
+  5, 6 and 5 bits are in it, and each texel has one of four:
+  - the first, the second, or one of the two that are a third of the way from either to the other;
+  - in `DXT1`, when the first is no higher a number than the second: the first, the second, the one
+    halfway, or a hole. A hole is black and has the alpha 0. In a `.ktx` file of OpenGL's first
+    kind it is solid.
+
+  The alpha is in the block too in the other kinds. `DXT2` and `DXT3` have 4 bits for each texel.
+  `DXT4` and `DXT5` have two alphas, and each texel has one of eight: the two and the six between
+  them, or, when the first is no higher than the second, the two, the four between them, 0 and 255.
+  An image whose sides are no multiple of four has a part of its last blocks.
+- **FTEMAT-7.11** A `.dds` file has blocks of FTEMAT-7.10, or texels of 1 to 4 bytes. Masks say which
+  bits of a texel are red, green, blue and alpha. A texel without a mask for its alpha is solid.
+  One of a single colour that has an alpha, or that the file calls a luminance, is grey. A file is
+  refused when it says a size for its rows or for the image, and that is not the size of its texels.
+  Not FTE's:
+  - Any masks will do. FTE knows a list of them.
+  - Only the first image of several is read.
+  - Blocks of other kinds than S3's and numbers of 16 bits and more are not read.
 
 ## FTEMAT-8 How a pass is drawn
 
@@ -190,9 +226,14 @@ them.
   half and more, and `ge128` those of less than half.
 - **FTEMAT-8.3** What is drawn first is said by the material. Of two that are drawn at the same
   time, the one that the scene has first is first.
-- **FTEMAT-8.4** Not FTE's: the fog of the map is on each pass, by how the pass is mixed. A pass
-  that adds goes to black in the fog, one that multiplies goes to white, and another goes to the
-  colour of the fog. So far away, no pass is seen. FTE has no fog on a pass without GLSL.
+- **FTEMAT-8.4** Not FTE's: the fog of the map is on each pass, by how the pass is mixed. FTE has no
+  fog on a pass without GLSL. In the fog a pass goes to what leaves the fog as it is, so far away no
+  pass is seen:
+  - One that adds goes to black, and so does one that leaves the less of what is there, the
+    brighter it is.
+  - One that multiplies goes to white, and to grey when it doubles the product.
+  - One of `blendfunc premul` goes to the colour of the fog, multiplied by its alpha.
+  - Another goes to the colour of the fog.
 - **FTEMAT-8.5** A Half-Life texture whose name starts with `DM_Base` has the colours that the
   player chose. The shirt is on the texels with the colours 160 to 191, and the trousers on those
   with 192 to 223.

@@ -482,7 +482,10 @@ impl Reader<'_> {
             "deferredlight" if is_of(Owner::Fte) => self.material.sort = Sort::DeferredLight,
             "deformvertexes" if is_of(Owner::Quake3) => self.read_deform(),
             "diffusemap" if is_of(Owner::Fte) || is_of(Owner::Doom3) => {
-                self.material.images.diffuse = self.next_image();
+                let image = self.next_image();
+                let images = &mut self.material.images;
+                images.named = image.as_ref().map(|image| image.name.clone());
+                images.diffuse = image;
             }
             "fullbrightmap" if is_of(Owner::Fte) => {
                 self.material.images.fullbright = self.next_image();

@@ -4,7 +4,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_shader.c, Shader_Readpass, Shader_BeginPass, Shader_EndPass, Shaderpass_MapGen, Shaderpass_Map, Shaderpass_AnimMap_Flag, Shaderpass_ClampMap, Shaderpass_VideoMap, Shaderpass_RGBGen, Shaderpass_AlphaGen, Shaderpass_AlphaShift, Shader_BlendFactor, Shaderpass_BlendFunc, Shaderpass_AlphaFunc, Shaderpass_DepthFunc, Shaderpass_TcMod, Shaderpass_Scale, Shaderpass_Scroll, Shaderpass_TcGen, Shaderpass_TexGen, Shaderpass_CubeMap, Shaderpass_CoD_NextBundle, Shaderpass_CoD_Requires, Shader_ProgBlendFunc
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_shader.c, Shader_Readpass, Shader_BeginPass, Shader_EndPass, Shaderpass_MapGen, Shaderpass_Map, Shaderpass_AnimMap_Flag, Shaderpass_ClampMap, Shaderpass_VideoMap, Shaderpass_RGBGen, Shaderpass_AlphaGen, Shaderpass_AlphaShift, Shader_BlendFactor, Shaderpass_BlendFunc, Shaderpass_AlphaFunc, Shaderpass_DepthFunc, Shaderpass_TcMod, Shaderpass_Scale, Shaderpass_Scroll, Shaderpass_TcGen, Shaderpass_TexGen, Shaderpass_CubeMap, Shaderpass_CoD_NextBundle, Shaderpass_CoD_Requires, Shaderpass_DefineMap, Shaderpass_QF_Material, Shader_ProgBlendFunc
 
 //! Reads the passes of a material (FTEMAT-4).
 
@@ -34,10 +34,22 @@ enum Fate {
     Dropped,
 }
 
+/// Which image a pass has of several that it names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Shown {
+    #[default]
+    Last,
+    /// The others are more images for the program of the pass.
+    First,
+}
+
 /// A pass being read.
 #[derive(Clone, Debug, Default)]
 struct Draft {
     pass: Pass,
+    /// What `nextbundle` starts, each multiplied with what is before it.
+    bundles: Vec<Pass>,
+    shown: Shown,
     /// `None` while the script says neither.
     place: Option<PlaceFrom>,
     alpha: Option<AlphaFrom>,
@@ -54,12 +66,27 @@ impl Pass {
     const MOST_MOVES: usize = 8;
     /// `SHADER_MAX_ANIMFRAMES`.
     const MOST_FRAMES: usize = 16;
+
+    /// This bundle as a pass over `first`, whose image it is multiplied with. `None` when `first` is
+    /// mixed with what is there in a way that a pass over it cannot follow.
+    fn over(self, first: &Self) -> Option<Self> {
+        let depth = match first.blend {
+            None | Some(Blend::OPAQUE) => DepthTest::Equal,
+            // It hides nothing, so there is no depth of its own to find.
+            Some(Blend::FILTER | Blend::FILTER_OF_SOURCE) => first.depth,
+            Some(_) => return None,
+        };
+        Some(Self { depth, ..self })
+    }
 }
 
 impl Reader<'_> {
     /// `Shader_Readpass`: reads a pass, behind its `{`.
     pub(super) fn read_pass(&mut self) {
         let mut draft = Draft::default();
+        if self.material.passes.is_empty() {
+            draft.pass.blend = self.material.program_blend;
+        }
         let mut conditions = Conditions::default();
         while !self.words.is_over() {
             let word = self.words.next(Within::TheText, Comma::Ends);
@@ -100,13 +127,18 @@ impl Reader<'_> {
     fn end_pass(&mut self, draft: Draft) {
         let Draft {
             mut pass,
+            bundles,
+            shown: _,
             place,
             alpha,
             stage,
             fate,
             depth,
         } = draft;
-        let is_full = self.material.passes.len() >= Pass::MOST;
+        let bundles = bundles.into_iter().filter_map(|bundle| bundle.over(&pass));
+        let bundles: Vec<_> = bundles.collect();
+        let count = self.material.passes.len().saturating_add(bundles.len());
+        let is_full = count >= Pass::MOST;
         if fate == Fate::Dropped || stage == Stage::Unlit || is_full {
             return;
         }
@@ -122,6 +154,7 @@ impl Reader<'_> {
             self.material.depth_said = true;
         }
         self.material.passes.push(pass);
+        self.material.passes.extend(bundles);
     }
 
     /// Reads the line of `key` in a pass (FTEMAT-4.2).
@@ -164,7 +197,8 @@ impl Reader<'_> {
             "map" if is_of(Owner::Quake3) => self.read_map(draft),
             "clampmap" if is_of(Owner::Quake3) => {
                 let word = self.words.word();
-                self.set_map(draft, &word, Wrap::Clamp);
+                let image = self.image(&word, Wrap::Clamp);
+                draft.show(Source::said(image));
             }
             "animmap" if is_of(Owner::Quake3) => self.read_frames(draft, Wrap::Repeat),
             "videomap" if is_of(Owner::Quake3) => {
@@ -178,6 +212,7 @@ impl Reader<'_> {
                 self.read_alien_arenas(draft, key);
             }
             "program" if is_of(Owner::Fte) => {
+                draft.shown = Shown::First;
                 self.words.next(Within::TheLine, Comma::Belongs);
             }
             "maskcolor" | "maskred" | "maskgreen" | "maskblue" | "maskalpha" | "alphatest"
@@ -295,15 +330,20 @@ impl Reader<'_> {
             "animclampmap" => self.read_frames(draft, Wrap::Clamp),
             "surroundmap" => self.read_cube(draft),
             "nextbundle" => {
-                let next = Draft {
-                    pass: Pass {
-                        blend: Some(Blend::FILTER),
-                        depth: DepthTest::Equal,
-                        ..Pass::default()
-                    },
-                    ..Draft::default()
-                };
-                self.end_pass(core::mem::replace(draft, next));
+                draft.bundles.push(Pass {
+                    blend: Some(Blend::FILTER),
+                    ..Pass::default()
+                });
+            }
+            "material" => {
+                let word = self.words.word();
+                self.words.skip_line();
+                if !word.is_empty() && word != "-" {
+                    self.material.images.diffuse = Some(self.image(&word, Wrap::Repeat));
+                }
+                draft.show(Source::Diffuse);
+                draft.pass.color = ColorFrom::Vertex;
+                draft.shown = Shown::First;
             }
             "requires" => {
                 if !self.condition() {
@@ -337,41 +377,33 @@ impl Reader<'_> {
         {
             word = self.words.word();
         }
-        // With a program, the later maps are more images for it.
-        if draft.pass.source == Source::Missing {
-            self.set_map(draft, &word, Wrap::Repeat);
-        }
+        let image = self.image(&word, Wrap::Repeat);
+        let name = image.name.clone();
+        let source = Source::said(image);
+        let place = if let Some(bundle) = draft.bundles.last_mut() {
+            bundle.place = source.usual_place();
+            bundle.source = source;
+            bundle.place
+        } else if draft.shown == Shown::Last || draft.pass.source == Source::Missing {
+            draft.show(source)
+        } else {
+            return;
+        };
+        self.name_images(&name, place);
     }
 
-    /// `Shaderpass_MapGen`: gives the pass the image that `word` names.
-    fn set_map(&mut self, draft: &mut Draft, word: &str, wrap: Wrap) {
-        let image = self.image(word, wrap);
-        let mut place = PlaceFrom::Texture;
-        draft.pass.source = match image.name.to_ascii_lowercase().as_str() {
-            "$lightmap" => {
-                place = PlaceFrom::Lightmap;
-                Source::Lightmap
-            }
-            "$diffuse" | "$paletted" => Source::Diffuse,
-            "$fullbright" => Source::Fullbright,
-            "$upperoverlay" => Source::Shirt,
-            "$loweroverlay" => Source::Trousers,
-            "$currentrender" => Source::Screen,
-            "$sourcecolour" => Source::ViewImage,
-            "" | "$deluxmap" | "$normalmap" | "$specular" | "$reflectcube" | "$reflectmask"
-            | "$displacement" | "$shadowmap" | "$lightcubemap" | "$sourcecube" | "$sourcedepth"
-            | "$reflection" | "$refraction" | "$refractiondepth" | "$ripplemap" | "$null" => {
-                Source::Missing
-            }
-            name if name.starts_with("$gbuffer") => Source::Missing,
-            _ => Source::Image(image),
-        };
-        draft.place.get_or_insert(place);
+    /// The first image that the script names without a `$`, and that lies as it does on the model,
+    /// gives its name to the others of the skin.
+    fn name_images(&mut self, name: &str, place: PlaceFrom) {
+        if place == PlaceFrom::Texture && !name.is_empty() && !name.starts_with('$') {
+            let images = &mut self.material.images;
+            images.named.get_or_insert_with(|| name.to_owned());
+        }
     }
 
     /// `Shaderpass_AnimMap_Flag`.
     fn read_frames(&mut self, draft: &mut Draft, wrap: Wrap) {
-        draft.place.get_or_insert(PlaceFrom::Texture);
+        let place = *draft.place.get_or_insert(PlaceFrom::Texture);
         let rate = self.float(0.0);
         let mut images = Vec::new();
         loop {
@@ -382,6 +414,9 @@ impl Reader<'_> {
             if images.len() < Pass::MOST_FRAMES {
                 images.push(self.image(&word, wrap));
             }
+        }
+        if let Some(first) = images.first() {
+            self.name_images(&first.name, place);
         }
         draft.pass.source = Source::Frames { rate, images };
     }
@@ -515,7 +550,45 @@ impl Reader<'_> {
     }
 }
 
+impl Source {
+    /// `Shaderpass_MapGen`: what `image` names.
+    fn said(image: ImageUse) -> Self {
+        match image.name.to_ascii_lowercase().as_str() {
+            "$lightmap" => Self::Lightmap,
+            "$diffuse" | "$paletted" => Self::Diffuse,
+            "$fullbright" => Self::Fullbright,
+            "$upperoverlay" => Self::Shirt,
+            "$loweroverlay" => Self::Trousers,
+            "$currentrender" => Self::Screen,
+            "$sourcecolour" => Self::ViewImage,
+            "" | "$deluxmap" | "$normalmap" | "$specular" | "$reflectcube" | "$reflectmask"
+            | "$displacement" | "$shadowmap" | "$lightcubemap" | "$sourcecube" | "$sourcedepth"
+            | "$reflection" | "$refraction" | "$refractiondepth" | "$ripplemap" | "$null" => {
+                Self::Missing
+            }
+            name if name.starts_with("$gbuffer") => Self::Missing,
+            _ => Self::Image(image),
+        }
+    }
+
+    /// Where the corners are on it when a pass does not say.
+    fn usual_place(&self) -> PlaceFrom {
+        if *self == Self::Lightmap {
+            PlaceFrom::Lightmap
+        } else {
+            PlaceFrom::Texture
+        }
+    }
+}
+
 impl Draft {
+    /// Gives the pass the image `source`, and says where its corners are on it.
+    fn show(&mut self, source: Source) -> PlaceFrom {
+        let place = *self.place.get_or_insert_with(|| source.usual_place());
+        self.pass.source = source;
+        place
+    }
+
     fn add_move(&mut self, moved: Moved) {
         if self.pass.moves.len() < Pass::MOST_MOVES {
             self.pass.moves.push(moved);

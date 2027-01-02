@@ -307,6 +307,8 @@ impl Blend {
     pub(crate) const FILTER: Self = Self::of(Factor::TargetColor, Factor::Zero);
     /// `filter` the other way round.
     pub(crate) const FILTER_OF_SOURCE: Self = Self::of(Factor::Zero, Factor::SourceColor);
+    /// Twice the product of both.
+    pub(crate) const DOUBLED: Self = Self::of(Factor::TargetColor, Factor::SourceColor);
     pub(crate) const ADD: Self = Self::of(Factor::One, Factor::One);
     /// It replaces what is there, though the script says how to mix.
     pub(crate) const OPAQUE: Self = Self::of(Factor::One, Factor::Zero);
@@ -415,6 +417,8 @@ pub(crate) struct Images {
     pub fullbright: Option<ImageUse>,
     pub shirt: Option<ImageUse>,
     pub trousers: Option<ImageUse>,
+    /// `mapname`: the name that those have before an ending which the script does not name.
+    pub named: Option<String>,
 }
 
 /// How something is drawn.
@@ -613,12 +617,13 @@ impl Material {
         let lit = self.passes.iter().position(is_lit);
         let kept = match lit {
             Some(lit) => self.passes.swap_remove(lit),
+            None if self.passes.len() == 1 => Pass {
+                source: Source::Image(ImageUse::new(ImageUse::WHITE)),
+                ..self.passes.swap_remove(light)
+            },
             None => {
                 self.passes.remove(light);
                 let still = self.passes.iter().position(|pass| pass.moves.is_empty());
-                if self.passes.is_empty() {
-                    return;
-                }
                 self.passes.swap_remove(still.unwrap_or(0))
             }
         };
