@@ -323,7 +323,7 @@ impl World {
     /// `SV_Fraglogfile_f` (QW-20.4): the frag log file closed, or the first of `frag_0.log`
     /// to `frag_999.log` under `com_gamedir` that is not there created and every frag
     /// written to it.
-    pub(super) fn fraglogfile_operator(&mut self) {
+    pub(crate) fn fraglogfile_operator(&mut self) {
         if self.server.quakeworld.log.fraglogfile.take().is_some() {
             self.print("Frag file logging off.\n");
             return;

@@ -42,6 +42,8 @@ use crate::world::{ClientCommand, HostCommand, RestartFrom, World, WorldError};
 
 mod fteqw;
 
+pub(crate) use self::fteqw::{Change, next_line as next_fteqw_line};
+
 /// `VERSION` (`WinQuake/quakedef.h`), which `version` and `status` print.
 pub(crate) const VERSION: &str = "1.09";
 
@@ -744,7 +746,7 @@ impl World {
     )]
     pub(crate) fn execute_line(&mut self, progs: &Progs<'_>, line: &[u8]) -> Flow {
         let words = if self.profile().starts_as_fte() {
-            self.fteqw_words(line)
+            Words::of_fteqw(self.server.builtins.engine(), line)
         } else {
             tokenize(line, ParseRules::of(self.game()))
         };
@@ -758,7 +760,7 @@ impl World {
                 .get(n)
                 .map_or_default(|w| String::from_utf8_lossy(w).into_owned())
         };
-        if self.profile().starts_as_fte() && self.fteqw_command(progs, &name, &words) {
+        if self.profile().starts_as_fte() && self.fteqw_command(progs, &name, &words, line) {
             return Flow::Next;
         }
         // QW-15.7: QuakeWorld's operator commands come before Quake's of the same name, on the
@@ -941,7 +943,7 @@ impl World {
             "sizeup" => self.size_view(progs, VIEWSIZE_STEP),
             "sizedown" => self.size_view(progs, -VIEWSIZE_STEP),
             forwarded if FORWARDED.contains(&forwarded) => self.forward(&words, Forward::Named),
-            _ => self.alias_or_setting(progs, &words, &first),
+            _ => self.alias_or_setting(progs, &words, line, &first),
         }
         Flow::Next
     }
@@ -972,8 +974,13 @@ impl World {
         }
     }
 
-    /// `Cmd_Echo_f`: each argument and a space, then a line feed.
+    /// `Cmd_Echo_f`: each argument and a space, then a line feed. FTE puts spaces only between
+    /// them (FTEBI-39.8).
     fn echo(&mut self, words: &Words) {
+        if self.profile().starts_as_fte() {
+            self.print(words.echoed());
+            return;
+        }
         let mut text = Vec::new();
         for word in words.argv.iter().skip(1) {
             text.extend_from_slice(word);
@@ -1065,8 +1072,9 @@ impl World {
     }
 
     /// An alias (`Cbuf_InsertText` of its text), else a setting (`Cvar_Command`), else
-    /// "Unknown command" (PHYS-13.3).
-    fn alias_or_setting(&mut self, progs: &Progs<'_>, words: &Words, first: &[u8]) {
+    /// "Unknown command" (PHYS-13.3). FTE asks the program about what the host's console does not
+    /// know (FTEBI-38.5).
+    fn alias_or_setting(&mut self, progs: &Progs<'_>, words: &Words, line: &[u8], first: &[u8]) {
         let name = String::from_utf8_lossy(first).into_owned();
         let find = |aliases: &[(String, String)]| {
             aliases
@@ -1083,7 +1091,18 @@ impl World {
         }
         let cvars = &self.server.builtins.engine().cvars;
         let Some(text) = own_text.or_else(|| cvars.text(&name).map(str::to_owned)) else {
-            if self.warns() {
+            let asked = match self.console_kind {
+                // The console has no frame that a breakpoint could hold.
+                ConsoleKind::Host => {
+                    self.without_debugger(|world| world.call(progs).program_runs(line))
+                }
+                ConsoleKind::Client | ConsoleKind::Bot => Ok(false),
+            };
+            let is_done = asked.unwrap_or_else(|error| {
+                self.print(format!("{}\n", error.message()));
+                true
+            });
+            if !is_done && self.warns() {
                 self.print(format!("Unknown command \"{name}\"\n"));
             }
             return;

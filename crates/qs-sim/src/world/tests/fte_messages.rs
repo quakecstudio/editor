@@ -739,12 +739,12 @@ fn a_centre_print_waits_for_room() {
         "void(entity e, float level, string s) sprint = #24;\n\
          void(entity e, string s) centerprint = #73;\nentity(entity e) nextent = #47;\n\
          float(entity e) isbackbuffered = #234;\n\
-         void() StartFrame = { local entity e; local float i; e = nextent(world); \
+         void() StartFrame = { local entity e; e = nextent(world); \
          if (!e.frags) return; e.frags = 0; centerprint(e, \"centre\"); \
          if (isbackbuffered(e)) sprint(e, 2, \"too early\"); \
-         while (i < 60) { i = i + 1; \
+         while (!isbackbuffered(e)) { \
          sprint(e, 2, \"a text that is long enough to fill a message when it is sent often\"); } \
-         if (isbackbuffered(e)) sprint(e, 2, \"it waits\"); };",
+         sprint(e, 2, \"it waits\"); };",
     );
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let options = LoadOptions {

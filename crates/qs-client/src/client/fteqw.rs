@@ -3,7 +3,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_parse.c, CL_ParsePrecache
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/cl_parse.c, CL_ParsePrecache, CL_ParsePortalState
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/gl/gl_rlight.c, R_UpdateLightStyle
 
 //! What FTE's server tells a client besides its game's own messages: names added to the lists
@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 
 use qc_vm::convert::int_to_float;
 use qs_sim::protocol::fteqw::{
-    PRECACHE_EFFECT, PRECACHE_SOUND, STYLE_COLORS, STYLE_TINT_SCALE, STYLE_TINTED, STYLE_WIDE,
-    SVC_LIGHTSTYLECOL, SVC_MODELLIST_SHORT, SVC_PRECACHE, SVC_SOUND_EXTENDED, SVC_SOUNDLIST_SHORT,
-    SVC_STATIC_SOUND_EXTENDED,
+    PORTAL_SHORTS, PRECACHE_EFFECT, PRECACHE_SOUND, STYLE_COLORS, STYLE_TINT_SCALE, STYLE_TINTED,
+    STYLE_WIDE, SVC_LIGHTSTYLECOL, SVC_MODELLIST_SHORT, SVC_PRECACHE, SVC_SETPORTALSTATE,
+    SVC_SOUND_EXTENDED, SVC_SOUNDLIST_SHORT, SVC_STATIC_SOUND_EXTENDED,
 };
 use qs_units::Vec3;
 
@@ -47,6 +47,8 @@ const MAX_MODELS: usize = 16384;
 const MAX_SOUNDS: usize = 4096;
 /// `MAX_SSPARTICLESPRE`.
 const MAX_EFFECTS: usize = 1024;
+/// The numbers of `svc_setportalstate`: the portal's and two areas'.
+const PORTAL_NUMBERS: usize = 3;
 const WHITE: Vec3 = Vec3::splat(1.0);
 const BYTE_BITS: u32 = 8;
 const SHORT_BITS: i32 = 0xffff;
@@ -169,6 +171,10 @@ impl Client {
             }
             _ => {}
         }
+        if cmd == SVC_SETPORTALSTATE {
+            Self::read_portal_state(r);
+            return Ok(None);
+        }
         if let Some(read) = self.read_effect(cmd, r, rand, events) {
             return read.map(|()| None);
         }
@@ -188,6 +194,18 @@ impl Client {
             told.keep(subject, cmd, r.read_since(body));
         }
         Ok(moved)
+    }
+
+    /// `CL_ParsePortalState` (FTEBI-39.7). No map of Quake's has portals to open.
+    fn read_portal_state(r: &mut Reader<'_>) {
+        let parts = r.byte();
+        for _ in 0..PORTAL_NUMBERS {
+            if parts & PORTAL_SHORTS != 0 {
+                r.short();
+            } else {
+                r.byte();
+            }
+        }
     }
 
     /// How many names a list of QuakeWorld's has room for: `own`, or FTE's `fteqw` (FTEBI-2.2).

@@ -30,6 +30,7 @@ use crate::clients::{ClientId, ClientParms, ClientSlot, NUM_SPAWN_PARMS};
 use crate::console::LocalConsole;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::protocol::ProtocolVersion;
+use crate::server::Life;
 use crate::settings::{
     FTE_SERVERINFO, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings, saved_settings,
 };
@@ -270,6 +271,11 @@ impl World {
         };
         self.close_program();
         let engine = self.server.builtins.engine();
+        // The program may have changed these as it was told that the level ends.
+        host.rng = engine.rng;
+        host.cvars.clone_from(&engine.cvars);
+        host.buffer.clone_from(&engine.command_buffer);
+        host.aliases.clone_from(&self.server.aliases);
         host.system = engine.host.clone();
         host.fte = engine.fte.lasting();
         open
@@ -280,6 +286,32 @@ impl World {
         let engine = self.server.builtins.engine_mut();
         engine.files = open.files;
         engine.fte = open.fte;
+        if engine.server_active {
+            self.server.fte.life = Life::Runs;
+        }
+    }
+
+    /// Tells the program that its level ends, once (FTEBI-38.9). A host calls this before
+    /// [`World::end_program`] and [`World::shut_down_server`]. A level that is still loading ends
+    /// too. No breakpoint stops the program here, because nothing can go on from it.
+    pub fn tell_level_ends(&mut self, progs: &Progs<'_>) {
+        let told = self.without_debugger(|world| world.call(progs).program_ends());
+        if let Err(error) = told {
+            self.print(format!("{}\n", error.message()));
+        }
+    }
+
+    /// The level never ran, so its program is not told that it ends.
+    pub fn forget_level(&mut self) {
+        self.server.fte.life = Life::Over;
+    }
+
+    /// Runs `f` with no breakpoint to stop at.
+    pub(crate) fn without_debugger<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let debugger = self.server.debugger.take();
+        let given = f(self);
+        self.server.debugger = debugger;
+        given
     }
 
     /// The host's side of the builtins that read and write files.

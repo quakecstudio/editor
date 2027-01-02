@@ -10,6 +10,13 @@
 /// The characters that no setting's name may have.
 pub(crate) const REFUSED: &[u8] = b"\"^$ \t\r\n;";
 
+/// `"%f"` without the zeros at its end, as a setting is given a number.
+#[must_use]
+pub fn written(value: f32) -> String {
+    let text = format!("{value:.6}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
 /// The second names of settings, `name2`, each with the name of the setting it stands for.
 pub const SECOND_NAMES: [(&str, &str); 24] = [
     // Not FTE's: the name that uHexen2, and so our host, has for the class of the player.

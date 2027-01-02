@@ -20,6 +20,8 @@ use crate::server::ServerCall;
 use crate::spawn::c_atof;
 use crate::user_commands::{COLOR_MASK, COLOR_SHIFT, atoi};
 
+/// The address of a player on this computer.
+pub(crate) const LOOPBACK_ADDRESS: &str = "QLoopBack";
 const NO_DOWNLOAD: &[u8] = b"-1";
 /// The keys of FTE's that no server of ours has a value for: its bans, its certificates and its
 /// ranks.
@@ -394,7 +396,7 @@ impl ServerCall<'_, '_, '_> {
         match key {
             b"ip" | b"realip" if !slot.is_in_use() => Vec::new(),
             b"ip" | b"realip" if is_bot => b"bot".to_vec(),
-            b"ip" | b"realip" => b"QLoopBack".to_vec(),
+            b"ip" | b"realip" => LOOPBACK_ADDRESS.into(),
             // Our client runs no program of the game's.
             b"csqcactive" | b"*csqcactive" => b"0".to_vec(),
             b"ping" | b"svping" if is_bot => b"0".to_vec(),

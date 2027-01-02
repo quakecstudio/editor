@@ -22,6 +22,10 @@ impl Args {
         let path = self.save_path(name);
         game.console_line(&format!("Saving game to {}...\n", path.display()));
         if let Some(text) = game.save() {
+            // `FS_CreatePath`: a new install has no `fte` folder yet (FS-7.6).
+            if self.profile.starts_as_fte() {
+                let _created = std::fs::create_dir_all(self.game_dir());
+            }
             match std::fs::write(&path, text) {
                 Ok(()) => game.console_line("done.\n"),
                 Err(_) => game.console_line("ERROR: couldn't open.\n"),
@@ -50,6 +54,10 @@ impl Args {
             }
         };
         let mut host = game.world().host_state();
+        if let Err(error) = self.find_map(&save.map, &host) {
+            game.console_line(&format!("{error}\n"));
+            return Outcome::Stay;
+        }
         // `Host_Loadgame_f`: "`CL_Disconnect_f ();`" first.
         demos.before_level(Connection::New, game, client);
         let open = game.end_program(&mut host);
@@ -128,16 +136,31 @@ impl Args {
             .map_or_default(Hexen2::mission_pack),
         );
         let mut host = game.world().host_state();
-        let map = match host.load_hexen2_game(&save, masks) {
+        // The game is read into a copy first, so that the program is not told of an end that does
+        // not come.
+        let map = host
+            .clone()
+            .load_hexen2_game(&save, masks)
+            .map_err(|error| error.to_string())
+            .and_then(|map| match self.find_map(&map, &host) {
+                Ok(()) => Ok(map),
+                Err(error) => Err(error.to_string()),
+            });
+        let map = match map {
             Ok(map) => map,
             Err(error) => {
                 game.console_line(&format!("{error}\n"));
                 return Outcome::Stay;
             }
         };
+        // The program's last words come before what the saved game sets.
+        let open = game.end_program(&mut host);
+        if let Err(error) = host.load_hexen2_game(&save, masks) {
+            game.console_line(&format!("{error}\n"));
+            return Outcome::Stay.or_resume(game, open);
+        }
         // `Host_Loadgame_f`: "`CL_Disconnect();`" first.
         demos.before_level(Connection::New, game, client);
-        let open = game.end_program(&mut host);
         let request = LevelRequest {
             arrival: Some(Arrival::Load),
             recorder: Some(demos.recorder()),

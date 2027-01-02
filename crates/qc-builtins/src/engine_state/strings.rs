@@ -75,6 +75,9 @@ pub enum StaticBuffer {
     /// QuakeWorld's `client_t` `name` of a client slot, which the slot's edict's `netname`
     /// points to, `ent->v.netname = PR_SetString(host_client->name);` (QW-4.2).
     ClientName(ClientSlot),
+    /// FTE's `client_t` `team` of a client slot, which the field that `teamfield` names points to
+    /// (FTEBI-39.6).
+    ClientTeam(ClientSlot),
     /// One of Hexen II's [`H2_STRINGTEMP_BUFFERS`] `pr_string_temp` buffers, by its place in
     /// the ring (H2-4.5).
     TempRing(usize),

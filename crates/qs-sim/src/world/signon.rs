@@ -16,12 +16,13 @@
 //! by the program's `PutClientInServer`, and its first move. QuakeWorld's clients enter by their
 //! own messages, in `quakeworld/userinfo.rs`.
 
+use qc_builtins::info::InfoTable;
 use qc_progs::{Game, Progs};
 use qc_types::Slot;
 use qc_vm::convert::float_to_int;
 
 use super::{World, WorldError};
-use crate::clients::{ClientId, ConnectParms, SlotKind};
+use crate::clients::{ClientId, ConnectParms, LOOPBACK_ADDRESS, SlotKind};
 use crate::spawn::{PlayerClass, ftoi};
 use crate::user_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage};
 
@@ -53,7 +54,7 @@ impl World {
     /// bring it in (NET-7.4, PHYS-10): every stage of [`Signon`] at once, as a host that does
     /// not count the frames between them does. Returns its slot, `None` when every slot is
     /// active, where id's server stops with "Host_CheckForNewClients: no free clients" and the
-    /// world refuses the client instead (NET-7.4).
+    /// world refuses the client instead (NET-7.4), and when the program keeps it out (FTEBI-38.8).
     ///
     /// # Errors
     ///
@@ -70,14 +71,14 @@ impl World {
             }
             Game::Quake | Game::Hexen2 => {}
         }
-        self.connect_stages(progs, id)?;
-        Ok(Some(id))
+        Ok(self.connect_stages(progs, id)?.then_some(id))
     }
 
     /// A local client enters the game in slot `id`, as [`World::connect`] brings one into the
     /// first free slot: the preview host's other local players come back to their own slots
     /// on the next level, so each takes the parms its slot carried (NET-7.13). Returns false,
-    /// and does nothing, when the slot is active or past the last.
+    /// and does nothing, when the slot is active or past the last, or when the program keeps the
+    /// client out (FTEBI-38.8).
     ///
     /// # Errors
     ///
@@ -97,12 +98,12 @@ impl World {
             }
             Game::Quake | Game::Hexen2 => {}
         }
-        self.connect_stages(progs, id)?;
-        Ok(true)
+        self.connect_stages(progs, id)
     }
 
-    /// Every stage of [`Signon`] for a local client in slot `id`, at once.
-    fn connect_stages(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<(), WorldError> {
+    /// Every stage of [`Signon`] for a local client in slot `id`, at once. Gives `false` for one
+    /// that the program keeps out (FTEBI-38.8).
+    fn connect_stages(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<bool, WorldError> {
         for stage in [
             Signon::Connect,
             Signon::Prespawn,
@@ -116,13 +117,16 @@ impl World {
                 self.restore_client(progs, id).map_err(WorldError::Hub)?;
             }
             self.signon(progs, id, stage)?;
+            if !self.server.clients.is_active(id) {
+                return Ok(false);
+            }
             // PHYS-10.8: the spawn stage's frame ends with `SV_UpdateToReliableMessages`, so
             // the name and colours the client sent follow the spawn message.
             if stage == Signon::Spawn {
                 self.call(progs).update_to_reliable_messages();
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// `CL_SignonReply`'s answer before `spawn` (PHYS-10.8): the first client's `name` and
@@ -136,9 +140,7 @@ impl World {
             match self.game() {
                 Game::Hexen2 => {
                     let class = format!("playerclass {}\n", self.class_in_turn(id).number());
-                    self.call(progs)
-                        .client_command(id.edict(), class.as_bytes(), ClientStage::Connecting)
-                        .map_err(WorldError::Frame)?;
+                    self.reply_with(progs, id, class.as_bytes())?;
                 }
                 Game::Quake | Game::QuakeWorld => {}
             }
@@ -161,11 +163,23 @@ impl World {
         }
         replies.push(format!("color {top} {bottom}\n"));
         for text in replies {
-            self.call(progs)
-                .client_command(id.edict(), text.as_bytes(), ClientStage::Connecting)
-                .map_err(WorldError::Frame)?;
+            self.reply_with(progs, id, text.as_bytes())?;
         }
         Ok(())
+    }
+
+    /// The command `text` of client `id`, which is not in the game yet.
+    pub(super) fn reply_with(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        text: &[u8],
+    ) -> Result<(), WorldError> {
+        self.call(progs)
+            .client_command(id.edict(), text, ClientStage::Connecting)
+            .map_err(WorldError::Frame)?;
+        // FTE's program may give the command back.
+        self.do_waiting(progs)
     }
 
     /// The Hexen II class a client other than the first sends in slot `id` (H2-29.2, BOT-10.1):
@@ -225,6 +239,12 @@ impl World {
             };
             carried.map_or(ConnectParms::New, ConnectParms::Carried)
         };
+        if kind == SlotKind::Local
+            && matches!(parms, ConnectParms::New)
+            && self.keeps_out(progs, id)?
+        {
+            return Ok(());
+        }
         let mut call = self.call(progs);
         // NET-2.1: a host that did not settle the world has its baselines made now.
         if call.server.messages.baselines.is_empty() {
@@ -232,6 +252,24 @@ impl World {
         }
         call.connect_client(id, kind, parms)
             .map_err(WorldError::Frame)
+    }
+
+    /// Whether the program keeps out the client that asks for slot `id` of a game without packets
+    /// (FTEBI-38.8). The console says why.
+    fn keeps_out(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<bool, WorldError> {
+        let version = self.server.messages.protocol.version();
+        let info = self.server.builtins.engine().cvars.info();
+        let userinfo = info
+            .table(InfoTable::User(id.info_slot()))
+            .as_bytes()
+            .to_vec();
+        let mut call = self.call(progs);
+        let refusal = call.program_refuses(LOOPBACK_ADDRESS, &userinfo, Some(version));
+        let Some(reason) = refusal.map_err(WorldError::Frame)? else {
+            return Ok(false);
+        };
+        self.print([reason.as_slice(), b"\n"].concat());
+        Ok(true)
     }
 
     /// `Host_Spawn_f` (PHYS-10.1): client `id`'s edict cleared and named, its parms set, then

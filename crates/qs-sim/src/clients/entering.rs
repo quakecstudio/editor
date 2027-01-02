@@ -7,6 +7,7 @@
 
 //! How FTE's server brings a client into the game (FTEBI-21.57, FTEBI-21.58).
 
+use qc_builtins::engine_state::StaticBuffer;
 use qc_builtins::info::InfoTable;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
@@ -28,7 +29,8 @@ const HEALTH: f32 = 100.0;
 /// `DEFAULT_VIEWHEIGHT`.
 const VIEW_HEIGHT: f32 = 22.0;
 /// The fields that have a player's looks, and the keys of its info string that say them.
-const PLAYER_LOOKS: [(&str, &[u8]); 2] = [("playermodel", b"model"), ("playerskin", b"skin")];
+pub(super) const PLAYER_LOOKS: [(&str, &[u8]); 2] =
+    [("playermodel", b"model"), ("playerskin", b"skin")];
 /// Its box on a map without a hull for players.
 const PLAYER: Bounds = Bounds::new(Vec3::new(-16.0, -16.0, -24.0), Vec3::new(16.0, 16.0, 32.0));
 
@@ -48,6 +50,24 @@ impl ServerCall<'_, '_, '_> {
         self.set_progs_field(n, "maxspeed", Slot::from_f32(fastest));
         self.set_float(n, "movetype", MoveType::Noclip.to_float());
         self.set_float(n, "frags", 0.0);
+        self.give_team(id);
+    }
+
+    /// The field that `teamfield` has named holds `client->team`, which follows the client's team
+    /// (FTEBI-39.6).
+    fn give_team(&mut self, id: ClientId) {
+        let Some(field) = self.server.fte.team_field else {
+            return;
+        };
+        let team = self.info_text(InfoTable::User(id.info_slot()), b"team");
+        let strings = &mut self.server.builtins.engine_mut().strings;
+        let value = strings.set_static(StaticBuffer::ClientTeam(id.info_slot()), team);
+        let (machine, _) = self.vm.program();
+        let entity = EdictNumber::new(id.edict());
+        // A number that is no field's writes nothing.
+        let _old = machine
+            .edicts_mut()
+            .set_field(entity, field, Slot::from_i32(value));
     }
 
     /// `SV_Begin_Core`: a client enters the game, with the parms it came with in the program's
@@ -101,7 +121,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Sets text field `name` of the progs, when it has one.
-    fn set_progs_text(&mut self, n: usize, name: &str, text: Vec<u8>) {
+    pub(super) fn set_progs_text(&mut self, n: usize, name: &str, text: Vec<u8>) {
         if self.progs_field(n, name).is_some() {
             let text = self.server.builtins.engine_mut().strings.make(text);
             self.set_progs_field(n, name, Slot::from_i32(text));

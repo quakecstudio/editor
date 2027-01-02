@@ -698,6 +698,7 @@ impl FteHost for Server {
     ) -> Option<Result<(), RunError>> {
         let mut call = ServerCall::in_builtin(context, self);
         call.map_builtin(function)
+            .or_else(|| call.command_builtin(function))
             .or_else(|| call.slot_builtin(function))
             .or_else(|| call.info_builtin(function))
             .or_else(|| call.serving_builtin(function))

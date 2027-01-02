@@ -37,9 +37,10 @@ use crate::messages::ServerMessages;
 use crate::messages::{ClientMessages, GameKind, Listeners, MoveUse, ServerCounts};
 use crate::player::{UserCmd, move_angle};
 use crate::protocol::ProtocolVersion;
-use crate::server::{ModelFiles, Server, ServerCall, field_slot};
+use crate::server::{ModelFiles, Sender, Server, ServerCall, field_slot};
 use crate::spawn::LoadError;
 use crate::user_commands::{ClientStage, KickBy, SignonCommand, Words};
+use crate::world::quakeworld::admin::Columns;
 
 mod bodies;
 mod bots;
@@ -254,6 +255,7 @@ impl World {
     /// and builtins that read `sv.active` act as with no server from now on. The program ends.
     pub fn shut_down_server(&mut self) {
         self.close_program();
+        self.forget_level();
         self.server.builtins.engine_mut().server_active = false;
     }
 
@@ -400,6 +402,7 @@ impl World {
                 .physics(frametime, &clients)
                 .map_err(WorldError::Frame)?;
         }
+        self.do_waiting(progs)?;
         // VIEW-7.11: QuakeSpasm's devstats count the edicts in use before the messages.
         let edicts = self.machine.edicts();
         let active = (0..edicts.num_edicts())
@@ -446,21 +449,8 @@ impl World {
             if !self.server.clients.is_active(id) {
                 return Ok(());
             }
-            let stage = if self.is_spawned(id) {
-                ClientStage::Spawned
-            } else {
-                ClientStage::Connecting
-            };
-            let stage = self
-                .call(progs)
-                .client_command(id.edict(), &text, stage)
-                .map_err(WorldError::Frame)?;
-            match stage {
-                Some(SignonCommand::Prespawn) => self.signon(progs, id, Signon::Prespawn)?,
-                Some(SignonCommand::Spawn) => self.signon(progs, id, Signon::Spawn)?,
-                Some(SignonCommand::Begin) => self.signon(progs, id, Signon::Begin)?,
-                None => {}
-            }
+            self.do_client_command(progs, id, &text, Sender::Client)?;
+            self.do_waiting(progs)?;
         }
         let Some(slot) = self
             .server
@@ -519,6 +509,32 @@ impl World {
         Ok(())
     }
 
+    /// The string command `text` of client `id` in Quake or Hexen II, which `sender` gave
+    /// (PHYS-11.1).
+    fn do_client_command(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        text: &[u8],
+        sender: Sender,
+    ) -> Result<(), WorldError> {
+        let stage = if self.is_spawned(id) {
+            ClientStage::Spawned
+        } else {
+            ClientStage::Connecting
+        };
+        let stage = self
+            .call(progs)
+            .command_from(sender, id.edict(), text, stage)
+            .map_err(WorldError::Frame)?;
+        match stage {
+            Some(SignonCommand::Prespawn) => self.signon(progs, id, Signon::Prespawn),
+            Some(SignonCommand::Spawn) => self.signon(progs, id, Signon::Spawn),
+            Some(SignonCommand::Begin) => self.signon(progs, id, Signon::Begin),
+            None => Ok(()),
+        }
+    }
+
     /// The debugger the frames run with, `None` to run without one (WORLD-9.6).
     pub fn set_debugger(&mut self, debugger: Option<Debugger>) {
         self.server.debugger = debugger;
@@ -550,7 +566,7 @@ impl World {
 
     /// `Host_Status_f`'s lines (PHYS-13.10, NET-7.6), for the console.
     pub(crate) fn status_lines(&mut self, progs: &Progs<'_>) -> Vec<Vec<u8>> {
-        self.call(progs).status_lines()
+        self.call(progs).status_lines(Columns::Wide)
     }
 
     /// `kick` from the host's console (NET-7.6).

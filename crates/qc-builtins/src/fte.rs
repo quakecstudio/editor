@@ -41,7 +41,7 @@ pub use error::FteError;
 pub use extensions::{Logic, Mvdsv, Offered, Rules, Taken};
 use extensions::{MVDSV, RERELEASE};
 pub use parse::{Escapes, quoted};
-pub use settings::SECOND_NAMES;
+pub use settings::{SECOND_NAMES, written};
 pub use state::{FteState, MapKey, MapWord, Versions};
 pub use table::Function;
 pub use value::EntityWords;

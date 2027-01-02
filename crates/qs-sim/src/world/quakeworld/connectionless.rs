@@ -351,12 +351,31 @@ impl World {
             }
             b"rcon" => self.svc_remote_command(progs, from, &words, packet),
             _ => {
+                let sender = self.client_at(from);
+                let asked = after_header(packet);
+                let mut call = self.call(progs);
+                let is_read = call.program_reads_packet(&from.to_string(), sender, asked);
+                if is_read.map_err(WorldError::Frame)? {
+                    return Ok(());
+                }
                 let mut text = format!("bad connectionless packet from {from}:\n").into_bytes();
                 text.extend_from_slice(line);
                 text.push(b'\n');
                 self.con_printf(progs, &text)
             }
         }
+    }
+
+    /// The client whose address is `from`.
+    fn client_at(&self, from: NetAdr) -> Option<ClientId> {
+        self.server.clients.iter().find_map(|(id, slot)| {
+            let client = match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => client,
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => return None,
+            };
+            let link = client.connection.link()?;
+            (link.netchan.remote_address == from).then_some(id)
+        })
     }
 
     /// `Con_Printf (text)` from the server.

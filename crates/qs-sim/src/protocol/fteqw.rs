@@ -3,7 +3,7 @@
 // Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/protocol.h, svcfte_soundextended, svcfte_soundlistshort, svcfte_lightstylecol, svcfte_modellistshort, svcfte_precache, svcfte_cgamepacket, svcfte_cgamepacket_sized, svcfte_temp_entity_sized, svcfte_spawnstaticsound2, svcfte_particle2, svcfte_particle3, svcfte_particle4, svcfte_customtempent, svcfte_showpic, svcfte_hidepic, svcfte_movepic, svcfte_updatepic, svcfte_effect, svcfte_effect2, svcfte_trailparticles, svcfte_pointparticles, svcfte_pointparticles1, CTE_CUSTOMCOUNT, CTE_ISBEAM, FTESND_MOREFLAGS, FTESND_TIMEOFS, FTESND_PITCHADJ, FTESND_VELOCITY
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/protocol.h, svc_setportalstate, svcfte_soundextended, svcfte_soundlistshort, svcfte_lightstylecol, svcfte_modellistshort, svcfte_precache, svcfte_cgamepacket, svcfte_cgamepacket_sized, svcfte_temp_entity_sized, svcfte_spawnstaticsound2, svcfte_particle2, svcfte_particle3, svcfte_particle4, svcfte_customtempent, svcfte_showpic, svcfte_hidepic, svcfte_movepic, svcfte_updatepic, svcfte_effect, svcfte_effect2, svcfte_trailparticles, svcfte_pointparticles, svcfte_pointparticles1, CTE_CUSTOMCOUNT, CTE_ISBEAM, FTESND_MOREFLAGS, FTESND_TIMEOFS, FTESND_PITCHADJ, FTESND_VELOCITY
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/client/sound.h, CF_SV_RELIABLE, CF_FORCELOOP, CF_NOSPACIALISE, CF_NOREVERB, CF_FOLLOW, CF_NOREPLACE, CF_SV_UNICAST, CF_SV_SENDVELOCITY, CF_NETWORKED
 
 //! The messages that FTE's server adds to each game's own, from `engine/common/protocol.h`.
@@ -38,6 +38,13 @@ pub const SVC_MOVEPIC: i32 = 71;
 pub const SVC_UPDATEPIC: i32 = 72;
 /// `svcfte_effect`: a sprite's frames at a place (FTEBI-27.8).
 pub const SVC_EFFECT: i32 = 74;
+/// `svc_setportalstate`: whether a portal of the map is open (FTEBI-39.7).
+pub const SVC_SETPORTALSTATE: i32 = 62;
+/// `PS_NEW`, `PS_AREANUMS` and `PS_PORTALNUM`: the message has the numbers of the portal and of two
+/// areas.
+pub const PORTAL_STATE: i32 = 0xe0;
+/// `PS_LARGE`: the numbers of [`SVC_SETPORTALSTATE`] are shorts.
+pub const PORTAL_SHORTS: i32 = 2;
 /// `svcfte_effect2`: the same with two bytes for the model and for the first frame.
 pub const SVC_EFFECT2: i32 = 75;
 /// `svcfte_trailparticles`: an effect along a line, by its number (FTEBI-27.10).

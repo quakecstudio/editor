@@ -209,3 +209,14 @@ fn a_late_sound_is_heard() {
     let names: Vec<&str> = heard.iter().map(|sound| sound.name.as_str()).collect();
     assert_eq!(names, ["late.wav"]);
 }
+
+// spec FTEBI-39.7: a client reads the state of a portal, in bytes and in shorts, and what follows
+#[test]
+fn a_client_reads_the_state_of_a_portal() {
+    for state in [&[62, 0xe1, 7, 0, 0][..], &[62, 0xe3, 44, 1, 0, 0, 0, 0]] {
+        let mut client = in_a_level();
+        let bytes = [state, &[LIGHT_STYLE, 3]].concat();
+        hear(&mut client, message(&bytes, b"abc")).unwrap();
+        assert_eq!(client.lightstyles().get(3).unwrap(), b"abc", "{state:?}");
+    }
+}

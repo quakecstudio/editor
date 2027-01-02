@@ -558,6 +558,7 @@ mod tests {
             [
                 "addons",
                 "checking",
+                "commands",
                 "digests",
                 "engine",
                 "entities",
@@ -586,6 +587,14 @@ mod tests {
     #[test]
     fn ids_builtins_do_what_ftes_do() {
         prints_what_ftes_printed("server");
+    }
+
+    // spec FTEBI-38.5: the program is asked about a line that the console does not know
+    // spec FTEBI-39.3, FTEBI-39.4, FTEBI-39.5: what the program gives the console is done at once
+    // spec FTEBI-39.8: FTE's commands for settings and for the server's own keys
+    #[test]
+    fn the_console_does_what_ftes_does() {
+        prints_what_ftes_printed("commands");
     }
 
     // spec FTEBI-13.1, FTEBI-13.2, FTEBI-13.3, FTEBI-13.6: digests of texts and of memory

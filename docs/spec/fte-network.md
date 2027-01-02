@@ -11,8 +11,16 @@ preview host, so where FTE has several forms for the same thing, only one is her
 
 ## FTENET-6 The players on this computer
 
-**Source:** `server/sv_send.c`, `SV_UpdateToReliableMessages`.
+**Source:** `server/sv_send.c`, `SV_UpdateToReliableMessages`; `SV_SendClientDatagram`;
+`server/sv_nchan.c`, `ClientReliableCheckBlock`; `common/net_chan.c`, `Netchan_Setup`,
+`Netchan_CanPacket`, `Netchan_GetMaxUnreliable`; `client/cl_main.c`, `CL_SendConnectPacket`.
 
+- **FTENET-6.1** Under FTE, a player of a QuakeWorld program on this computer has a link that holds
+  back no packet, whatever the client's `rate`. A packet and a reliable message each have room for
+  8182 bytes. That is `MAX_UDP_PACKET` without the packet's header and the number of its part. Up to
+  16 more reliable messages wait for room. When the messages since the last packet do not fit beside
+  the entities that the client sees, the entities go out without them.
+  A demo of these packets plays too. Each may have up to 65536 bytes, which is `MAX_OVERALLMSGLEN`.
 - **FTENET-6.2** After each frame, the server looks at what the program has changed of its players:
   - Another `clientcolors` becomes the player's `topcolor` and `bottomcolor`.
   - Another `netname` becomes the player's `name`, and the field gets the name that the server took.

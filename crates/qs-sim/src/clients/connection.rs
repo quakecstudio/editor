@@ -20,7 +20,7 @@ use crate::pmove::MoveCmd;
 
 pub(crate) use self::address::Datagram;
 pub use self::address::NetAdr;
-pub(crate) use self::netchan::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
+pub(crate) use self::netchan::{LOOPBACK_MTU, MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
 pub use self::netchan::{Netchan, Show, Shown, Side};
 
 mod address;
@@ -32,6 +32,8 @@ pub(crate) const UPDATE_BACKUP: usize = 64;
 const UPDATE_MASK: u32 = 63;
 /// `MAX_BACK_BUFFERS`, the backbuffers a reliable message may wait in.
 const MAX_BACK_BUFFERS: usize = 4;
+/// FTEQW's `MAX_BACK_BUFFERS`.
+const LOOPBACK_BACK_BUFFERS: usize = 16;
 /// `MAX_CL_STATS`, the stats the server sends a client.
 pub(crate) const MAX_CL_STATS: usize = 32;
 /// `SV_CalcPing`'s answer for a client none of whose frames has a ping.
@@ -198,6 +200,8 @@ pub(crate) struct Link {
     /// `backbuf` and `backbuf_size`: the reliable writes that did not fit in the message, oldest
     /// first, the last the one written to.
     backbufs: Vec<SizeBuf>,
+    /// How many backbuffers there may be.
+    most_backbufs: usize,
     /// `datagram`, the unreliable messages for the next datagram.
     pub(crate) datagram: SizeBuf,
     frames: [Frame; UPDATE_BACKUP],
@@ -293,6 +297,7 @@ impl Link {
                 realtime,
             ),
             backbufs: Vec::new(),
+            most_backbufs: MAX_BACK_BUFFERS,
             datagram: SizeBuf::new(MAX_MSGLEN, OnOverflow::Clear),
             frames: core::array::from_fn(|_| Frame::default()),
             send_message: false,
@@ -305,6 +310,14 @@ impl Link {
             driver: Driver::Modelled,
             qport,
         }
+    }
+
+    /// Has the link go over FTEQW's loopback (FTENET-6.1).
+    pub(crate) fn loop_back(&mut self) {
+        self.netchan.loop_back();
+        self.client.loop_back();
+        self.datagram = SizeBuf::new(LOOPBACK_MTU, OnOverflow::Clear);
+        self.most_backbufs = LOOPBACK_BACK_BUFFERS;
     }
 
     /// `CL_SendCmd`'s commands (QW-11.5): `cmd` kept as the client's command of its next
@@ -328,7 +341,8 @@ impl Link {
 
     /// `ClientReliableCheckBlock (cl, maxsize)` (QW-12.6): a write of up to `maxsize` bytes
     /// that might not fit in the message goes to a backbuffer, a new one when the last might
-    /// not take it; past the fourth the message is marked overflowed, which drops the client.
+    /// not take it; past the last there may be the message is marked overflowed, which drops the
+    /// client.
     pub(crate) fn check_block(&mut self, maxsize: usize) {
         let message = &self.netchan.message;
         // `cursize > maxsize - size - 1`, without the int going below 0.
@@ -341,7 +355,7 @@ impl Link {
             self.backbufs
                 .push(SizeBuf::new(MAX_MSGLEN, OnOverflow::Clear));
         }
-        let full = self.backbufs.len() == MAX_BACK_BUFFERS;
+        let full = self.backbufs.len() == self.most_backbufs;
         let Some(last) = self.backbufs.last_mut() else {
             return;
         };

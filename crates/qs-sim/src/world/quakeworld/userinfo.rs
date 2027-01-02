@@ -11,7 +11,7 @@
 
 use qc_builtins::engine_state::{MessageDest, StaticBuffer};
 use qc_builtins::info::{
-    HighChars, InfoChange, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
+    HighChars, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
 };
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
@@ -163,6 +163,9 @@ impl World {
             self.print_back(from, b"\nserver is full\n\n");
             return Ok(None);
         }
+        if self.is_refused(progs, from)? {
+            return Ok(None);
+        }
         let is_free = |id: &ClientId| {
             self.server
                 .clients
@@ -221,6 +224,11 @@ impl World {
                 };
             }
         }
+        if self.profile().starts_as_fte()
+            && let Some(link) = self.link_mut(id)
+        {
+            link.loop_back();
+        }
         self.sync_client_name(id);
         self.extract_from_userinfo(progs, id)?;
         let mut call = self.call(progs);
@@ -230,6 +238,21 @@ impl World {
             client.spawn_parms = parms;
         }
         Ok(Some(id))
+    }
+
+    /// Whether the program keeps out the client at `from` that connects, which then reads why
+    /// (FTEBI-38.8).
+    fn is_refused(&mut self, progs: &Progs<'_>, from: NetAdr) -> Result<bool, WorldError> {
+        let info = self.server.builtins.engine().cvars.info();
+        let userinfo = info.table(InfoTable::Connecting).as_bytes().to_vec();
+        let mut call = self.call(progs);
+        let refusal = call.program_refuses(&from.to_string(), &userinfo, None);
+        let Some(reason) = refusal.map_err(WorldError::Frame)? else {
+            return Ok(false);
+        };
+        self.con_dprintf(progs, b"* Game rejected a connection.\n")?;
+        self.print_back(from, &[b"\n", reason.as_slice()].concat());
+        Ok(true)
     }
 
     /// The slot in use whose client is at `from`'s IP with `qport` or `from`'s port, and its
@@ -545,13 +568,6 @@ impl World {
             return Ok(());
         }
         let table = InfoTable::User(id.info_slot());
-        if self.profile().starts_as_fte() {
-            // FTEBI-34.10: FTE tells every change of a key itself.
-            return match self.call(progs).take_key(id, key, value) {
-                InfoChange::Changed => self.extract_from_userinfo(progs, id),
-                InfoChange::Same => Ok(()),
-            };
-        }
         let old = self
             .info_op(|info, _| info.value_for_key(table, key))
             .text()

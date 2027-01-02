@@ -424,6 +424,11 @@ fn a_quiet_sound_of_hexen2() {
 /// What a player of a QuakeWorld game and a spectator are sent by `call`, where the spectator
 /// says `watching` first. The program has `more`.
 pub(super) fn sent_in_quake_world(more: &str, call: &str, watching: &str) -> [Vec<u8>; 2] {
+    packets_in_quake_world(more, call, watching).map(|packets| packets.concat())
+}
+
+/// [`sent_in_quake_world`], packet by packet.
+fn packets_in_quake_world(more: &str, call: &str, watching: &str) -> [Vec<Vec<u8>>; 2] {
     let more = format!(
         "{more}string(string s) precache_sound = #19;\nentity(entity e) nextent = #47;\n\
          void() StartFrame = {{ local entity e; e = nextent(world); if (!e.frags) return; \
@@ -442,22 +447,37 @@ pub(super) fn sent_in_quake_world(more: &str, call: &str, watching: &str) -> [Ve
     }
     world.set_float_field(P, "frags", 1.0);
     frames(&mut world, &progs, REPLY_FRAMES);
-    [first(), second()].map(|id| world.take_messages(id).packets.concat())
+    [first(), second()].map(|id| world.take_messages(id).packets)
 }
 
 const SINGERS: &str = "void(entity e, float c, string s, float v, float a) sound = #8;\n\
     void(entity e, float c, string s, float v, float a, float p, float f) flagged = #8;\n";
 
+/// Writes whole numbers to every client's datagram until it is full.
+const FILLS: &str = ".float cnt;\nvoid(float to, float value) WriteLong = #55;\n\
+    void(vector where, float set) multicast = #82;\n\
+    void(entity e) fill = { e.cnt = 7; while (e.cnt) { e.cnt = e.cnt - 1; e.frags = 292; \
+    while (e.frags) { WriteLong(4, 7); e.frags = e.frags - 1; } multicast('0 0 0', 0); } };\n";
+
+// spec FTENET-6.1: what does not fit beside the players that a client sees is lost, and not they
+#[test]
+fn a_full_datagram_leaves_the_players() {
+    let [packets, _] = packets_in_quake_world(FILLS, "fill(e);", "");
+    // `svc_playerinfo` of the first player.
+    let is_seen = |packet: &Vec<u8>| holds(packet, &[42, 0]);
+    assert!(
+        packets.len() > 1 && packets.iter().all(is_seen),
+        "{packets:?}"
+    );
+    assert!(!holds(&packets.concat(), &[7, 0, 0, 0, 7, 0, 0, 0]));
+}
+
 // spec FTEBI-26.3: a client says whether its sounds may be lost
 #[test]
 fn a_client_asks_for_sounds_that_are_not_lost() {
-    let more = format!(
-        "{SINGERS}void(float to, float value) WriteLong = #55;\n\
-         void(vector where, float set) multicast = #82;\n"
-    );
+    let more = format!("{SINGERS}{FILLS}");
     // The datagram is full before the sound.
-    let call = "e.frags = 362; while (e.frags) { WriteLong(4, 7); e.frags = e.frags - 1; } \
-                multicast('0 0 0', 0); sound(e, 3, \"a.wav\", 1, 1);";
+    let call = "fill(e); sound(e, 3, \"a.wav\", 1, 1);";
     for (asks, is_heard) in [
         ("", false),
         ("setinfo rsnd 0", false),

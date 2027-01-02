@@ -29,20 +29,19 @@ use crate::protocol::quakeworld::PrecacheList;
 use crate::protocol::quakeworld::{
     CLC_DELTA, CLC_MOVE, CLC_NOP, CLC_STRINGCMD, CLC_TMOVE, CLC_UPLOAD,
 };
-use crate::server::ServerCall;
+use crate::server::{Handler, Sender, ServerCall};
 use crate::settings::Setting;
 use crate::spawn::ParseRules;
-use crate::user_commands::{atoi, tokenize};
+use crate::user_commands::{SayTo, atoi, tokenize};
 
 use self::move_message::{ClientMove, ClientReader, MoveMessage, NO_LOSS};
-use self::ucmds::SayTo;
 
 /// `prespawn`'s map checksum word, `check = atoi(Cmd_Argv(3))` (QW-13.8).
 const PRESPAWN_CHECK_ARG: usize = 3;
 /// `ClientReliableWrite_Begin (host_client, svc_stufftext, 8);` for `stopul`.
 const STOPUL_BYTES: usize = 8;
 
-mod admin;
+pub(crate) mod admin;
 mod connectionless;
 mod files;
 mod filter;
@@ -110,6 +109,7 @@ impl World {
                 .stand_still(frametime)
                 .map_err(WorldError::Frame)?;
         }
+        self.do_waiting(progs)?;
         // SV_ReadPackets: the packets sent from outside the world's links, then each client's
         // packet, as the clients send in slot order (QW-21.2).
         self.read_connectionless(progs)?;
@@ -120,6 +120,7 @@ impl World {
         self.execute_consoles(progs);
         // QW-9.4: `SV_CheckVars ();`.
         self.check_vars();
+        self.do_waiting(progs)?;
         // QW-13.9: SV_SendClientMessages.
         self.send_client_messages(progs)?;
         // QW-23.2: "send a heartbeat to the master if needed".
@@ -703,6 +704,7 @@ impl World {
                 CLC_STRINGCMD => {
                     let text = reader.string();
                     self.execute_user_command(progs, id, &text)?;
+                    self.do_waiting(progs)?;
                 }
                 CLC_TMOVE => {
                     let origin = [reader.coord(), reader.coord(), reader.coord()];
@@ -739,16 +741,42 @@ impl World {
 
     /// `SV_ExecuteUserCommand` (QW-13.2, QW-8.4): the command of `ucmds` the first word
     /// names, with what it prints gathered and sent to the client after it; any other is
-    /// "Bad user command".
+    /// "Bad user command". FTE's server prints to the client instead, and does some of them in its
+    /// own way (FTEBI-38).
     fn execute_user_command(
         &mut self,
         progs: &Progs<'_>,
         id: ClientId,
         text: &[u8],
     ) -> Result<(), WorldError> {
+        self.user_command_from(Sender::Client, progs, id, text)
+    }
+
+    /// The command of client `id` that `sender` gave.
+    pub(super) fn user_command_from(
+        &mut self,
+        sender: Sender,
+        progs: &Progs<'_>,
+        id: ClientId,
+        text: &[u8],
+    ) -> Result<(), WorldError> {
+        let is_ftes = self.profile().starts_as_fte();
+        if is_ftes {
+            let mut call = self.call(progs);
+            let handler = call.handler_of(id, text, sender);
+            if handler.map_err(WorldError::Frame)? == Handler::Nobody
+                || call
+                    .does_client_command(id, text)
+                    .map_err(WorldError::Frame)?
+            {
+                return Ok(());
+            }
+        }
         let words = tokenize(text, ParseRules::QuakeWorld);
         let first = words.argv.first().map_or(&b""[..], Vec::as_slice);
-        self.call(progs).begin_redirect(id);
+        if !is_ftes {
+            self.call(progs).begin_redirect(id);
+        }
         match first {
             b"new" => self.signon_reply(progs, |call| call.new_reply(id))?,
             b"soundlist" => self.list_quakeworld(progs, id, &words.argv, PrecacheList::Sounds)?,
@@ -770,6 +798,8 @@ impl World {
             b"nextdl" => self.next_download_command(progs, id)?,
             b"ptrack" => self.ptrack_command(progs, id, &words.argv)?,
             b"snap" => self.no_snap_command(progs, id)?,
+            // FTE knows it, and our server does not.
+            _ if is_ftes => {}
             _ => {
                 let mut print = b"Bad user command: ".to_vec();
                 print.extend_from_slice(first);

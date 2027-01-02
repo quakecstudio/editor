@@ -23,10 +23,14 @@ use crate::rerelease::BuiltinTable;
 use crate::world::Tracer;
 
 mod call;
+mod commands;
+mod hooks;
 mod programs;
 mod serving;
 
 pub(crate) use call::{FL_ONGROUND, ServerCall, Vm, field_slot};
+pub(crate) use commands::{Waiting, size_of_pairs};
+pub(crate) use hooks::{Handler, Life, Sender};
 
 /// Reads a model file the progs precaches, such as `maps/b_bh25.bsp`.
 pub type ModelFiles = Rc<dyn Fn(&str) -> Option<Vec<u8>>>;

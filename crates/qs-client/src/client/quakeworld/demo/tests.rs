@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use qs_sim::protocol::quakeworld::{
-    SVC_DISCONNECT, SVC_MODELLIST, SVC_PACKETENTITIES, SVC_SERVERDATA, SVC_STUFFTEXT,
+    MAX_MSGLEN, SVC_DISCONNECT, SVC_MODELLIST, SVC_PACKETENTITIES, SVC_SERVERDATA, SVC_STUFFTEXT,
 };
 use qs_sim::{Files, MemoryFiles};
 
@@ -364,6 +364,45 @@ fn a_corrupted_demo_stops() {
     let mut client = playing(demo, DemoPace::Timed);
     assert_eq!(frame(&mut client, 0.0).unwrap(), []);
     assert!(!client.quakeworld_demo_playing());
+}
+
+// spec QW-26.5: a packet may have as many bytes as the longest that a server sends, and no more
+#[test]
+fn a_demo_has_packets_of_the_longest_kind() {
+    let plays = |length: usize| {
+        let text = "x".repeat(length);
+        let text = Msg::default().byte(SVC_STUFFTEXT).string(&text);
+        let demo = File::default().read(0.0, 1, &text).demo();
+        frame(&mut playing(demo, DemoPace::Timed), 0.0).is_ok()
+    };
+    // The packet has its two sequences first, and the text a byte on each side of it.
+    let longest = MAX_MSGLEN - 8 - 2;
+    assert!(plays(longest));
+    assert!(!plays(longest + 1));
+}
+
+// spec FTENET-6.1: FTE's server sends longer packets, and a demo of them plays
+#[test]
+fn a_demo_of_ftes_server_has_long_packets() {
+    let long = "x".repeat(2000);
+    let text = Msg::default()
+        .byte(SVC_STUFFTEXT)
+        .string(&format!("echo {long}\n"));
+    let demo = || File::default().read(0.0, 1, &text).demo();
+    let mut client = Client::quake_world(MissionPacks::Standard, 0, QPORT).on_fteqw_server();
+    client
+        .play_quakeworld_demo(demo(), DemoPace::Timed)
+        .unwrap();
+    let events = frame(&mut client, 0.0).unwrap();
+    assert!(
+        matches!(&events[..], [Event::StuffText(text)] if text.len() > 2000),
+        "{events:?}"
+    );
+    let mut of_ids = playing(demo(), DemoPace::Timed);
+    assert!(matches!(
+        frame(&mut of_ids, 0.0),
+        Err(ParseError::DemoTooLong)
+    ));
 }
 
 // spec QW-26.5: a command record is the frame's command, sent at the record's time, and the

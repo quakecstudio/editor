@@ -525,11 +525,11 @@ fn a_player_changes_its_colors() {
     command(&mut told, second_client(), "color 0xff8000 0x10");
     assert_eq!(keys(&told), ["0xff8000", "0x10", "t0"]);
     assert_eq!(told.run.world.float(2, "team"), -16_777_199.0);
-    // Without a colour it does nothing, and neither does `name` without a name.
+    // Without a colour it does nothing.
     let sent = command(&mut told, second_client(), "color");
     assert_eq!(who(&sent, b"\x11\x01"), NONE);
     let sent = command(&mut told, second_client(), "name");
-    assert_eq!(who(&sent, b"\x0d\x01"), NONE);
+    assert_eq!(who(&sent, b"\x0d\x01unnamed\0"), ALL);
 }
 
 // spec FTEBI-34.13: in Hexen II the team of colour 4 has its own name

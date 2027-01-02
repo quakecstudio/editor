@@ -1243,7 +1243,7 @@ The server has an info string, a local one that no client reads, and one for eac
   the last one of them.
 - **FTEBI-34.13** The commands `name` and `color` of a client of a NetQuake or Hexen II program set the keys `name`,
   `topcolor`, `bottomcolor` and `team`. A client that comes from the last level has the info string that it had there.
-  The command `setinfo` sets any key. None of the three takes a key or a value with a `\`.
+  The command `setinfo` sets any key, and a name that is taken away is `unnamed`. None of the three takes a key or a value with a `\`.
 - **FTEBI-34.14** Some of the server's settings are keys of its info string too, and the clients are told when one is
   set. They are the rules of the game, such as `deathmatch`, `skill` and `teamplay`, and also `hostname`, `sv_progs`,
   `minpitch`, `maxpitch` and the settings of a player's moves that start with `pm_`.
@@ -1305,6 +1305,106 @@ web. Our engine has none of those.
   program's own, for a number with no builtin, and for the builtins of FTEBI-36.6.
 - **FTEBI-36.6** Some builtins do nothing and give 0, such as `ignore`, `getsoundtime`, `getchannellevel` and
   `soundlength`.
+
+## FTEBI-38 What the program is told
+
+**Source:** `server/sv_user.c`, `SV_ExecuteUserCommand`, `ucmds`, `nqucmds`, `SV_SetInfo_f`, `SV_Rate_f`, `Cmd_God_f`,
+`Cmd_Noclip_f`, `Cmd_SetPos_f`, `SV_SayOne_f`, `SV_Vote_f`, `SV_Pings_f`, `SVNQ_Ping_f`, `SVNQ_Status_f`,
+`SV_PlayerExFlags_f`, `Cmd_Join_f`, `Cmd_Observe_f`; `server/sv_ccmds.c`, `SV_MayCheat`; `server/pr_cmds.c`,
+`PR_KrimzonParseCommand`, `PR_UserCmd`, `PR_QCChat`, `PR_ConsoleCmd`, `PR_ClientUserInfoChanged`, `PR_LocalInfoChanged`,
+`PR_GameCodePacket`, `SV_CheckRejectConnection`, `PR_PreShutdown`.
+
+FTE's server calls these functions by name when the program has them.
+
+- **FTEBI-38.1** The program is asked about a client's command before the engine does it. The exceptions are:
+  - A command that connects the client, such as `spawn` and `begin`, is the engine's alone.
+  - `enablecsqc` and `disablecsqc` are done by the engine first. The program is told when the client is in the game.
+  - A command that the engine does not know goes to the functions of FTEBI-38.3. When none of them does it, the console
+    says "Bad user command: " and its name.
+- **FTEBI-38.2** `SV_ParseClientCommand` is given the whole command, with `self` the client. The engine then does
+  nothing more with it. With `pr_no_parsecommand` set, the engine asks only about commands that it does not know.
+- **FTEBI-38.3** Of the functions for commands that the engine does not know, the first that the program has is asked:
+  - `GE_ClientCommand` is given the command's name and the rest of it. It returns whether it did the command. `argv`
+    gives the words.
+  - `SV_ParseClientCommand` is as in FTEBI-38.2.
+  - `UserCmd` is asked in a QuakeWorld game, and returns whether it did the command. The words `admin` and `judge` do
+    not reach it.
+- **FTEBI-38.4** `ChatMessage` is given what a client says, without quotes around it, and 1 for `say_team` or 0. When it
+  returns something other than 0, the engine does not print the words. It is asked only while `pr_imitatemvdsv` is below
+  0.
+- **FTEBI-38.5** `ConsoleCmd` is given a line of the server's console that is no command, alias or setting. It returns
+  whether it did it, and "Unknown command" is printed when it did not and `cl_warncmd` or
+  `developer` is not 0. `self` is the client that `redirectcmd` named, or
+  the world. The function is not asked while `cmd_gamecodelevel` is above the level of the console, which is 29.
+  A breakpoint does not stop it when the console asks it, because the console runs no frame to go on with.
+- **FTEBI-38.6** `UserInfo_Changed` is told of a client's key, what it was and what it is now, with `self` the client.
+  `localinfoChanged` is told the same of the server's own keys. Neither is told while `pr_imitatemvdsv` is below 0.
+  FTE's `SV_SetInfo_f` never fills the text that it gives as the old value. Ours gives the old value.
+- **FTEBI-38.7** `SV_ParseConnectionlessPacket` is given the address and the text of a packet that the server does not
+  know. `self` is the client with that address, or the world. It returns whether it read the packet.
+- **FTEBI-38.8** `SV_CheckRejectConnection` is given the address of a client that connects, its info string, and what
+  FTE's protocol lets the server tell it. A text that it returns keeps the client out, and the client reads the text. In
+  a game without packets the address is `QLoopBack`, and the console prints the text.
+- **FTEBI-38.9** `SV_Shutdown` is called once, before the level ends for any reason. These rules follow:
+  - A level that is still loading ends too, when a function of the program fails.
+  - `changelevel` does nothing in `SV_Shutdown`.
+  - The level does not end when the next map, or the map of a saved game, is not there.
+  - A map that is there may still fail to load. FTE then has no level. Ours goes on with the last one, and its program
+    is told again when that level does end.
+  - A breakpoint does not stop `SV_Shutdown`, and a load that a breakpoint held ends no level.
+- **FTEBI-38.10** FTE's clients have these cheats: `god`, `notarget`, `noclip`, `fly`, `give` and `setpos`. They work in
+  a game for one player, and on a level that started with `sv_cheats` set. Any other time the client reads "Cheats are
+  not allowed on this server". `setpos` takes a place, or a place and angles, and starts `noclip`. With any other number
+  of words it prints where the player is. `give` with a word that is no item says "give: unknown item", where FTE's
+  reads the words as an expression of the program's.
+- **FTEBI-38.11** A client's `setinfo` sets a key of its info string, up to 128 keys and 8192 bytes. A key that starts
+  with a star is refused. In NetQuake games `bottomcolor` also sets the `team` field, `model` sets `playermodel` and
+  `skin` sets `playerskin`. `rate` is kept but limits nothing here, because no client of ours is behind a slow line.
+
+- **FTEBI-38.12** FTE's server answers these commands of a client in its own way:
+  - `status` prints what the console's `status` does, to the client alone.
+  - `serverinfo` with no words prints the server's info string.
+  - `vote` prints "Voting is dissallowed on this server" while `votelevel` is 0.
+  - `sayone` in QuakeWorld and `tell` in NetQuake games say something to the players of one name. With `sv_spectalk`
+    set, a spectator's words reach only spectators.
+  - In QuakeWorld, `join` and `observe` print "Your game client doesn't support this command". In NetQuake games `join`
+    prints "You are not currently spectating.".
+  - In NetQuake games, `ping` prints each player's ping, and `pings` sends the console of the client `pingplreport`
+    with the ping and the lost packets of each slot.
+  - In NetQuake games, `playermodel`, `playerskin` and `name` set the keys `model`, `skin` and `name`. `playerexflags`
+    sets `w_switch` to 0 for 1, to 1 for 2, and removes it for any other number.
+  - In NetQuake games, `kick` and `ban` do nothing.
+
+These commands of FTE's clients are not in our server: `efpslist`, `observe` in a NetQuake game, votes while `votelevel`
+is set, `6dof` and `spiderpig`, and the ones for voices, for more players on one connection, and for the files of
+recorded games. A program is still asked about each of them.
+
+## FTEBI-39 Commands that a program gives
+
+**Source:** `server/pr_cmds.c`, `PF_clientcommand`, `PF_redirectcmd`, `PF_ExecuteCommand`, `PF_readcmd`,
+`PF_sv_registercommand`, `PF_teamfield`, `PF_OpenPortal`; `common/cmd.c`, `Cmd_set_f`, `Cmd_toggle_f`, `Cmd_Vstr_f`,
+`Cvar_Inc_f`; `server/sv_ccmds.c`, `SV_Localinfo_f`, `SV_Serverinfo_f`.
+
+- **FTEBI-39.1** `clientcommand` does a command as if the client had sent it, and the program is not asked about it. FTE
+  does the command before the builtin returns. Ours does it when no function of the program runs, because the command
+  may end the client that the function works with.
+- **FTEBI-39.2** `redirectcmd` gives the server's console a line at the end of the frame. The client reads what the line
+  prints. A long text comes in pieces of 600 bytes.
+- **FTEBI-39.3** `executecommand` does what `localcmd` gave the console, and keeps `self` and `other`. A
+  command that no one knows is passed over in silence, unless `developer` is set. FTE stops the game
+  when one of the lines ends the level. Ours leaves the first line that only the whole server can do, and all after it,
+  for the end of the frame.
+- **FTEBI-39.4** `readcmd` does a line at once and gives the text that it printed. The text ends with a line that has
+  `PF_readcmd: ` and the command. A line that only the whole server can do, such as `users`, waits for the end of the
+  frame, as it does for FTEBI-39.3, and so do the lines after it. The server's console then has what they print.
+- **FTEBI-39.5** `registercommand` makes a command of the console that `ConsoleCmd` does, before an alias or a setting
+  of that name. A name that the engine has already stays the engine's.
+- **FTEBI-39.6** `teamfield` names the field that has the name of each player's team.
+- **FTEBI-39.7** `openportal` tells every client whether the portal with the number in `style` is open. The number is a
+  byte when it is below 256. Our clients read the message and do nothing with it, because no map of Quake's has portals
+  to open.
+- **FTEBI-39.8** The console has FTE's `set`, `seta`, `set_tp`, `setfl`, `toggle`, `inc`, `vstr`, `localinfo` and
+  `serverinfo`. It does not have the rest of FTE's scripting, which is `if` and names after `$`.
 
 ## FTEBI-47 Solids of any size of mover
 

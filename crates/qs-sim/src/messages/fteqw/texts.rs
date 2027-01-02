@@ -204,7 +204,12 @@ impl ServerCall<'_, '_, '_> {
 
     /// `SV_PrintToClient`, for a print that is not below the level that client `id` wants. A bot is
     /// sent nothing.
-    fn print_to(&mut self, id: ClientId, level: i32, text: &[u8]) -> Result<(), RunError> {
+    pub(crate) fn print_to(
+        &mut self,
+        id: ClientId,
+        level: i32,
+        text: &[u8],
+    ) -> Result<(), RunError> {
         let slot = self.server.clients.get(id);
         let reads = |slot: &ClientSlot| {
             slot.kind == SlotKind::Local && slot.message_level().is_none_or(|least| level >= least)

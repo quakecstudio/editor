@@ -284,6 +284,31 @@ fn a_key_has_any_bytes() {
     assert_eq!(info.blob_for_key(InfoTable::Server, b"hat"), None);
 }
 
+// spec FTEBI-34.2: a list of one string's keys has its own values of any bytes, and no other's
+#[test]
+fn the_keys_of_one_string_are_listed() {
+    let user = InfoTable::User(ClientSlot::new(3));
+    let mut info = fteqws();
+    for (table, key, value) in [
+        (user, b"hat", &b"a\0b"[..]),
+        (user, b"top", b"4"),
+        (InfoTable::Server, b"map", b"c\0d"),
+        (InfoTable::Server, b"fps", b"72"),
+    ] {
+        let _changed = info.set_blob_for_key(table, key, value);
+    }
+    let pair = |key: &[u8], value: &[u8]| (key.to_vec(), value.to_vec());
+    assert_eq!(
+        info.pairs(user),
+        [pair(b"top", b"4"), pair(b"hat", b"a\0b")]
+    );
+    assert_eq!(
+        info.pairs(InfoTable::Server),
+        [pair(b"fps", b"72"), pair(b"map", b"c\0d")]
+    );
+    assert!(info.pairs(InfoTable::Local).is_empty());
+}
+
 // spec FTEBI-34.2: a value that id's string cannot hold goes as the others do
 #[test]
 fn another_value_takes_the_place_of_any_bytes() {
