@@ -200,6 +200,13 @@ them.
   or that leaves out texels of less than half. It leaves out those with an alpha of 0. The material
   is then drawn no sooner than the blended things, unless it is a portal.
 
+The preview host draws one model with eight materials below. Above, from the left: one that replaces
+what is there, one with `blendfunc blend`, one with `add` and one with `filter`. Below: one with
+`alphafunc ge128`, one with `tcgen environment`, one with a second pass that adds stripes, and one
+with the program `unlit` and `progblendfunc add`.
+
+![Eight models in a room, each with its own material](vectors/fte-server/models/materials.png)
+
 ## FTEMAT-9 What a script does to the corners
 
 **Source:** `gl/gl_backend.c`, `FTableForFunc`, `tcgen`, `tcgen_environment`, `tcmod`, `colourgen`,
