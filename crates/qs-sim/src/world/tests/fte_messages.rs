@@ -18,7 +18,7 @@ use crate::world::quakeworld::tests::{
 };
 use crate::{ClientId, LoadOptions, MaxPlayers, SaveGame, Skill, UserCmd, World};
 
-pub(super) const TIC: f64 = 0.05;
+pub(crate) const TIC: f64 = 0.05;
 
 /// What the programs call. The harness has some builtins already, with one text each; `all_`,
 /// `one_`, `centre_` and `stuff_` are the same with more.
@@ -46,20 +46,20 @@ const CALLS: &str = "string(string s, ...) strcat = #0;\nvoid(string s, ...) pri
 
 /// A game of two players whose program does `calls` when it is told to ([`Told::go`]).
 #[derive(Clone, Default)]
-pub(super) struct Setup<'a> {
-    pub(super) calls: &'a str,
+pub(crate) struct Setup<'a> {
+    pub(crate) calls: &'a str,
     /// The rest of the program.
-    pub(super) more: &'a str,
-    pub(super) settings: &'a [(&'a str, &'a str)],
-    pub(super) files: Vec<(String, Vec<u8>)>,
-    pub(super) map: Option<MapSpec>,
+    pub(crate) more: &'a str,
+    pub(crate) settings: &'a [(&'a str, &'a str)],
+    pub(crate) files: Vec<(String, Vec<u8>)>,
+    pub(crate) map: Option<MapSpec>,
     /// Slots that no player is in.
-    pub(super) empty_slots: i32,
-    pub(super) protocol: ProtocolVersion,
+    pub(crate) empty_slots: i32,
+    pub(crate) protocol: ProtocolVersion,
 }
 
-pub(super) struct Told {
-    pub(super) run: Running,
+pub(crate) struct Told {
+    pub(crate) run: Running,
 }
 
 impl Setup<'_> {
@@ -78,7 +78,7 @@ impl Setup<'_> {
     }
 
     /// The level before its players.
-    pub(super) fn loaded(self) -> Told {
+    pub(crate) fn loaded(self) -> Told {
         let source = format!(
             "{CALLS}entity first, second;\n{}\n\
              void() PutClientInServer = {{ self.health = 100; self.solid = 3; self.movetype = 3; \
@@ -96,7 +96,7 @@ impl Setup<'_> {
     }
 
     /// The level with its players in it, who have read all that they were told as they came in.
-    pub(super) fn played(self) -> Told {
+    pub(crate) fn played(self) -> Told {
         let mut told = self.loaded();
         told.enter();
         told.sent();
@@ -105,11 +105,11 @@ impl Setup<'_> {
     }
 
     /// What each player is sent for the calls.
-    pub(super) fn sent(self) -> [Vec<u8>; 2] {
+    pub(crate) fn sent(self) -> [Vec<u8>; 2] {
         self.played().go()
     }
 
-    pub(super) fn printed(self) -> String {
+    pub(crate) fn printed(self) -> String {
         let mut told = self.played();
         told.go();
         told.printed()
@@ -117,7 +117,7 @@ impl Setup<'_> {
 }
 
 /// The game of a program that does `calls`.
-pub(super) fn calling(calls: &str) -> Setup<'_> {
+pub(crate) fn calling(calls: &str) -> Setup<'_> {
     Setup {
         calls,
         ..Setup::default()
@@ -125,34 +125,34 @@ pub(super) fn calling(calls: &str) -> Setup<'_> {
 }
 
 impl Told {
-    pub(super) fn enter(&mut self) {
+    pub(crate) fn enter(&mut self) {
         self.run.connect();
         self.run.connect();
         self.run.frames(2, TIC).unwrap();
     }
 
     /// Has the program do its calls, and gives what each player was sent for them.
-    pub(super) fn go(&mut self) -> [Vec<u8>; 2] {
+    pub(crate) fn go(&mut self) -> [Vec<u8>; 2] {
         self.run.world.set_float_field(P, "ammo_cells", 1.0);
         self.run.frames(1, TIC).unwrap();
         self.sent()
     }
 
     /// What each player was sent since the last call.
-    pub(super) fn sent(&mut self) -> [Vec<u8>; 2] {
+    pub(crate) fn sent(&mut self) -> [Vec<u8>; 2] {
         [0, 1].map(|n| {
             let id = ClientId::new(n).unwrap();
             self.run.world.take_messages(id).packets.concat()
         })
     }
 
-    pub(super) fn printed(&mut self) -> String {
+    pub(crate) fn printed(&mut self) -> String {
         let out = core::mem::take(&mut self.run.world.server.console_out);
         String::from_utf8_lossy(&out).into_owned()
     }
 
     /// What the first player is sent for a move ahead and to the side.
-    pub(super) fn push(&mut self, forward: f32, side: f32) -> Vec<u8> {
+    pub(crate) fn push(&mut self, forward: f32, side: f32) -> Vec<u8> {
         let cmd = UserCmd {
             forward,
             side,
@@ -165,19 +165,19 @@ impl Told {
     }
 }
 
-pub(super) fn holds(sent: &[u8], bytes: &[u8]) -> bool {
+pub(crate) fn holds(sent: &[u8], bytes: &[u8]) -> bool {
     sent.windows(bytes.len()).any(|window| window == bytes)
 }
 
 /// Which of the two players was sent `bytes`.
-pub(super) fn who(sent: &[Vec<u8>; 2], bytes: &[u8]) -> [bool; 2] {
+pub(crate) fn who(sent: &[Vec<u8>; 2], bytes: &[u8]) -> [bool; 2] {
     sent.each_ref().map(|sent| holds(sent, bytes))
 }
 
-pub(super) const ALL: [bool; 2] = [true; 2];
-pub(super) const NONE: [bool; 2] = [false; 2];
-pub(super) const FIRST: [bool; 2] = [true, false];
-pub(super) const SECOND: [bool; 2] = [false, true];
+pub(crate) const ALL: [bool; 2] = [true; 2];
+pub(crate) const NONE: [bool; 2] = [false; 2];
+pub(crate) const FIRST: [bool; 2] = [true, false];
+pub(crate) const SECOND: [bool; 2] = [false, true];
 /// A text that no other message has.
 const MARK: &[u8] = b"a mark\0";
 

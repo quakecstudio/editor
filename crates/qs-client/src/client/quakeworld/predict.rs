@@ -55,6 +55,8 @@ pub(super) struct Prediction {
     pub(super) pmove: PmoveGlobals,
     /// `pmove.physents` as `CL_SetSolidEntities` left them, the world first.
     pub(super) physents: Vec<PhysEnt>,
+    /// What the entities of FTE's server stop, which take the place of the packet's.
+    pub(super) sent_solids: Option<Vec<PhysEnt>>,
     /// `predicted_players`.
     pub(super) predicted: Vec<PredictedPlayer>,
     /// The hulls of the level's brush models, `cl.model_precache[...]->hulls`, the host's to
@@ -73,6 +75,7 @@ impl Default for Prediction {
             simangles: [0.0; AXES],
             pmove: PmoveGlobals::default(),
             physents: Vec::new(),
+            sent_solids: None,
             predicted: vec![PredictedPlayer::default(); MAX_CLIENTS],
             collision: None,
             movevars: MoveVars::default(),
@@ -110,6 +113,10 @@ impl QuakeWorld {
             shape: Shape::Brush(*world),
             info: 0,
         });
+        if let Some(sent) = &self.prediction.sent_solids {
+            physents.extend_from_slice(sent);
+            return physents;
+        }
         let Some(frame) = self.frame(self.packets.parsecount) else {
             return physents;
         };

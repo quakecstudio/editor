@@ -553,12 +553,13 @@ settings it starts with. FTE knows the manifests of the usual games by heart.
     game's own, it becomes one and keeps its place.
   - There are at most 8.
   - A `/` first means that `quakespasm.pak` belongs to the folder (FS-8.7).
-  - A `*` first means that FTE does not tell other computers of the folder, and the files are the
+  - A `*` first means that nobody else is told of the folder (FS-7.6), and the files are the
     same. `*` alone is the base directory's packs (FS-8.8).
   - The rest is the name of one folder. FTE refuses a name that is empty, starts with `.`, or has
     `..`, `"`, `:`, `/`, `\`, `$` or an end of line in it. It also refuses names that start with
     `downloads`, `docs`, `help`, `bin` or `lib`, in any case.
-- **FS-7.6** New files are written in the last folder of all. The folder is made when it is not there.
+- **FS-7.6** Other computers are told one folder: the last one added that has no `*`. New files are
+  written in the last folder of all. The folder is made when it is not there.
 - **FS-7.7** The game is registered when `gfx/pop.lmp` is on the search path, whatever it holds.
   Unlike FS-4, the file is not compared with anything.
 - **FS-7.8** QuakeC Studio does not do these things that FTE does, because the base directory is

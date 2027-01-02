@@ -30,16 +30,16 @@ use qc_builtins::info::{HighChars, InfoString, MAX_INFO_STRING, MAX_SERVERINFO_S
 use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, double_to_int};
 use qs_sim::protocol::quakeworld::{
-    DEFAULT_SOUND_PACKET_ATTENUATION, DEFAULT_SOUND_PACKET_VOLUME, MAX_CL_STATS, MAX_CLIENTS,
-    SND_ATTENUATION, SND_VOLUME, STAT_ITEMS, SVC_BIGKICK, SVC_CDTRACK, SVC_CENTERPRINT,
-    SVC_CHOKECOUNT, SVC_DAMAGE, SVC_DELTAPACKETENTITIES, SVC_DISCONNECT, SVC_DOWNLOAD,
-    SVC_ENTGRAVITY, SVC_FINALE, SVC_FOUNDSECRET, SVC_INTERMISSION, SVC_KILLEDMONSTER,
-    SVC_LIGHTSTYLE, SVC_MAXSPEED, SVC_MODELLIST, SVC_MUZZLEFLASH, SVC_NAILS, SVC_NOP,
-    SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_PRINT, SVC_SELLSCREEN, SVC_SERVERDATA, SVC_SERVERINFO,
-    SVC_SETANGLE, SVC_SETINFO, SVC_SETPAUSE, SVC_SMALLKICK, SVC_SOUND, SVC_SOUNDLIST,
-    SVC_SPAWNBASELINE, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT,
-    SVC_TEMP_ENTITY, SVC_UPDATEENTERTIME, SVC_UPDATEFRAGS, SVC_UPDATEPING, SVC_UPDATEPL,
-    SVC_UPDATESTAT, SVC_UPDATESTATLONG, SVC_UPDATEUSERINFO,
+    DEFAULT_SOUND_PACKET_ATTENUATION, DEFAULT_SOUND_PACKET_VOLUME, MAX_CLIENTS, SND_ATTENUATION,
+    SND_VOLUME, STAT_ITEMS, SVC_BIGKICK, SVC_CDTRACK, SVC_CENTERPRINT, SVC_CHOKECOUNT, SVC_DAMAGE,
+    SVC_DELTAPACKETENTITIES, SVC_DISCONNECT, SVC_DOWNLOAD, SVC_ENTGRAVITY, SVC_FINALE,
+    SVC_FOUNDSECRET, SVC_INTERMISSION, SVC_KILLEDMONSTER, SVC_LIGHTSTYLE, SVC_MAXSPEED,
+    SVC_MODELLIST, SVC_MUZZLEFLASH, SVC_NAILS, SVC_NOP, SVC_PACKETENTITIES, SVC_PLAYERINFO,
+    SVC_PRINT, SVC_SELLSCREEN, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETANGLE, SVC_SETINFO,
+    SVC_SETPAUSE, SVC_SMALLKICK, SVC_SOUND, SVC_SOUNDLIST, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC,
+    SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATEENTERTIME,
+    SVC_UPDATEFRAGS, SVC_UPDATEPING, SVC_UPDATEPL, SVC_UPDATESTAT, SVC_UPDATESTATLONG,
+    SVC_UPDATEUSERINFO,
 };
 use qs_sim::quakeworld_client::MoveVars;
 use qs_sim::{ParseRules, next_line, tokenize};
@@ -293,8 +293,12 @@ impl Client {
                 SVC_SMALLKICK => self.qw_reading()?.punch = SMALL_KICK,
                 SVC_BIGKICK => self.qw_reading()?.punch = BIG_KICK,
                 SVC_MUZZLEFLASH => {
-                    let i = r.short();
-                    self.muzzle_flash(i, rand);
+                    if self.fteqw.is_some() {
+                        self.hear_muzzle_flash(&mut r, rand);
+                    } else {
+                        let i = r.short();
+                        self.muzzle_flash(i, rand);
+                    }
                 }
                 SVC_UPDATEUSERINFO => {
                     let slot = r.byte();
@@ -592,12 +596,12 @@ impl Client {
 
     /// `CL_SetStat` (QW-14.4): a stat past `MAX_CL_STATS` ends the connection; a new item bit
     /// of `STAT_ITEMS` is timed for its flash.
-    fn set_stat_quakeworld(&mut self, i: i32, value: i32) -> Result<(), ParseError> {
-        let index = usize::try_from(i)
-            .ok()
-            .filter(|&i| i < MAX_CL_STATS)
-            .ok_or(ParseError::Stat(i))?;
-        if index == STAT_ITEMS {
+    pub(in crate::client) fn set_stat_quakeworld(
+        &mut self,
+        i: i32,
+        value: i32,
+    ) -> Result<(), ParseError> {
+        if usize::try_from(i) == Ok(STAT_ITEMS) {
             for (j, gettime) in self.player.item_gettime.iter_mut().enumerate() {
                 let bit = 1_i32
                     .checked_shl(u32::try_from(j).unwrap_or(0))
@@ -608,10 +612,7 @@ impl Client {
             }
             self.player.items = value;
         }
-        if let Some(slot) = self.player.stats.get_mut(index) {
-            *slot = value;
-        }
-        Ok(())
+        self.set_stat(i, value)
     }
 
     /// `CL_ProcessUserInfo` (QW-14.4): the player's name and colours from its userinfo, which

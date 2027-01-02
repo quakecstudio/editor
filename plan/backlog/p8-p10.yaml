@@ -1778,6 +1778,37 @@ groups:
           - The PR names what in the running preview host calls each new module
         verify:
           - cargo xtask ci
+      - key: P10-15
+        title: Draw the rest of how FTE's entities may look
+        labels:
+          - L7-ui
+          - area:preview
+          - type:feature
+        size: M
+        reqs:
+          - ENG-2
+        summary: |
+          P9-13 tells the clients of everything that an entity may look like, and draws most of it. These are left:
+
+          - `fatness`, which draws a model larger along its normals, and the glow of `glow_size` and `glowmod`.
+          - The flags 4096 (no shadow) and 8192 (seen through walls) of `effects`.
+          - A tint of a sprite and of a part of the map, and a part of the map that is added to what is behind it or is fully bright.
+          - The effects that a model's own file names for its trail and for where it is (`r_trail` and `r_effect`).
+          - What the camera of the sky room sees, behind the sky of the map.
+          - The settings `cl_gibfilter`, `cl_deadbodyfilter`, `cl_r2g`, `gl_simpleitems`, `r_torch` and `v_powerupshell`, each of which is off when FTE starts.
+
+          The end of FTENET-10 lists them too. A difference between engines is an arm of a method on `GameProfile` (L-288).
+        depends:
+          - P9-13
+        deliverable:
+          - 'crates/qs-render/src/ and crates/qs-client/src/: the looks and the settings above'
+          - 'docs/spec/fte-network.md: FTENET-10, with a statement for each'
+        acceptance:
+          - Each look is drawn, in a test that compares pictures with and without it
+          - Each statement of the spec has a test that cites it
+          - Quake, QuakeWorld and Hexen II are drawn as before
+        verify:
+          - cargo xtask ci
       - key: P10-13
         title: Play a demo that starts in the middle of a level
         labels:
@@ -1795,7 +1826,7 @@ groups:
 
           - `crates/qs-sim/src/fteqw/server_message/recorded.rs`
 
-          **The spec.** FTENET-12 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
+          **The spec.** FTENET-12, which P9-13 wrote for the recording. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
         depends: []
@@ -1896,6 +1927,7 @@ groups:
           - P10-11
           - P10-12
           - P10-13
+          - P10-15
           - L-287
         deliverable:
           - docs/gates/p10.md

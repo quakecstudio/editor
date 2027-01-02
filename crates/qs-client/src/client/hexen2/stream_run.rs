@@ -8,7 +8,7 @@
 //! Hexen II's streams as they are drawn (H2-21.7): a beam of entities every 30 units from
 //! the source to the destination, each frame.
 
-use crate::scene::{DrawLooks, EntitySlot, SceneEntity};
+use crate::scene::{DrawLooks, EntitySlot, Paint, SceneEntity};
 use qc_vm::convert::{double_to_int, int_to_float};
 use qs_units::Vec3;
 
@@ -248,6 +248,7 @@ impl Client {
         *count = count.saturating_add(1);
         let poses = self.effect_poses(ent.model, ent.frame);
         self.drawn.entities.push(SceneEntity {
+            paint: Paint::default(),
             entity: EntitySlot::NONE,
             model: ent.model,
             origin: ent.origin,

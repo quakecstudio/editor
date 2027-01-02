@@ -20,6 +20,7 @@ use super::Delivery;
 use crate::builtins::{PARM0, PARM1};
 use crate::clients::{ClientId, SlotKind};
 use crate::messages::Message;
+use crate::protocol::quakeworld::{SVC_SETVIEW, SVC_TEMP_ENTITY, SVC_UPDATEFRAGS};
 use crate::protocol::{COORD16_SCALE, WireCoord};
 use crate::server::ServerCall;
 
@@ -252,8 +253,33 @@ impl ServerCall<'_, '_, '_> {
             slot.is_some_and(|slot| slot.kind == SlotKind::Local)
         };
         match id.filter(is_local) {
-            Some(id) => self.send(id, Delivery::Reliable, bytes),
+            Some(id) => {
+                self.note_view(id, bytes);
+                self.send(id, Delivery::Reliable, bytes)
+            }
             None => Ok(()),
+        }
+    }
+
+    /// The program writes `bytes` to client `id`, which may be the end of an `svc_setview`: the
+    /// server looks through the same eyes (FTENET-2.2).
+    fn note_view(&mut self, id: ClientId, bytes: &[u8]) {
+        let Some(slot) = self.server.clients.get_mut(id) else {
+            return;
+        };
+        let [before, last] = slot.fte.written;
+        slot.fte.written = match bytes {
+            [byte] => [last, Some(*byte)],
+            _ => [None; 2],
+        };
+        // The 5 of these two messages is a player or a kind of effect.
+        let is_part = matches!(before, Some(SVC_UPDATEFRAGS | SVC_TEMP_ENTITY));
+        if last == Some(SVC_SETVIEW)
+            && !is_part
+            && let [low, high] = *bytes
+        {
+            let entity = usize::from(u16::from_le_bytes([low, high]));
+            slot.fte.camera = Some(entity).filter(|entity| *entity != id.edict());
         }
     }
 
@@ -261,6 +287,10 @@ impl ServerCall<'_, '_, '_> {
     fn write_to(&mut self, number: i32, bytes: &[u8]) -> Result<(), RunError> {
         let dest = Dest::of(number);
         if let Some(Dest::ClientProgram) = dest {
+            if let Some(message) = &mut self.server.fte.program_message {
+                message.extend_from_slice(bytes);
+                return Ok(());
+            }
             return Err(self.vm.run_error(ErrorKind::Builtin {
                 message: "MSG_CSQC outside of SendEntity method".to_owned(),
             }));

@@ -12,6 +12,7 @@ use qc_vm::convert::float_to_int;
 
 use super::{AlphaTest, Blend, Channels, DepthTest, DepthWrite, Hidden, Material, Pass};
 use crate::gpu::EntityPass;
+use qs_client::Mixing;
 
 /// How the GPU draws a pass.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -82,6 +83,19 @@ impl PassState {
                 ..state
             },
             EntityPass::Alpha | EntityPass::Opaque => state,
+        }
+    }
+
+    /// The same on an entity that is mixed with what is behind it as `mixing` says (FTENET-10.1).
+    pub(crate) fn mixed(self, mixing: Mixing) -> Self {
+        match mixing {
+            Mixing::Over | Mixing::Through => self,
+            Mixing::Added => Self {
+                blend: Some(Blend::ADDED),
+                test: AlphaTest::All,
+                write: DepthWrite::Leaves,
+                ..self
+            },
         }
     }
 }

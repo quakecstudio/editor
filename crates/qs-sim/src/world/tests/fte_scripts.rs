@@ -3,6 +3,7 @@
 //! The files of commands that a game for FTEQW runs, and the settings they lock (FTEBI-53).
 
 use qc_builtins::fte::SECOND_NAMES;
+use qc_builtins::info::InfoTable;
 use qc_progs::{Engine, Progs};
 use qs_vfs::{StdFs, Vfs};
 
@@ -181,6 +182,23 @@ fn two_settings_are_never_put_back() {
     assert_eq!(setting(&run, "sv_gravity"), "800");
     assert_eq!(setting(&run, "cl_warncmd"), "0");
     assert_eq!(setting(&run, "fs_game"), "mod");
+}
+
+// spec FTEBI-53.3: every game has `sv_gamedir`, which sets the key `*gamedir` of the server's info
+#[test]
+fn sv_gamedir_says_which_folder_others_are_told() {
+    let mut run = game(&[]);
+    assert_eq!(console(&mut run, "sv_gamedir mod\n"), "");
+    let told = console(&mut run, "sv_gamedir\n");
+    assert_eq!(told, "Current gamedir: mod\n");
+    let refused = console(&mut run, "sv_gamedir a/b\n");
+    assert_eq!(
+        refused,
+        "sv_gamedir should be a single filename, not a path\n"
+    );
+    let info = run.world.server.builtins.engine_mut().cvars.info_mut();
+    let key = info.value_for_key(InfoTable::Server, b"*gamedir");
+    assert_eq!(key.text(), b"mod");
 }
 
 // spec FTEBI-53.11: `set` makes a setting that is missing, and its text is what is in the quotes,

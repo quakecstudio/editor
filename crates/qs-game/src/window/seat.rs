@@ -7,7 +7,7 @@
 
 use eframe::egui;
 use qs_client::{
-    Client, Console, ConsoleFont, EffectSettings, Event, KeyDest, Models, Random, Scores,
+    Client, Console, ConsoleFont, Event, FteqwSettings, KeyDest, Models, Random, Scores,
 };
 use qs_render::{MapMesh, Play};
 use qs_sim::ClientCommand;
@@ -415,7 +415,7 @@ impl SeatView {
         client.set_screen_settings(read.screen);
         client.set_bar_settings(read.bar);
         let world = shared.game.world();
-        client.set_effect_settings(EffectSettings::read(
+        client.set_fteqw_settings(FteqwSettings::read(
             |name| world.setting_of(loopback.id(), name),
             |name| world.setting_text_of(loopback.id(), name),
         ));

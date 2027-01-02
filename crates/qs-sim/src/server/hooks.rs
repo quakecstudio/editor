@@ -290,6 +290,7 @@ impl ServerCall<'_, '_, '_> {
             return Ok(Handler::Nobody);
         };
         let asked = Asked::about(name, self.game());
+        self.note_client_program(id, name);
         let is_done = match (asked, sender) {
             (Asked::Never, _) | (Asked::Before, Sender::Program) => false,
             (Asked::Before, Sender::Client) => self.program_parses(id, text)?,

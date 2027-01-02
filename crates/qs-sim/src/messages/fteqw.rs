@@ -8,10 +8,13 @@
 //! What FTEQW's server tells its clients that id's does not, and its builtins that do it: names
 //! added to the lists late ([`names`]), coloured light styles ([`lights`]), texts and prompts
 //! ([`texts`]), the boxes of models ([`models`]), messages that the program writes itself
-//! ([`writing`], [`sending`]), sounds ([`sounds`]), effects ([`effects`], [`custom_effects`]), and
-//! pictures on the screen ([`pictures`]).
+//! ([`writing`], [`sending`]), sounds ([`sounds`]), effects ([`effects`], [`custom_effects`]),
+//! pictures on the screen ([`pictures`]), which entities a client sees ([`snapshot`]) and what it is
+//! told of them ([`states`], [`deltas`]), the entities of its own program ([`program_entities`]),
+//! and the numbers about its player ([`stats`]).
 
 mod custom_effects;
+mod deltas;
 mod effects;
 mod format;
 mod infos;
@@ -19,13 +22,18 @@ mod lights;
 mod models;
 mod names;
 mod pictures;
+mod program_entities;
 mod saved;
 mod sending;
+mod snapshot;
 mod sounds;
+mod states;
+mod stats;
 mod texts;
 mod waiting;
 mod writing;
 
+pub use deltas::{ToldEntities, Viewer};
 pub(crate) use saved::{split_block, split_saved};
 pub(crate) use texts::MoveUse;
 
@@ -38,6 +46,8 @@ use qs_units::Vec3;
 
 use self::custom_effects::CustomEffect;
 use self::models::ModelsGiven;
+use self::snapshot::{Gib, Viewing};
+use self::stats::ProgramStats;
 use self::texts::{LastMove, Prompt};
 use self::waiting::Subject;
 use super::quakeworld::Delivery;
@@ -79,6 +89,22 @@ pub(crate) struct FteLevel {
     pub(crate) commands: Vec<Vec<u8>>,
     /// `pr_teamfield`: the field that has the name of each player's team (FTEBI-39.6).
     pub(crate) team_field: Option<usize>,
+    /// What each client has been told.
+    views: BTreeMap<ClientId, Viewing>,
+    /// The entities that flash in this frame's messages (FTENET-2.4).
+    flashes: BTreeSet<usize>,
+    /// The message about each entity that never moves (FTENET-3.8).
+    statics: Vec<Vec<u8>>,
+    /// The models that a client without gibs is not told of, once they are read (FTENET-2.8).
+    gibs: Option<Vec<Gib>>,
+    /// Where the camera of the map's sky room stands.
+    sky_room: Option<Vec3>,
+    /// The highest entity whose `SendFlags` were taken in this frame (FTENET-4.2).
+    flagged: usize,
+    /// What `SendEntity` writes, while it runs.
+    program_message: Option<Vec<u8>>,
+    /// The numbers that the program has its clients told of (FTENET-5.4).
+    stats: ProgramStats,
 }
 
 /// What FTEQW's server keeps of a client, beside what the game's own does.
@@ -96,6 +122,8 @@ pub(crate) struct FteClient {
     pub(crate) names: NameChanges,
     /// `viewent`: the entity whose eyes it looks through, when that is not its own (FTENET-6.2).
     camera: Option<usize>,
+    /// The last two bytes that the program wrote to it one by one, without anything after them.
+    written: [Option<u8>; 2],
     /// What it is still to be told of (FTEBI-30.11).
     waiting: BTreeSet<Subject>,
     /// `msecs`: how long a bot of the program's has not moved yet, in milliseconds (FTEBI-33.12).
@@ -133,6 +161,33 @@ impl ServerCall<'_, '_, '_> {
             .or_else(|| self.effect_builtin(function))
             .or_else(|| self.custom_effect_builtin(function))
             .or_else(|| self.picture_builtin(function))
+            .or_else(|| self.telling_builtin(function))
+    }
+
+    /// What goes before the messages of a frame: what each client waits for, and what the program
+    /// has done to its entities since the last ones.
+    pub(super) fn start_fte_messages(&mut self) -> Result<(), RunError> {
+        self.follow_players()?;
+        self.tell_centres()?;
+        self.tell_waiting()?;
+        self.tell_statics()?;
+        if self.is_ftes() {
+            self.start_snapshots();
+        }
+        Ok(())
+    }
+
+    /// Answers `function` when it is one that says what the clients are told of the entities and of
+    /// their players.
+    fn telling_builtin(&mut self, function: Function) -> Option<Result<(), RunError>> {
+        Some(match function {
+            Function::Makestatic => self.makestatic(),
+            Function::Clientstat => self.clientstat(),
+            Function::Globalstat => self.globalstat(),
+            Function::Pointerstat => self.pointerstat(),
+            Function::Setsendneeded => self.set_send_needed(),
+            _ => return None,
+        })
     }
 
     /// Runs `function`, which the program has for client `id` as it comes in. While that is

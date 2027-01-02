@@ -83,6 +83,7 @@ impl Spec<'_> {
             indices: vec![0, 0, 0],
         };
         let wearer = Wearer {
+            mixing: Mixing::Over,
             color: [1.0; 3],
             alpha: 1.0,
             shirt: [1.0; 3],

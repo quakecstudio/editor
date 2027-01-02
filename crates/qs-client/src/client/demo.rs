@@ -543,7 +543,7 @@ impl Client {
             message.write_string(self.level.lightstyles.get(style).map_or(&[], Vec::as_slice));
         }
         for told in self.fteqw_messages() {
-            message.write_bytes(told);
+            message.write_bytes(&told);
         }
         for counted in [
             stat::TOTALSECRETS,

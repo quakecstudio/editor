@@ -3,6 +3,7 @@
 
 //! Why a message could not be read (CLIENT-1).
 
+use crate::client::UpdateError;
 use crate::particles::hexen2::Hexen2ParticleError;
 
 /// Why a message could not be read: id's `Host_Error` and `Sys_Error` texts (CLIENT-1).
@@ -48,6 +49,8 @@ pub enum ParseError {
     Stat(i32),
     /// `CL_ParseTEnt: bad type`.
     TempEntity(i32),
+    /// A message of FTE's about the entities that cannot be read (FTENET-1).
+    Entities(UpdateError),
     /// `Custom temp type 255 isn't valid` of FTE's (FTENET-8.1).
     CustomEffect,
     /// `CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES` (QW-14.12).
@@ -103,6 +106,7 @@ impl core::fmt::Display for ParseError {
             Self::Signon(n, at) => write!(f, "Received signon {n} when at {at}"),
             Self::Stat(n) => write!(f, "svc_updatestat: {n} is invalid"),
             Self::TempEntity(n) => write!(f, "CL_ParseTEnt: bad type ({n})"),
+            Self::Entities(error) => write!(f, "{error}"),
             Self::CustomEffect => write!(f, "Custom temp type 255 isn't valid"),
             Self::PacketEntities => {
                 write!(f, "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES")

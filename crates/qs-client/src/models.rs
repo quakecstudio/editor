@@ -11,6 +11,8 @@
 //! model, each frame's poses and interval (CLIENT-7.3). The host reads the files; the client
 //! asks it through [`Models`].
 
+use std::sync::Arc;
+
 use qc_vm::convert::int_to_float;
 
 use qs_mdl::animated::AnimatedModel;
@@ -54,6 +56,15 @@ pub struct FrameInfo {
     pub interval: f32,
 }
 
+impl FrameInfo {
+    /// What a model without frames shows.
+    pub(crate) const NONE: Self = Self {
+        first_pose: 0,
+        poses: 1,
+        interval: 0.0,
+    };
+}
+
 /// What kind of model a precache entry is.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ModelKind {
@@ -69,11 +80,8 @@ pub enum ModelKind {
         /// Its frame entries.
         frames: usize,
     },
-    /// An IQM or a Half-Life model: how many animations it has (FTEMDL-4).
-    Animated {
-        /// Its animations.
-        frames: usize,
-    },
+    /// An IQM or a Half-Life model, whose bones carry other entities (FTEMDL-4, FTENET-10.5).
+    Animated(Arc<AnimatedModel>),
 }
 
 /// What the client knows of one model.
@@ -177,15 +185,13 @@ impl ModelInfo {
 
     /// An IQM or a Half-Life model's info. A Half-Life model has neither flags nor bounds.
     #[must_use]
-    pub const fn animated(model: &AnimatedModel) -> Self {
-        let (flags, bounds) = match model {
+    pub fn animated(model: AnimatedModel) -> Self {
+        let (flags, bounds) = match &model {
             AnimatedModel::Alias(alias) => (alias.flags.cast_signed(), alias.bounds),
             AnimatedModel::HalfLife(_) => (0, Bounds::at(Vec3::ZERO)),
         };
         Self {
-            kind: ModelKind::Animated {
-                frames: model.animation_count(),
-            },
+            kind: ModelKind::Animated(Arc::new(model)),
             flags,
             random_sync: false,
             nolerp: false,
@@ -232,7 +238,16 @@ impl ModelInfo {
     pub fn frame(&self, frame: usize) -> Option<FrameInfo> {
         match &self.kind {
             ModelKind::Alias { frames } => frames.get(frame).or_else(|| frames.first()).copied(),
-            ModelKind::Brush | ModelKind::Sprite { .. } | ModelKind::Animated { .. } => None,
+            ModelKind::Brush | ModelKind::Sprite { .. } | ModelKind::Animated(_) => None,
+        }
+    }
+
+    /// Frame `frame`'s info as FTE finds it: a number past the last frame starts again at the
+    /// first.
+    pub(crate) fn repeated_frame(&self, frame: usize) -> Option<FrameInfo> {
+        match &self.kind {
+            ModelKind::Alias { frames } => frames.get(frame.checked_rem(frames.len())?).copied(),
+            ModelKind::Brush | ModelKind::Sprite { .. } | ModelKind::Animated(_) => None,
         }
     }
 }

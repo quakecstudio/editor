@@ -6,7 +6,7 @@
 
 use qs_bsp::Submodel;
 use qs_client::{
-    Client, DemoFrameError, EffectSettings, Event, GameState, KeyDest, QuakeWorld, Scores,
+    Client, DemoFrameError, Event, FteqwSettings, GameState, KeyDest, QuakeWorld, Scores,
     SoundEntity,
 };
 use qs_render::{Camera, MapMesh, Play, SurfaceSettings};
@@ -258,7 +258,7 @@ impl PlayedLevel {
         self.client.set_screen_settings(read.screen);
         self.client.set_bar_settings(read.bar);
         let world = self.game.world();
-        self.client.set_effect_settings(EffectSettings::read(
+        self.client.set_fteqw_settings(FteqwSettings::read(
             |name| world.setting(name),
             |name| world.setting_text(name),
         ));

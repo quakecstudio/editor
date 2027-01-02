@@ -45,7 +45,7 @@ pub use settings::{SECOND_NAMES, written};
 pub use state::{FteState, MapKey, MapWord, Versions};
 pub use table::Function;
 pub use value::EntityWords;
-pub use vectors::{Axes, MeshSigns, change_yaw};
+pub use vectors::{Axes, MeshSigns, change_yaw, view_angles};
 
 pub use crate::printf::convert::general;
 use crate::table as builtin;

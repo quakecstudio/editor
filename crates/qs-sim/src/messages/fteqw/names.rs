@@ -4,7 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_init.c, SV_ModelIndex
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, SV_ParticlePrecache_Add, PF_sv_particleeffectnum, PF_precache_sound_Internal, PF_precache_sound, PF_getsoundindex, PF_soundnameforindex, PF_precache_model_Internal, PF_precache_model, PF_h2precache_puzzle_model, PF_getmodelindex, PF_modelnameforindex, PF_precache_vwep_model
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, SV_BadField, SV_ParticlePrecache_Add, PF_sv_particleeffectnum, PF_precache_sound_Internal, PF_precache_sound, PF_getsoundindex, PF_soundnameforindex, PF_precache_model_Internal, PF_precache_model, PF_h2precache_puzzle_model, PF_getmodelindex, PF_modelnameforindex, PF_precache_vwep_model
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/common.c, COM_Effectinfo_Enumerate
 
 //! The lists of the models, sounds and effects that a level uses (FTEBI-30), and the names that are
@@ -16,10 +16,12 @@ use qc_builtins::fte::{FteError, Function, MapKey, MapWord};
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::float_to_int;
+use qs_units::Vec3;
 
 use super::waiting::Subject;
 use crate::builtins::{PARM0, PARM1};
 use crate::server::ServerCall;
+use crate::spawn::c_atof;
 
 /// `MAX_QPATH-1`: the length from which a model's name is too long.
 const LONG_NAME: usize = 127;
@@ -314,6 +316,25 @@ impl ServerCall<'_, '_, '_> {
         Ok(())
     }
 
+    /// The words of `text`, as FTE's console cuts a text into words.
+    pub(super) fn words_in(&self, text: &[u8]) -> Vec<Vec<u8>> {
+        let engine = self.server.builtins.engine();
+        let mut at = 0;
+        core::iter::from_fn(|| {
+            let (word, next) = engine.console_word(text, at)?;
+            at = next;
+            Some(word)
+        })
+        .filter(|word| word != b"\n")
+        .collect()
+    }
+
+    /// The place that the first three words of `text` are.
+    fn place_in(&self, text: &[u8]) -> Vec3 {
+        let words = self.words_in(text);
+        Vec3::from([0, 1, 2].map(|n| words.get(n).map_or(0.0, |word| c_atof(word))))
+    }
+
     /// `SV_BadField`: takes what the texts of entities name that is the server's (FTEBI-49.5).
     pub(crate) fn take_map_words(&mut self) -> Result<(), RunError> {
         let words = core::mem::take(&mut self.server.builtins.engine_mut().fte.map_words);
@@ -321,6 +342,10 @@ impl ServerCall<'_, '_, '_> {
             let field = match key {
                 MapKey::Music(key) => {
                     self.server.messages.hexen2.music.set(key, &text);
+                    continue;
+                }
+                MapKey::SkyRoom => {
+                    self.server.fte.sky_room = Some(self.place_in(&text));
                     continue;
                 }
                 MapKey::TrailEffect => "traileffectnum",

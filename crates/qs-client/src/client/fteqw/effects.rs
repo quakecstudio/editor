@@ -9,7 +9,6 @@
 //! How a client of FTE's server shows its effects (FTENET-11): particles by the names of effects,
 //! lights that lose their colours, and models that run once.
 
-use qc_builtins::math::q_atof;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_sim::protocol::fteqw::{
     SVC_CUSTOM_EFFECT, SVC_EFFECT, SVC_EFFECT2, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4,
@@ -18,11 +17,12 @@ use qs_sim::protocol::fteqw::{
 use qs_sim::protocol::{EntAlpha, EntScale};
 use qs_units::Vec3;
 
+use super::settings::numbers;
 use crate::client::{Client, Event, ModelIndex, ParseError};
 use crate::message::{Reader, SHORT_BITS, SVC_PARTICLE};
 use crate::models::{ModelKind, Random};
 use crate::particles::classic::Classic;
-use crate::scene::{EntitySlot, PoseBlend, SceneEntity};
+use crate::scene::{EntitySlot, Paint, PoseBlend, SceneEntity};
 use crate::view::AXES;
 
 /// What is shown for an effect that the client does not have: its colour and its count.
@@ -59,18 +59,13 @@ impl EffectSettings {
     pub const EXPLOSION_FADE: Vec3 = Vec3::new(0.784, 0.92, 0.48);
 
     /// The settings that `number` and `text` give by name, FTE's own for one that they lack.
-    #[must_use]
-    pub fn read<'a>(
+    pub(super) fn read<'a>(
         number: impl Fn(&str) -> Option<f32>,
         text: impl Fn(&str) -> Option<&'a str>,
     ) -> Self {
         let usual = Self::default();
-        let color = |name: &str, usual| {
-            text(name).map_or(usual, |text| {
-                let mut words = text.split_ascii_whitespace();
-                Vec3::from([(); AXES].map(|()| words.next().map_or(0.0, q_atof)))
-            })
-        };
+        let color =
+            |name: &str, usual| text(name).map_or(usual, |text| Vec3::from(numbers::<AXES>(text)));
         Self {
             explosion_light: number("r_explosionlight")
                 .map_or(usual.explosion_light, |light| light.clamp(0.0, 1.0)),
@@ -104,6 +99,8 @@ impl Default for EffectSettings {
 /// A light that goes out by itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Flash {
+    /// The entity whose last light it takes the place of.
+    pub(super) entity: EntitySlot,
     pub(super) place: Vec3,
     pub(super) radius: f32,
     pub(super) seconds: f32,
@@ -116,9 +113,10 @@ pub(super) struct Flash {
 }
 
 impl Flash {
-    /// `CL_AllocDlight`: a white light.
+    /// `CL_AllocDlight`: a white light of no entity.
     pub(super) const fn new(place: Vec3, radius: f32, seconds: f32) -> Self {
         Self {
+            entity: EntitySlot::NONE,
             place,
             radius,
             seconds,
@@ -149,13 +147,14 @@ impl LiveModel {
     /// frame. A sprite stays as solid as it was, and another model fades out (FTENET-11.5).
     fn drawn(&self, time: f32, model: ModelIndex, kind: &ModelKind) -> Option<SceneEntity> {
         let (own, poses) = match kind {
-            ModelKind::Sprite { frames } | ModelKind::Animated { frames } => (*frames, None),
+            ModelKind::Sprite { frames } => (*frames, None),
+            ModelKind::Animated(model) => (model.animation_count(), None),
             ModelKind::Alias { frames } => (frames.len(), Some(frames)),
             ModelKind::Brush => (2, None),
         };
         let is_sprite = match kind {
             ModelKind::Sprite { .. } => true,
-            ModelKind::Alias { .. } | ModelKind::Animated { .. } | ModelKind::Brush => false,
+            ModelKind::Alias { .. } | ModelKind::Animated(_) | ModelKind::Brush => false,
         };
         let count = match self.frames {
             0 => i32::try_from(own)
@@ -203,6 +202,7 @@ impl LiveModel {
             },
             scale: EntScale::encode(scale),
             looks: None,
+            paint: Paint::default(),
         })
     }
 }
@@ -355,7 +355,7 @@ impl Client {
             density_fade_start: start,
             density_fade: fade,
             ..
-        } = self.settings.effects;
+        } = self.settings.fteqw.effects;
         let distance = (place - self.drawn.view.origin).length();
         let count = if fade > 0.0 && distance > start {
             count - (distance - start) / fade
@@ -394,6 +394,22 @@ impl Client {
         count: f32,
         rand: &mut dyn Random,
     ) {
+        if effect == Classic::MuzzleFlash {
+            self.show_light_of_shot(EntitySlot::NONE, (place, direction), rand);
+            return;
+        }
+        let time = self.clock.time;
+        let at = (place, direction, count);
+        self.particles.classic_burst(rand, time, effect, at);
+    }
+
+    /// The light of a shot that `entity` fires from a place in a direction.
+    pub(super) fn show_light_of_shot(
+        &mut self,
+        entity: EntitySlot,
+        (place, direction): (Vec3, Vec3),
+        rand: &mut dyn Random,
+    ) {
         const AHEAD: f32 = 15.0;
         const LIGHT: Flash = Flash {
             decay: 1000.0,
@@ -403,23 +419,19 @@ impl Client {
             ..Flash::new(Vec3::ZERO, 200.0, 0.1)
         };
         const MORE: i32 = 31;
-        if effect == Classic::MuzzleFlash {
-            self.show_flash(&Flash {
-                place: place + direction * AHEAD,
-                radius: LIGHT.radius + int_to_float(rand.rand() & MORE),
-                ..LIGHT
-            });
-            return;
-        }
-        let time = self.clock.time;
-        let at = (place, direction, count);
-        self.particles.classic_burst(rand, time, effect, at);
+        self.show_flash(&Flash {
+            entity,
+            place: place + direction * AHEAD,
+            radius: LIGHT.radius + int_to_float(rand.rand() & MORE),
+            ..LIGHT
+        });
     }
 
-    /// `CL_AllocDlight` of no entity.
+    /// `CL_AllocDlight`.
     pub(super) fn show_flash(&mut self, flash: &Flash) {
         let time = self.clock.time;
-        let light = self.lights.alloc(0, time);
+        let entity = i32::try_from(flash.entity.get()).unwrap_or(0);
+        let light = self.lights.alloc(entity, time);
         light.origin = flash.place;
         light.radius = flash.radius;
         light.die = time + flash.seconds;

@@ -10,7 +10,7 @@
 //! models the client loads by name, and each type's frame by frame work, its particles, its
 //! animation and its end.
 
-use crate::scene::{DrawLooks, EntitySlot, PoseBlend, SceneEntity};
+use crate::scene::{DrawLooks, EntitySlot, Paint, PoseBlend, SceneEntity};
 use qc_builtins::hexen2_effects::EffectParams;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_sim::angle_vectors;
@@ -777,7 +777,8 @@ impl Client {
             .and_then(Option::as_ref)
             .map(|m| &m.kind)
         {
-            Some(ModelKind::Sprite { frames } | ModelKind::Animated { frames }) => *frames,
+            Some(ModelKind::Sprite { frames }) => *frames,
+            Some(ModelKind::Animated(model)) => model.animation_count(),
             Some(ModelKind::Alias { frames, .. }) => frames.len(),
             Some(ModelKind::Brush) | None => 1,
         };
@@ -1572,6 +1573,7 @@ impl Client {
         };
         let poses = self.effect_poses(ent.model, ent.frame);
         self.drawn.entities.push(SceneEntity {
+            paint: Paint::default(),
             entity: EntitySlot::NONE,
             model: ent.model,
             origin: ent.origin,

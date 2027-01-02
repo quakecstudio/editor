@@ -18,7 +18,7 @@
 //! entity and shaded by the light below it, as GLQuake or QuakeSpasm lights it (REND-13.21).
 
 use qs_client::{
-    DynamicLight, LightColor, PlayerTexture, PoseBlend, SKIN_WIDTH, SkinSource, q_sqrt,
+    DynamicLight, LightColor, Mixing, PlayerTexture, PoseBlend, SKIN_WIDTH, SkinSource, q_sqrt,
 };
 use qs_mdl::mdl::{IdLimits, MDL_EF_ROTATE, MDL_VERTEX_NORMALS, Mdl, MdlFrameEntry};
 use qs_units::Vec3;
@@ -26,6 +26,7 @@ use qs_units::Vec3;
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
 use crate::gpu::EntityPass;
 use crate::hexen2::{Facing, Glow, Rotates, SkinBlend, SkinTexels, SkinUpload, Stretch, Turn};
+use crate::material::PassState;
 use crate::mesh::{Image, Palette};
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use crate::{AXES, CHANNEL_MAX, FULL_TURN};
@@ -165,6 +166,8 @@ pub struct AliasEntity {
     pub turn: Turn,
     /// The colours of the player whose model it is (FTEMAT-8.5).
     pub rows: PlayerRows,
+    /// How FTE's server has it mixed with what is behind it (FTENET-10.1).
+    pub mixing: Mixing,
 }
 
 /// The light an alias model is drawn in, as the look lights it.
@@ -184,6 +187,8 @@ pub enum AliasLight {
     /// Hexen II's light given rather than found: a rotating item's, `abslight` or a model
     /// light style's `shadelight`, neither capped nor floored (H2-22.1).
     Absolute(f32),
+    /// `RF_FULLBRIGHT`: the model is as bright as its skin (FTENET-10.1).
+    Full,
 }
 
 impl AliasLight {
@@ -236,6 +241,23 @@ impl AliasLight {
             Self::Color { rgb, overbright } => {
                 rgb.map(|c| (c * dot).clamp(0.0, 1.0) * overbright.light_scale())
             }
+            Self::Full => tint,
+        }
+    }
+
+    /// The light on an entity that FTE's server gives `tint`. A light that is not a colour takes
+    /// the entity's own tint in [`AliasLight::shade`].
+    pub(crate) fn tinted(self, tint: [f32; AXES]) -> Self {
+        match self {
+            Self::Color { rgb, overbright } => {
+                let [red, green, blue] = rgb;
+                let [r, g, b] = tint;
+                Self::Color {
+                    rgb: [red * r, green * g, blue * b],
+                    overbright,
+                }
+            }
+            Self::Ambient(_) | Self::Absolute(_) | Self::Full => self,
         }
     }
 }
@@ -278,6 +300,18 @@ impl AliasEntity {
             skin_blend: SkinBlend::Entity,
             turn: Turn::Quake,
             rows: PlayerRows::USUAL,
+            mixing: Mixing::Over,
+        }
+    }
+
+    /// How one whose skins say nothing of it is blended, and in which pass.
+    pub(crate) fn blending(&self) -> (SkinBlend, EntityPass) {
+        match self.mixing {
+            Mixing::Over | Mixing::Through => (self.skin_blend, EntityPass::of(self.alpha)),
+            Mixing::Added => {
+                let state = PassState::default().mixed(Mixing::Added);
+                (SkinBlend::Pass(state), EntityPass::Alpha)
+            }
         }
     }
 }
@@ -453,7 +487,7 @@ impl AliasModel {
     #[must_use]
     pub fn blending(&self, entity: &AliasEntity) -> (SkinBlend, EntityPass) {
         match self.blend {
-            SkinBlend::Entity => (entity.skin_blend, EntityPass::of(entity.alpha)),
+            SkinBlend::Entity => entity.blending(),
             own @ (SkinBlend::Texture | SkinBlend::Inverted) => (own, EntityPass::Alpha),
             own @ SkinBlend::Pass(_) => (own, EntityPass::of(entity.alpha)),
         }
@@ -591,7 +625,7 @@ impl AliasModel {
             // normal as its vertex buffer stores it, "`127 * r_avertexnormals[...]`" in a
             // `signed char`, read back over 127.
             let dot = |normal: u8| match entity.light {
-                AliasLight::Ambient(_) | AliasLight::Absolute(_) => {
+                AliasLight::Ambient(_) | AliasLight::Absolute(_) | AliasLight::Full => {
                     dots.get(usize::from(normal)).copied().unwrap_or(0.0)
                 }
                 AliasLight::Color { .. } => {

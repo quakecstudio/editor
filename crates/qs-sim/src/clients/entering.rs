@@ -52,6 +52,7 @@ impl ServerCall<'_, '_, '_> {
         self.set_float(n, "frags", 0.0);
         self.give_team(id);
         self.forget_commands(id);
+        self.forget_view(id);
     }
 
     /// The field that `teamfield` has named holds `client->team`, which follows the client's team

@@ -97,7 +97,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// Whether client `id`'s message is less than half full, and none waits for room before it.
-    fn has_room(&self, id: ClientId) -> bool {
+    pub(super) fn has_room(&self, id: ClientId) -> bool {
         let slot = self.server.clients.get(id);
         let (held, most) = match self.game() {
             Game::QuakeWorld => {

@@ -3143,7 +3143,7 @@ fn restart_asks_for_this_level_again() {
 
 mod clients;
 mod debug;
-mod engine;
+pub(crate) mod engine;
 mod files;
 mod fte_clients;
 mod fte_commands;
@@ -3153,7 +3153,7 @@ mod fte_frame_players;
 mod fte_hits;
 mod fte_infos;
 mod fte_map;
-mod fte_messages;
+pub(crate) mod fte_messages;
 mod fte_next_level;
 mod fte_physics;
 pub(crate) mod fte_players;

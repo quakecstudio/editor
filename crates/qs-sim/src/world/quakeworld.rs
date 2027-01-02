@@ -227,6 +227,9 @@ impl World {
                 self.deliver(id, packet);
             }
         }
+        if self.profile().starts_as_fte() {
+            self.call(progs).clear_send_flags();
+        }
         Ok(())
     }
 

@@ -120,6 +120,15 @@ pub(crate) struct Commands {
     pub(crate) turn: Turn,
 }
 
+/// What others are told of a player that its commands move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MovedByCommands {
+    /// `jump_held`.
+    pub(crate) holds_jump: bool,
+    /// How long ago its last one ran, in milliseconds.
+    pub(crate) age: u8,
+}
+
 /// What a command may move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Play {
@@ -164,6 +173,21 @@ impl<'m, 'a, 'p> ServerCall<'m, 'a, 'p> {
         if let Some(commands) = self.commands_mut(id) {
             commands.ran = now;
         }
+    }
+
+    /// What others are told of client `id` when its commands move it.
+    pub(crate) fn moved_by_commands(&self, id: ClientId) -> Option<MovedByCommands> {
+        let commands = self.commands(id);
+        let is_moved = commands.turn == Turn::Now || self.is_quiet();
+        is_moved.then(|| {
+            let slot = self.server.clients.get(id);
+            let held = slot.map_or(0, ClientSlot::oldbuttons);
+            let age = self.milliseconds().saturating_sub(commands.ran);
+            MovedByCommands {
+                holds_jump: held & BUTTON_JUMP != 0,
+                age: u8::try_from(age).unwrap_or(u8::MAX),
+            }
+        })
     }
 
     /// Nothing is known of the commands of a client that is about to enter.

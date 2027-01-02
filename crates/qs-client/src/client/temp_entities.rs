@@ -18,7 +18,7 @@ use crate::client::event::{Event, SoundRef, SoundStart};
 use crate::client::{Client, ModelIndex};
 use crate::message::Reader;
 use crate::models::Random;
-use crate::scene::{EntitySlot, PoseBlend, SceneEntity};
+use crate::scene::{EntitySlot, Paint, PoseBlend, SceneEntity};
 use crate::view::{AXES, FULL_TURN, HALF_TURN};
 
 /// How long a beam lives (CLIENT-6.2).
@@ -335,6 +335,7 @@ impl Client {
                 count = count.saturating_add(1);
                 let roll = int_to_float(rand.rand().checked_rem(BEAM_ROLLS).unwrap_or(0));
                 self.drawn.entities.push(SceneEntity {
+                    paint: Paint::default(),
                     entity: EntitySlot::NONE,
                     model: ModelIndex::new(model),
                     origin: org,

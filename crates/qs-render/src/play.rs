@@ -27,12 +27,12 @@ use qc_builtins::math::q_atof;
 use qc_progs::ModelFormats;
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
-    Anchor, BarLayout, ClassColors, CrossPixmap, Crosshair, DevStat, DevStats, EntAlpha,
-    EntitySlot, Fade, HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, NET_GRAPH_SIZE,
-    PlayerTexture, Row, Scene, SceneEntity, ScreenPic, ViewSize, Wearing,
+    Anchor, Animation, BarLayout, ClassColors, CrossPixmap, Crosshair, DevStat, DevStats, EntAlpha,
+    EntitySlot, Fade, Glare, HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, Mixing,
+    NET_GRAPH_SIZE, PlayerTexture, Row, Scene, SceneEntity, ScreenPic, ViewSize, Wearing,
 };
 use qs_mdl::FileKind;
-use qs_mdl::animated::{AnimatedModel, Region};
+use qs_mdl::animated::AnimatedModel;
 use qs_units::{Axis, Vec3};
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -597,6 +597,18 @@ pub enum PlayerColors {
     Off,
 }
 
+impl PlayerColors {
+    /// The colours that `entity` has of its own or of its player, or those of what is no player's.
+    fn rows(self, scene: &Scene, entity: &SceneEntity) -> PlayerRows {
+        let slot = usize::try_from(entity.colormap).unwrap_or(0).checked_sub(1);
+        let worn = slot.and_then(|slot| scene.colors.get(slot).copied());
+        match (self, entity.paint.colors.or(worn)) {
+            (Self::Worn, Some(colors)) => PlayerRows::of(colors),
+            (Self::Worn, None) | (Self::Off, _) => PlayerRows::USUAL,
+        }
+    }
+}
+
 /// Hexen II's `player_models`, by class from 1: the models a player wears its class's colours
 /// on, whose last single skins are `player_8bit_texels` (H2-22.9).
 const CLASS_MODELS: [&str; 5] = [
@@ -618,7 +630,11 @@ const QUAKE_PLAYER_SKINS: usize = 16;
 
 /// Each player slot's translated skin and what it was made from (REND-4.13, QW-25.7).
 #[derive(Clone, Debug, Default, PartialEq)]
-struct PlayerSkins([Option<PlayerSkin>; PLAYER_SKINS]);
+struct PlayerSkins {
+    slots: [Option<PlayerSkin>; PLAYER_SKINS],
+    /// The skins that FTE's server gives colours of their own, whatever wears them (FTENET-10.2).
+    painted: Vec<PlayerSkin>,
+}
 
 impl PlayerSkins {
     /// Slot `slot`'s skin, `model`'s `key.skin` in `key.colors`, made again only when it is
@@ -645,7 +661,7 @@ impl PlayerSkins {
         levels: SkinLevels,
         make: impl FnOnce() -> Option<Image>,
     ) -> Option<PlayerSkin> {
-        let held = self.0.get_mut(slot)?;
+        let held = self.slots.get_mut(slot)?;
         if held.as_ref().is_none_or(|skin| skin.key != key) {
             *held = Some(PlayerSkin {
                 slot: PlayerSlot::new(slot),
@@ -655,6 +671,21 @@ impl PlayerSkins {
             });
         }
         held.clone()
+    }
+
+    /// `model`'s skin of `key` in its colours, made only once.
+    fn paint(&mut self, key: SkinKey, model: &AliasModel, palette: &Palette) -> Option<PlayerSkin> {
+        if let Some(made) = self.painted.iter().find(|made| made.key == key) {
+            return Some(made.clone());
+        }
+        let made = PlayerSkin {
+            slot: PlayerSlot::new(self.slots.len().saturating_add(self.painted.len())),
+            key,
+            image: Arc::new(model.translated(key.skin, key.colors, palette)?),
+            levels: SkinLevels::Mipmapped,
+        };
+        self.painted.push(made.clone());
+        Some(made)
     }
 
     /// Slot `slot`'s QuakeWorld texture (QW-25.6), made again only when `texture` is a new
@@ -943,17 +974,6 @@ impl Play {
         true
     }
 
-    /// The colours of the player whose colormap `colormap` is, or those of what is no player's.
-    fn rows_of(&self, scene: &Scene, colormap: i32) -> PlayerRows {
-        let slot = usize::try_from(colormap)
-            .ok()
-            .and_then(|n| n.checked_sub(1));
-        match (self.colors, slot.and_then(|slot| scene.colors.get(slot))) {
-            (PlayerColors::Worn, Some(colors)) => PlayerRows::of(*colors),
-            (PlayerColors::Worn, None) | (PlayerColors::Off, _) => PlayerRows::USUAL,
-        }
-    }
-
     /// The palette its skins and pictures are read through.
     #[must_use]
     pub const fn palette(&self) -> &Palette {
@@ -1067,6 +1087,57 @@ impl Play {
         };
         let style = |s: u8| styles.value(s);
         let water_alpha = self.water_alpha;
+        let (colors, palette, skin_splits) = (self.colors, &self.palette, &self.skin_splits);
+        let alias_of = |drawn: &Model, entity: &SceneEntity, kind: AliasKind| {
+            let looks = entity.looks.map(Looks);
+            let rotates = drawn.rotation();
+            let at = (entity.origin, scene.time);
+            let paint = entity.paint;
+            let light = match paint.glare {
+                Glare::Full => AliasLight::Full,
+                Glare::Lit => looks
+                    .and_then(|l| l.light(rotates, at, style))
+                    .map_or_else(|| light(drawn, entity.origin, kind), given)
+                    .tinted(paint.tint),
+            };
+            let [red, green, blue] = looks.map_or([1.0; AXES], |l| palette.tint(l.0.colorshade));
+            let [r, g, b] = paint.tint;
+            AliasEntity {
+                origin: entity.origin,
+                angles: entity.angles,
+                frame: index_of(entity.frame),
+                skin: index_of(entity.skin),
+                light,
+                blend: entity.poses,
+                kind,
+                alpha: entity.alpha.decode() * looks.map_or(1.0, |l| l.alpha(water_alpha)),
+                scale: entity.scale.decode(),
+                stretch: looks.map_or(Stretch::NONE, |l| l.stretch(rotates, at)),
+                tint: [red * r, green * g, blue * b],
+                skin_blend: looks.map_or(SkinBlend::Entity, |_| SkinBlend::Texture),
+                turn: match (looks, drawn.facing()) {
+                    (None, _) => Turn::Quake,
+                    (Some(_), Facing::Entity) => Turn::Hexen2,
+                    (Some(_), Facing::View) => Turn::facing(eye.origin, entity.origin),
+                },
+                rows: colors.rows(scene, entity),
+                mixing: paint.mixing,
+            }
+        };
+        // REND-13.23: `fb = paliashdr->fbtextures[skinnum][anim]` stays when `tx` becomes the
+        // player's texture.
+        let glow_of = |draws: &[AliasDraw]| {
+            let skin = draws.last().map(|draw| draw.skin);
+            skin.filter(|&n| skin_splits.get(n).is_some_and(Option::is_some))
+        };
+        let painted = |entity: &SceneEntity, colors: i32, draws: &[AliasDraw]| SkinKey {
+            model: entity.model.get(),
+            skin: index_of(entity.skin),
+            colors,
+            upload: None,
+            glow: glow_of(draws),
+            class: None,
+        };
         // R_DrawEntitiesOnList: the alias and brush models, then the sprites.
         for entity in scene.entities.iter().chain(&scene.statics) {
             match self.models.get(entity.model.get()) {
@@ -1084,34 +1155,11 @@ impl Play {
                     } else {
                         AliasKind::Other
                     };
-                    let rotates = drawn.rotation();
-                    let at = (entity.origin, scene.time);
-                    let alias = AliasEntity {
-                        origin: entity.origin,
-                        angles: entity.angles,
-                        frame: index_of(entity.frame),
-                        skin: index_of(entity.skin),
-                        light: looks
-                            .and_then(|l| l.light(rotates, at, style))
-                            .map_or_else(|| light(drawn, entity.origin, kind), given),
-                        blend: entity.poses,
-                        kind,
-                        alpha: alpha * looks.map_or(1.0, |l| l.alpha(water_alpha)),
-                        scale: entity.scale.decode(),
-                        stretch: looks.map_or(Stretch::NONE, |l| l.stretch(rotates, at)),
-                        tint: looks.map_or([1.0; AXES], |l| self.palette.tint(l.0.colorshade)),
-                        skin_blend: looks.map_or(SkinBlend::Entity, |_| SkinBlend::Texture),
-                        turn: match (looks, drawn.facing()) {
-                            (None, _) => Turn::Quake,
-                            (Some(_), Facing::Entity) => Turn::Hexen2,
-                            (Some(_), Facing::View) => Turn::facing(eye.origin, entity.origin),
-                        },
-                        rows: self.rows_of(scene, entity.colormap),
-                    };
+                    let alias = alias_of(drawn, entity, kind);
                     drawn.draw_alias(
                         &alias,
-                        entity.animation,
-                        (scene.time, &eye, &self.palette),
+                        entity.animation.as_ref(),
+                        (scene.time, &eye, palette),
                         &mut models,
                     );
                     if let Model::Animated(..) = drawn {
@@ -1133,31 +1181,25 @@ impl Play {
                         let at = GlowAt {
                             origin: entity.origin,
                             yaw: entity.angles[1],
-                            rotates,
+                            rotates: drawn.rotation(),
                             time: scene.time,
                         };
                         glow_list.push((glow, at));
                     }
                     // REND-4.14: "`&& !gl_nocolors.value`".
                     let worn = match &scene.wearing {
-                        _ if self.colors == PlayerColors::Off => None,
+                        _ if colors == PlayerColors::Off => None,
+                        // FTENET-10.2: colours that the server gives take the place of both.
+                        _ if let Some(given) = entity.paint.colors => {
+                            let key = painted(entity, given, &models.draws);
+                            self.player_skins.paint(key, model, palette)
+                        }
                         // REND-4.13: a player wearing colours is drawn with its slot's skin.
                         Wearing::Colors => player
                             .filter(|&s| entity.colormap != 0 && s < QUAKE_PLAYER_SKINS)
                             .and_then(|slot| {
-                                // REND-13.23: `fb = paliashdr->fbtextures[skinnum][anim]`
-                                // stays when `tx` becomes the player's texture.
-                                let glow = models.draws.last().map(|draw| draw.skin).filter(|&n| {
-                                    self.skin_splits.get(n).is_some_and(Option::is_some)
-                                });
-                                let key = SkinKey {
-                                    model: entity.model.get(),
-                                    skin: alias.skin,
-                                    colors: scene.colors.get(slot).copied().unwrap_or(0),
-                                    upload: None,
-                                    glow,
-                                    class: None,
-                                };
+                                let colors = scene.colors.get(slot).copied().unwrap_or(0);
+                                let key = painted(entity, colors, &models.draws);
                                 self.player_skins.wear(slot, key, model, &self.palette)
                             }),
                         // QW-25.7: the entity of a player's colormap wears its texture.
@@ -1221,7 +1263,19 @@ impl Play {
                         syncbase: entity.syncbase,
                         scale: entity.scale,
                     };
-                    sprite_list.push((model, *first, sprite, entity.looks.map(Looks)));
+                    let looks = entity.looks.map(Looks);
+                    let pass = match (entity.paint.mixing, looks) {
+                        (Mixing::Added, _) => SpritePass::Added,
+                        (Mixing::Through, _) | (Mixing::Over, Some(_)) => SpritePass::Blended,
+                        (Mixing::Over, None) if model.is_oriented() => SpritePass::Decal,
+                        (Mixing::Over, None) => SpritePass::Opaque,
+                    };
+                    let alpha = match entity.paint.mixing {
+                        Mixing::Over => 1.0,
+                        Mixing::Through | Mixing::Added => entity.alpha.decode(),
+                    };
+                    let alpha = alpha * looks.map_or(1.0, |l| l.alpha(water_alpha));
+                    sprite_list.push((model, *first, sprite, (pass, alpha)));
                 }
                 Some(Model::Submodel(n)) => {
                     self.place(&mut placements, *n, entity);
@@ -1240,32 +1294,30 @@ impl Play {
         let sprites_for = |eye: &Eye| {
             let mut sprites = SpriteFrame::default();
             let mut ordered: Vec<_> = sprite_list.iter().collect();
-            // Quake's sprites first, in their order; then Hexen II's, the farthest first.
-            let far = |(.., s, looks): &&(_, _, SpriteEntity, Option<Looks>)| {
+            // Quake's sprites first, in their order; then those that are blended, the farthest
+            // first.
+            let far = |(.., s, (pass, _)): &&(_, _, SpriteEntity, (SpritePass, f32))| {
                 let away = s.origin - eye.origin;
-                looks.map(|_| -away.dot(away))
+                match pass.entity_pass() {
+                    EntityPass::Opaque => None,
+                    EntityPass::Alpha => Some(-away.dot(away)),
+                }
             };
             ordered.sort_by(|a, b| match (far(a), far(b)) {
                 (Some(a), Some(b)) => a.total_cmp(&b),
                 (a, b) => a.is_some().cmp(&b.is_some()),
             });
-            for (model, first, sprite, looks) in ordered {
+            for (model, first, sprite, (pass, alpha)) in ordered {
                 let start = sprites.vertices.len();
                 if let Some(image) = model.draw(sprite, scene.time, eye, &mut sprites.vertices) {
-                    let pass = match looks {
-                        Some(_) => SpritePass::Blended,
-                        None if model.is_oriented() => SpritePass::Decal,
-                        None => SpritePass::Opaque,
-                    };
-                    let alpha = looks.map_or(1.0, |l| l.alpha(water_alpha));
                     for vertex in sprites.vertices.iter_mut().skip(start) {
-                        vertex.alpha = alpha;
+                        vertex.alpha = *alpha;
                     }
                     sprites.draws.push(SpriteDraw {
                         image: first.saturating_add(image),
                         first: u32_of(start),
                         count: u32_of(sprites.vertices.len().saturating_sub(start)),
-                        pass,
+                        pass: *pass,
                     });
                 }
             }
@@ -1314,10 +1366,31 @@ impl Play {
                 skin_blend: looks.map_or(SkinBlend::Entity, |_| SkinBlend::Texture),
                 turn: looks.map_or(Turn::Quake, |_| Turn::Hexen2),
                 rows: PlayerRows::USUAL,
+                mixing: Mixing::Over,
             };
             if alias.alpha != 0.0 {
                 let at = (scene.time, &eye, &self.palette);
-                drawn.draw_alias(&alias, scene.weapon_animation, at, &mut weapon);
+                drawn.draw_alias(&alias, scene.weapon_animation.as_ref(), at, &mut weapon);
+            }
+        }
+        // FTENET-10.2: what the server puts in the player's hand.
+        for entity in &scene.held {
+            let model = self.models.get(entity.model.get());
+            let Some(drawn) = model.filter(|_| entity.alpha.decode() != 0.0) else {
+                continue;
+            };
+            let alias = alias_of(drawn, entity, AliasKind::ViewModel);
+            let at = (scene.time, &eye, palette);
+            drawn.draw_alias(&alias, entity.animation.as_ref(), at, &mut weapon);
+            if let (Model::Alias(model, _), PlayerColors::Worn, Some(given)) =
+                (drawn, colors, entity.paint.colors)
+                && let Some(skin) =
+                    self.player_skins
+                        .paint(painted(entity, given, &weapon.draws), model, palette)
+                && let Some(draw) = weapon.draws.last_mut()
+            {
+                draw.skin = self.skins.len().saturating_add(skin.slot.get());
+                player_skins.push(skin);
             }
         }
         // FTEMAT-8.3: what is drawn first is said by the materials, and is otherwise as it came.
@@ -2356,22 +2429,23 @@ impl Model {
     fn draw_alias(
         &self,
         entity: &AliasEntity,
-        shown: Option<Region>,
+        shown: Option<&Animation>,
         (time, eye, palette): (f32, &Eye, &Palette),
         out: &mut ModelFrame,
     ) {
         match self {
             Self::Alias(model, first) => model.draw_skinned(*first, entity, time, out),
             Self::Md5(model, first) => {
+                let (blend, pass) = entity.blending();
                 let mut start = out.vertices.len();
                 for (count, image) in model.draw(entity, f64::from(time), &mut out.vertices) {
                     out.draws.push(AliasDraw {
                         skin: first.saturating_add(image),
                         first: u32_of(start),
                         count: u32_of(count),
-                        pass: EntityPass::of(entity.alpha),
-                        blend: SkinBlend::Entity,
-                        sort: Sort::of(EntityPass::of(entity.alpha)),
+                        pass,
+                        blend,
+                        sort: Sort::of(pass),
                     });
                     start = start.saturating_add(count);
                 }

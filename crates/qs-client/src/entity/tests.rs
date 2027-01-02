@@ -9,7 +9,7 @@ const NO_LERP: LerpSettings = LerpSettings {
 
 /// Each of the two animations that `entity` blends at `time`: its number, its time and its weight.
 fn shown(entity: &mut Entity, time: f32, lerp: LerpSettings) -> [(i32, f32, f32); 2] {
-    let [new, old, ..] = entity.setup_animation(time, lerp).blends;
+    let [new, old, ..] = entity.setup_animation(time, lerp).regular.blends;
     [new, old].map(|blend| (blend.animation, blend.time, blend.weight))
 }
 

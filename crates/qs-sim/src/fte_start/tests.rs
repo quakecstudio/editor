@@ -41,6 +41,7 @@ fn a_new_host_runs_its_commands_in_order() {
         "unbindall\n",
         "alias startmap_sp \"map start\"\n",
         "cl_warncmd 0\n",
+        "sv_gamedir \"mod\"\n",
         "set sv_bigcoords \"\"\n",
         "set \"one\" \"1\"\nexec \"my.cfg\"\nseta \"two\" \"2\"\n",
         "exec quake.rc\n",
@@ -70,6 +71,7 @@ fn settings_of_the_command_line_have_two_words() {
 #[test]
 fn a_host_with_no_window_runs_no_files() {
     let text = with(QUAKE, "", |start| start.bare());
+    assert!(text.contains("sv_gamedir \"qw\"\n"), "{text}");
     assert!(text.contains("set sv_bigcoords \"\"\n"), "{text}");
     assert!(!text.contains("exec"), "{text}");
 }

@@ -17,6 +17,7 @@ use super::{
 use crate::RGBA_BYTES;
 use crate::gpu::EntityPass;
 use crate::images::{Asked, Home, ModelImages, Opacity, SkinImages};
+use qs_client::Mixing;
 
 /// A pass that is drawn, and its images by their places among the model's.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,20 +88,22 @@ impl Worn {
                     textures: surface.textures_of(&layer.pass, sight),
                     colors: surface.colors_of(&layer.pass, wearer, seen),
                     image: *layer.images.get(usize::try_from(frame).unwrap_or(0))?,
-                    state: PassState::of(&layer.pass, &self.material, entity),
-                    sort: self.sort(entity),
+                    state: PassState::of(&layer.pass, &self.material, entity).mixed(wearer.mixing),
+                    sort: self.sort(entity, wearer.mixing),
                 })
             })
             .collect()
     }
 
     /// `R_GAlias_GenerateBatches`: when it is drawn on an entity of the pass `entity`.
-    fn sort(&self, entity: EntityPass) -> Sort {
-        match entity {
-            EntityPass::Alpha if self.material.sort > Sort::Portal => {
-                self.material.sort.max(Sort::Blend)
+    fn sort(&self, entity: EntityPass, mixing: Mixing) -> Sort {
+        let own = self.material.sort;
+        match (mixing, entity) {
+            (Mixing::Added, _) => own.max(Sort::Additive),
+            (Mixing::Over | Mixing::Through, EntityPass::Alpha) if own > Sort::Portal => {
+                own.max(Sort::Blend)
             }
-            EntityPass::Alpha | EntityPass::Opaque => self.material.sort,
+            (Mixing::Over | Mixing::Through, EntityPass::Alpha | EntityPass::Opaque) => own,
         }
     }
 }

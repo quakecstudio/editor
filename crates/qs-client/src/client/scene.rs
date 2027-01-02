@@ -11,7 +11,7 @@ use qs_sound::Listener;
 
 use crate::client::game_state::GameState;
 use crate::client::{Client, ModelIndex};
-use crate::scene::{DynamicLight, EntitySlot, Scene, SceneEntity, SceneParticle};
+use crate::scene::{DynamicLight, EntitySlot, Paint, Scene, SceneEntity, SceneParticle};
 use crate::view::Body;
 
 /// `IT_INVISIBILITY`, which hides the view model (REND-4.11).
@@ -58,6 +58,16 @@ impl Client {
             (self.alias_poses_for_weapon(), self.animation_for_weapon())
         };
 
+        let mut entities = self.drawn.entities.clone();
+        let (held, in_hand) = self
+            .fteqw
+            .as_ref()
+            .map_or_default(|told| told.in_hand(&refdef));
+        entities.extend(in_hand);
+        let still = self
+            .fteqw
+            .iter()
+            .flat_map(|told| told.still().iter().cloned());
         let statics = self
             .statics
             .iter()
@@ -76,14 +86,17 @@ impl Client {
                 alpha: e.alpha,
                 scale: e.scale,
                 looks: self.state.static_looks(j),
+                paint: Paint::default(),
             })
+            .chain(still)
             .collect();
         let blend = self.blend();
         Scene {
             time: self.clock.time,
             maxclients: self.level.maxclients,
-            entities: self.drawn.entities.clone(),
+            entities,
             statics,
+            held,
             // VIEW-6.8: QuakeWorld's `V_RenderView` has no second view, nor Hexen II's
             // (H2-25.8).
             stereo: self

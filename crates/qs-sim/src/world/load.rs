@@ -243,7 +243,11 @@ impl World {
         }
         world.number_builtins(progs);
         if options.profile.runs_fte_vm() {
-            let started = world.call(progs).start_programs();
+            let mut call = world.call(progs);
+            let started = call.start_programs().and_then(|()| match game {
+                Game::Hexen2 => call.add_hexen2_stats(),
+                Game::Quake | Game::QuakeWorld => Ok(()),
+            });
             started.map_err(|error| WorldError::Spawn(LoadError::Run(error)))?;
         }
         let rules = world.game_rules(progs, objectives);

@@ -40,13 +40,13 @@ pub use client::{
     ClientLimits, DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame,
     DemoFrameError, DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack,
     DynamicLightSettings, EffectEntity, EffectEntityId, EffectRun, EffectSettings, Event,
-    ExplosionSprite, ExtraLights, FlashWay, GameState, GameStateError, GameStateMut, H2_MAX_MODELS,
-    H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, HEARD_KEPT, HeardLine, HeardSound, Hexen2, Hexen2Entity,
-    Hud, IntermissionKind, IntermissionScreen, Intro, LightColors, Looks, MissionPack,
-    MissionPacks, ModelIndex, ParseError, PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo,
-    QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH, SOUNDS_KEPT, Score, Scores, SentEntity,
-    Shown, SkinFault, SkinPic, SoundRef, SoundStart, Stage, Standing, Stream, StreamKind,
-    StreamOwner, StringLine, Whose, stat,
+    ExplosionSprite, ExtraLights, FlashWay, FteqwSettings, GameState, GameStateError, GameStateMut,
+    GlowLight, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, HEARD_KEPT, HeardLine,
+    HeardSound, Hexen2, Hexen2Entity, Hud, IntermissionKind, IntermissionScreen, Intro,
+    LightColors, LinkSettings, Looks, MissionPack, MissionPacks, ModelIndex, ParseError, PlayerNum,
+    QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH,
+    SOUNDS_KEPT, Score, Scores, SentEntity, Shown, SkinFault, SkinPic, SoundRef, SoundStart, Stage,
+    Standing, Stream, StreamKind, StreamOwner, StringLine, TrackSettings, UpdateError, Whose, stat,
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,
@@ -91,9 +91,9 @@ pub use particles::{
 pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{
-    ClassSkin, DrawLooks, DynamicLight, EntitySlot, LightKind, ParticleShade, ParticleSprite,
-    ParticleTexture, PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle, SkinSource,
-    StyleRates, TextureUpload, WHITE_LIGHT, Wearing,
+    Animation, ClassSkin, DrawLooks, DynamicLight, EntitySlot, Glare, LightKind, Mixing, Paint,
+    ParticleShade, ParticleSprite, ParticleTexture, PlayerTexture, PoseBlend, Scene, SceneEntity,
+    SceneParticle, SkinSource, StyleRates, TextureUpload, WHITE_LIGHT, Wearing,
 };
 pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{

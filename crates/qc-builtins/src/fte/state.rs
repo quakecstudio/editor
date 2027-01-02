@@ -53,6 +53,8 @@ pub struct FteState {
 pub enum MapKey {
     /// The world's music.
     Music(MusicKey),
+    /// `skyroom`: where the camera of the sky stands.
+    SkyRoom,
     /// `traileffect`: the effect that the entity leaves behind it.
     TrailEffect,
     /// `emiteffect`: the effect that is always at the entity.
@@ -78,10 +80,11 @@ impl MapKey {
             b"emiteffect" => return Some(Self::EmitEffect),
             _ => {}
         }
-        if entity != EdictNumber::WORLD {
-            return None;
+        match name.strip_prefix(b"_").unwrap_or(name) {
+            b"skyroom" => Some(Self::SkyRoom),
+            name if entity == EdictNumber::WORLD => MusicKey::named(name).map(Self::Music),
+            _ => None,
         }
-        MusicKey::named(name.strip_prefix(b"_").unwrap_or(name)).map(Self::Music)
     }
 }
 
@@ -118,6 +121,17 @@ impl Versions {
     #[must_use]
     pub fn of(&self, entity: EdictNumber) -> i32 {
         self.0.get(entity.index()).copied().unwrap_or(Self::FIRST)
+    }
+
+    /// `entity` is another one from now on, with version `version`.
+    pub fn set(&mut self, entity: EdictNumber, version: i32) {
+        let index = entity.index();
+        if self.0.len() <= index {
+            self.0.resize(index.saturating_add(1), Self::FIRST);
+        }
+        if let Some(own) = self.0.get_mut(index) {
+            *own = version;
+        }
     }
 
     /// `ED_Spawned`: what `entity` starts with (FTEBI-15.2).

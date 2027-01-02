@@ -23,7 +23,6 @@ use qs_sim::protocol::quakeworld::{
 };
 
 use super::{MoveCmd, NetAdr, Netchan, QuakeWorld, Reply, SPECTATOR_BIT, Side, Stage};
-use crate::client::fteqw::Told;
 use crate::client::{
     CLIENT_MAX_MODELS, Client, DemoPace, Event, GameState, GameStateError, MissionPacks, ParseError,
 };
@@ -709,7 +708,7 @@ struct RecordedState<'a> {
     frags: Vec<i32>,
     lightstyles: &'a [Vec<u8>],
     /// What FTE's server told ([`Client::fteqw_messages`]).
-    told: Vec<&'a [u8]>,
+    told: Vec<Vec<u8>>,
     stats: &'a [i32],
 }
 
@@ -833,7 +832,7 @@ impl Client {
             statics: &self.statics,
             frags,
             lightstyles: &self.level.lightstyles,
-            told: self.fteqw.iter().flat_map(Told::messages).collect(),
+            told: self.fteqw_messages(),
             stats: &self.player.stats,
         };
         match &mut self.state {
