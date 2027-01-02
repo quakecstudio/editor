@@ -15,7 +15,7 @@ use super::{Call, Outcome};
 use crate::engine_state::{Access, MapOrigin, Setting};
 use crate::error::BuiltinError;
 use crate::fte::guarded::{is_only_players, is_read_only};
-use crate::fte::settings::REFUSED;
+use crate::fte::settings::{REFUSED, written};
 use crate::fte::{Function, Taken};
 
 /// `CVAR_TYPEFLAG_*`, what `cvar_type` tells.
@@ -39,12 +39,6 @@ fn value_by_use(name: &str) -> &'static str {
         "sv_jumpvelocity" => "270",
         _ => "",
     }
-}
-
-/// `"%f"` without the zeros at its end.
-fn written(value: f32) -> String {
-    let text = format!("{value:.6}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 /// `!var->ival`.

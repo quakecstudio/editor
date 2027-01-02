@@ -10,7 +10,7 @@ use qc_progs::{Game, Progs};
 use super::{Signon, Skill, World, WorldError};
 use crate::clients::{ADDBOT_NO_ROOM, ClientId, SlotKind};
 use crate::collision::Collision;
-use crate::user_commands::{ClientStage, Words, atoi};
+use crate::user_commands::{Words, atoi};
 
 /// The names `addbot` gives a bot that is not named, the first not taken (BOT-1.3).
 pub const BOT_NAMES: [&str; 16] = [
@@ -144,9 +144,7 @@ impl World {
         }
         sent.push(format!("color {top} {bottom}\n").into_bytes());
         for text in sent {
-            self.call(progs)
-                .client_command(id.edict(), &text, ClientStage::Connecting)
-                .map_err(WorldError::Frame)?;
+            self.reply_with(progs, id, &text)?;
         }
         for stage in [Signon::Prespawn, Signon::Spawn, Signon::Begin] {
             self.signon(progs, id, stage)?;

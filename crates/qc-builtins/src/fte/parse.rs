@@ -10,6 +10,7 @@
 use qc_vm::convert::float_to_int;
 
 use crate::engine_state::EngineState;
+use crate::tokenize::TokenIndex;
 use qs_bytes::cursor::Cursor;
 
 /// `com_token`: the longest word, with its ending 0.
@@ -304,6 +305,13 @@ impl EngineState {
     #[must_use]
     pub fn quoted(&self, text: &[u8]) -> Vec<u8> {
         quoted(text, LONGEST_WORD, self.escapes())
+    }
+
+    /// Cuts `text` into the words that `argv` gives the program, as `tokenize` does, and returns
+    /// the first.
+    pub fn cut_for_program(&mut self, text: &[u8]) -> Option<Vec<u8>> {
+        self.keep_words(text, Words::Program);
+        self.tokens.text(TokenIndex::new(0)).map(<[u8]>::to_vec)
     }
 
     /// The words of `text`, kept for `argv`; returns how many.

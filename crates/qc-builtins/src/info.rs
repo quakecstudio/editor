@@ -528,6 +528,21 @@ impl QuakeWorldInfo {
         text
     }
 
+    /// Every key of `table` and its value, those that only FTEQW can have last.
+    #[must_use]
+    pub fn pairs(&self, table: InfoTable) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let text = self.table(table).as_bytes();
+        let text = text.strip_prefix(&[SEPARATOR]).unwrap_or(text);
+        let mut parts = text.split(|&byte| byte == SEPARATOR);
+        let mut pairs = Vec::new();
+        while let (Some(key), Some(value)) = (parts.next(), parts.next()) {
+            pairs.push((key.to_vec(), value.to_vec()));
+        }
+        let blobs = self.blobs.iter().filter(|((of, _), _)| *of == table);
+        pairs.extend(blobs.map(|((_, key), value)| (key.clone(), value.clone())));
+        pairs
+    }
+
     /// The keys that have had another value since the last call. A string that was replaced whole
     /// counts for none.
     pub fn take_changes(&mut self) -> BTreeSet<(InfoTable, Vec<u8>)> {

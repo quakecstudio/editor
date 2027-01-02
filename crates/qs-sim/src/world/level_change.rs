@@ -30,6 +30,7 @@ use crate::clients::{ClientId, ClientParms, ClientSlot, NUM_SPAWN_PARMS};
 use crate::console::LocalConsole;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::protocol::ProtocolVersion;
+use crate::server::Life;
 use crate::settings::{
     FTE_SERVERINFO, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings, saved_settings,
 };
@@ -270,6 +271,11 @@ impl World {
         };
         self.close_program();
         let engine = self.server.builtins.engine();
+        // The program may have changed these as it was told that the level ends.
+        host.rng = engine.rng;
+        host.cvars.clone_from(&engine.cvars);
+        host.buffer.clone_from(&engine.command_buffer);
+        host.aliases.clone_from(&self.server.aliases);
         host.system = engine.host.clone();
         host.fte = engine.fte.lasting();
         open
@@ -280,6 +286,18 @@ impl World {
         let engine = self.server.builtins.engine_mut();
         engine.files = open.files;
         engine.fte = open.fte;
+        self.server.fte.life = Life::Runs;
+    }
+
+    /// Tells the program that its level ends, once (FTEBI-38.9). A host calls this before
+    /// [`World::end_program`] and [`World::shut_down_server`].
+    pub fn tell_level_ends(&mut self, progs: &Progs<'_>) {
+        if !self.server.builtins.engine().server_active {
+            return;
+        }
+        if let Err(error) = self.call(progs).program_ends() {
+            self.print(format!("{}\n", error.message()));
+        }
     }
 
     /// The host's side of the builtins that read and write files.

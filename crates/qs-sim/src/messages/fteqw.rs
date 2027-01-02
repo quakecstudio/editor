@@ -44,7 +44,7 @@ use super::quakeworld::Delivery;
 use super::{Message, Overflow};
 use crate::clients::{ClientId, ClientSlot, NameChanges, SlotKind};
 use crate::protocol::Protocol;
-use crate::server::ServerCall;
+use crate::server::{Life, ServerCall, Waiting};
 
 /// `sv.nqmulticast.maxsize`: the longest message.
 pub(super) const LONGEST_MESSAGE: usize = 65536;
@@ -68,6 +68,16 @@ pub(crate) struct FteLevel {
     /// Whether a program that is added may give the entities more fields. It may while the
     /// level's programs start (FTEVM-24.4).
     pub(crate) field_room: FieldRoom,
+    /// Whether the program has been told that the level ends (FTEBI-38.9).
+    pub(crate) life: Life,
+    /// The client that reads what the console prints (FTEBI-39.2).
+    pub(crate) reader: Option<ClientId>,
+    /// The commands that wait until no function of the program runs.
+    pub(crate) waiting: Vec<Waiting>,
+    /// The console commands that the program has made (FTEBI-39.5).
+    pub(crate) commands: Vec<Vec<u8>>,
+    /// `pr_teamfield`: the field that has the name of each player's team (FTEBI-39.6).
+    pub(crate) team_field: Option<usize>,
 }
 
 /// What FTEQW's server keeps of a client, beside what the game's own does.
@@ -141,7 +151,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `PF_VarString`: the texts of the parameters from `first` on, joined.
-    fn parm_texts(&mut self, first: u16) -> Result<Vec<u8>, RunError> {
+    pub(crate) fn parm_texts(&mut self, first: u16) -> Result<Vec<u8>, RunError> {
         let (machine, progs) = self.vm.program();
         let engine = self.server.builtins.engine_mut();
         let joined = engine.joined_text(machine, progs, first);

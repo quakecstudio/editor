@@ -119,9 +119,6 @@ const MS_PER_SECOND: f64 = 1000.0;
 const PLAYER_MINS_Z: f32 = -PLAYER_FEET;
 /// `client.spectator`'s bit in `SV_New_f`'s player number, `playernum |= 128;`.
 const SPECTATOR_BIT: i32 = 128;
-/// `MAX_DATAGRAM`, the size of a client's datagram and of the message `SV_SendClientDatagram`
-/// builds.
-const MAX_DATAGRAM: usize = 1450;
 /// `SV_WriteDelta`'s `if (to->number >= 512) SV_Error ("Entity number >= 512");`.
 const MAX_DELTA_NUMBER: usize = 512;
 /// The number standing for the end of a list, `9999`.
@@ -1367,7 +1364,7 @@ impl ServerCall<'_, '_, '_> {
     }
 
     /// `SV_SendClientDatagram (client)` (QW-13.6): the client's data, the players and entities
-    /// it can see and what was multicast to it, in a message of [`MAX_DATAGRAM`] that is
+    /// it can see and what was multicast to it, in a message as long as a packet that is
     /// emptied when it overflows; its stats to its reliable message when the netchan can take
     /// one; then the packet, `None` when the reliable message overflowed.
     ///
@@ -1380,7 +1377,10 @@ impl ServerCall<'_, '_, '_> {
         id: ClientId,
         realtime: f64,
     ) -> Result<Option<Vec<u8>>, RunError> {
-        let mut msg = SizeBuf::new(MAX_DATAGRAM, OnOverflow::Clear);
+        let room = self
+            .client_link(id)
+            .map_or(MAX_MSGLEN, |link| link.netchan.packet_room());
+        let mut msg = SizeBuf::new(room, OnOverflow::Clear);
         for part in self.client_data(id) {
             self.datagram_write(&mut msg, &part)?;
         }
@@ -1392,7 +1392,10 @@ impl ServerCall<'_, '_, '_> {
             .map(|link| &link.datagram)
             .filter(|d| !d.overflowed())
             .map_or_default(|d| d.data().to_vec());
-        self.datagram_write(&mut msg, &held)?;
+        // FTE gives up what was multicast before what the client sees (FTENET-6.1).
+        if !self.is_ftes() || msg.len().saturating_add(held.len()) <= room {
+            self.datagram_write(&mut msg, &held)?;
+        }
         if let Some(link) = self.client_link_mut(id) {
             link.datagram.clear();
         }

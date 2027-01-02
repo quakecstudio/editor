@@ -128,16 +128,17 @@ impl Args {
             .map_or_default(Hexen2::mission_pack),
         );
         let mut host = game.world().host_state();
+        // The program's last words come before what the saved game sets.
+        let open = game.end_program(&mut host);
         let map = match host.load_hexen2_game(&save, masks) {
             Ok(map) => map,
             Err(error) => {
                 game.console_line(&format!("{error}\n"));
-                return Outcome::Stay;
+                return Outcome::Stay.or_resume(game, open);
             }
         };
         // `Host_Loadgame_f`: "`CL_Disconnect();`" first.
         demos.before_level(Connection::New, game, client);
-        let open = game.end_program(&mut host);
         let request = LevelRequest {
             arrival: Some(Arrival::Load),
             recorder: Some(demos.recorder()),

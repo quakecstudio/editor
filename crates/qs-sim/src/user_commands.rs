@@ -25,7 +25,7 @@ use crate::console::VERSION;
 use crate::physics::MoveType;
 use crate::protocol::hexen2::SVC_UPDATECLASS;
 use crate::protocol::{SVC_PRINT, SVC_SETPAUSE};
-use crate::server::ServerCall;
+use crate::server::{Handler, Sender, ServerCall};
 use crate::settings::Setting;
 use crate::spawn::{ParseRules, Parser, Token, c_atof, ftoi};
 
@@ -281,6 +281,26 @@ impl ServerCall<'_, '_, '_> {
         text: &[u8],
         stage: ClientStage,
     ) -> Result<Option<SignonCommand>, RunError> {
+        self.command_from(Sender::Client, ent, text, stage)
+    }
+
+    /// The command of client edict `ent` that `sender` gave.
+    pub(crate) fn command_from(
+        &mut self,
+        sender: Sender,
+        ent: usize,
+        text: &[u8],
+        stage: ClientStage,
+    ) -> Result<Option<SignonCommand>, RunError> {
+        if let Some(id) = ClientId::of_edict(ent) {
+            match self.handler_of(id, text, sender)? {
+                Handler::Engine => {}
+                Handler::Nobody => return Ok(None),
+            }
+            if self.does_client_command(id, text)? {
+                return Ok(None);
+            }
+        }
         // PHYS-11.1: a command none of the prefixes match is not run; H2-13.6: Hexen II's
         // list adds `playerclass`.
         let extra: &[&[u8]] = if self.game().has_player_classes() {
@@ -325,8 +345,8 @@ impl ServerCall<'_, '_, '_> {
             // The names above have it for a game with classes.
             H2_PLAYERCLASS => self.player_class(ent, &words)?,
             b"pause" => self.pause(ent)?,
-            b"say" => self.say(ent, &words, SayTo::All),
-            b"say_team" => self.say(ent, &words, SayTo::Team),
+            b"say" => self.say(ent, &words, SayTo::All)?,
+            b"say_team" => self.say(ent, &words, SayTo::Team)?,
             b"tell" => self.tell(ent, &words),
             b"status" => self.status(ent),
             b"ping" => self.ping(ent),
@@ -417,11 +437,6 @@ impl ServerCall<'_, '_, '_> {
     /// client with a name already, not "unconnected", that changes it is reported on the
     /// host's console (NET-7.6).
     fn name(&mut self, ent: usize, words: &Words) -> Result<(), RunError> {
-        if self.is_ftes()
-            && let (Some(id), Some(name)) = (ClientId::of_edict(ent), words.argv.get(1))
-        {
-            return self.take_name(id, name);
-        }
         let mut name = match words.argv.len() {
             0 | 1 => return Ok(()),
             2 => words.argv.get(1).cloned().unwrap_or_default(),
@@ -595,13 +610,16 @@ impl ServerCall<'_, '_, '_> {
     /// when it starts with one, after "^A<name>: ", cut to fit 64 bytes with its line feed,
     /// printed to every active, spawned client; with `say_team` and `teamplay` set, only to
     /// those whose `team` is the sender's.
-    fn say(&mut self, ent: usize, words: &Words, to: SayTo) {
+    fn say(&mut self, ent: usize, words: &Words, to: SayTo) -> Result<(), RunError> {
         if words.argv.len() < 2 {
-            return;
+            return Ok(());
         }
         let Some(id) = ClientId::of_edict(ent) else {
-            return;
+            return Ok(());
         };
+        if self.program_chats(&words.args, to)? {
+            return Ok(());
+        }
         let name = self
             .server
             .clients
@@ -631,6 +649,7 @@ impl ServerCall<'_, '_, '_> {
                 self.client_printf(other.edict(), &text);
             }
         }
+        Ok(())
     }
 
     /// `Host_Tell_f` (NET-7.6): "<name>: " and the text from the second word on, as `say`
@@ -818,7 +837,7 @@ pub(crate) enum KickBy {
 
 /// Who a `say` reaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SayTo {
+pub(crate) enum SayTo {
     /// `say`: every client.
     All,
     /// `say_team`: with `teamplay` set, the sender's team.

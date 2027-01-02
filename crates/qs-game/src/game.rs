@@ -341,8 +341,11 @@ pub(crate) struct Game {
 }
 
 impl Drop for Game {
-    /// The host stops: the program's files are closed, however it stops (BUILTIN-18.53, FTEBI-11.7).
+    /// The host stops: the program is told (FTEBI-38.9), and its files are closed, however the host
+    /// stops (BUILTIN-18.53, FTEBI-11.7).
     fn drop(&mut self) {
+        self.world.set_debugger(None);
+        self.tell_level_ends();
         self.world.close_program();
     }
 }
@@ -1000,6 +1003,7 @@ impl Game {
     /// IDE hears it as a failed frame's `qc/error` (BRIDGE-3.3).
     pub(crate) fn stop_server(&mut self, progs: &Progs<'_>, error: &WorldError, message: &str) {
         self.console_line(&format!("Host_Error: {message}\n"));
+        self.world.tell_level_ends(progs);
         self.fail(Some(progs), error);
         self.shut_down_server();
     }
@@ -1007,6 +1011,7 @@ impl Game {
     /// `Host_ShutdownServer`, as `CL_Disconnect` calls it for `disconnect` and a start at the
     /// menu (H2-27.15): no level runs until a level command loads one.
     pub(crate) fn shut_down_server(&mut self) {
+        self.tell_level_ends();
         self.server = Server::Inactive;
         self.world.shut_down_server();
     }
@@ -1014,9 +1019,16 @@ impl Game {
     /// Ends the level's program before another level loads, so that the next program finds the files
     /// that this one wrote (BUILTIN-18.53, FTEBI-11.7). `host` goes on to that level.
     pub(crate) fn end_program(&mut self, host: &mut HostState) -> OpenProgram {
+        self.tell_level_ends();
         let open = self.world.end_program(host);
         self.report_console();
         open
+    }
+
+    /// Tells the level's program that the level ends, which it is told once (FTEBI-38.9).
+    fn tell_level_ends(&mut self) {
+        // No progs that the level runs is one that cannot be read.
+        let _told = self.with_progs(|game, progs| game.world.tell_level_ends(progs));
     }
 
     /// Whether a level runs, `sv.active` (PHYS-13.14, H2-27.15).

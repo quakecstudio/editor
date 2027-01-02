@@ -6,7 +6,10 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use super::{Connection, Link, MAX_MSGLEN, NO_PING, NetAdr, Phase};
+use super::{
+    Connection, LOOPBACK_BACK_BUFFERS, LOOPBACK_MTU, Link, MAX_MSGLEN, NO_PING, NetAdr, Phase,
+    Shown,
+};
 use crate::messages::EntityState;
 use crate::pmove::MoveCmd;
 
@@ -221,4 +224,37 @@ fn a_frame_keeps_the_entities_it_sent() {
         [entity],
         "stamping a frame keeps its entities"
     );
+}
+
+// spec FTENET-6.1: a link on one computer holds nothing back, whatever the client's rate
+#[test]
+fn a_loopback_link_takes_any_packet() {
+    let mut slow = link();
+    let mut looped = link();
+    looped.loop_back();
+    let datagram = vec![7; 2 * MAX_MSGLEN];
+    let reaches = |link: &mut Link| {
+        let packet = link.netchan.transmit(&datagram, 0.0, Shown::default());
+        let whole = packet.is_some_and(|packet| packet.ends_with(&datagram));
+        (whole, link.netchan.can_packet(0.0))
+    };
+    assert!(!reaches(&mut slow).0);
+    // Enough packets to choke a link of any length.
+    for _ in 0..100 {
+        slow.netchan.transmit(&[7; 1000], 0.0, Shown::default());
+        assert_eq!(reaches(&mut looped), (true, true));
+    }
+    assert!(!slow.netchan.can_packet(0.0));
+    let longest = LOOPBACK_MTU;
+    looped.netchan.write_reliable(&vec![1; longest]);
+    assert_eq!(looped.netchan.message.len(), longest);
+    assert!(!looped.netchan.message.overflowed());
+    assert!(looped.datagram.max() > slow.datagram.max());
+    for waiting in 1..=LOOPBACK_BACK_BUFFERS {
+        looped.block(MAX_MSGLEN - 1, &[1; 1000]).unwrap();
+        assert_eq!(looped.backbufs.len(), waiting);
+        assert!(!looped.netchan.message.overflowed());
+    }
+    looped.block(MAX_MSGLEN - 1, &[1; 1000]).unwrap();
+    assert!(looped.netchan.message.overflowed());
 }

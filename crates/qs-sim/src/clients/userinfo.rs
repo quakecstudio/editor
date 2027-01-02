@@ -6,7 +6,7 @@
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_main.c, SV_ExtractFromUserinfo, SV_DeDupeName
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_send.c, SV_UpdateToReliableMessages
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_ccmds.c, SV_GetClientForString
-// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_user.c, SVNQ_NQInfo_f, SVNQ_NQColour_f
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/sv_user.c, SVNQ_NQColour_f
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/common/common.c, deleetstring
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PRH2_SetPlayerClass
 
@@ -15,7 +15,7 @@
 //! (FTENET-6.2).
 
 use qc_builtins::engine_state::StaticBuffer;
-use qc_builtins::info::{InfoChange, InfoTable, is_large};
+use qc_builtins::info::{InfoTable, is_large};
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::RunError;
@@ -155,6 +155,7 @@ impl ServerCall<'_, '_, '_> {
     pub(crate) fn read_userinfo(&mut self, id: ClientId, tell: Tell) -> Result<(), RunError> {
         let table = InfoTable::User(id.info_slot());
         self.settle_team(table);
+        self.show_team(id);
         let wanted = self.info_blob(table, b"name").unwrap_or_default();
         let wanted = if is_large(&wanted) { b"" } else { &*wanted };
         let name = self.free_name(id, wanted);
@@ -201,6 +202,16 @@ impl ServerCall<'_, '_, '_> {
         };
         if !team.is_empty() {
             self.set_info(table, b"team", &team);
+        }
+    }
+
+    /// The program's string of a client's team, when it has one, reads the team that it has now.
+    fn show_team(&mut self, id: ClientId) {
+        let team = self.info_text(InfoTable::User(id.info_slot()), b"team");
+        let strings = &mut self.server.builtins.engine_mut().strings;
+        let buffer = StaticBuffer::ClientTeam(id.info_slot());
+        if strings.static_value(buffer).is_some() {
+            strings.set_static(buffer, team);
         }
     }
 
@@ -355,23 +366,6 @@ impl ServerCall<'_, '_, '_> {
             slot.name.clear();
         }
         self.read_userinfo(id, Tell::NoOne)
-    }
-
-    /// `SV_SetInfo_f`: a client sets a key of its own.
-    pub(crate) fn take_key(&mut self, id: ClientId, key: &[u8], value: &[u8]) -> InfoChange {
-        if [key, value].iter().any(|part| part.contains(&b'\\')) {
-            return InfoChange::Same;
-        }
-        self.set_info(InfoTable::User(id.info_slot()), key, value)
-    }
-
-    /// The command `name` of a client of NetQuake's, which sets a key as QuakeWorld's `setinfo`
-    /// does.
-    pub(crate) fn take_name(&mut self, id: ClientId, name: &[u8]) -> Result<(), RunError> {
-        match self.take_key(id, b"name", name) {
-            InfoChange::Changed => self.read_userinfo(id, Tell::Everyone),
-            InfoChange::Same => Ok(()),
-        }
     }
 
     /// The command `color` of a client of NetQuake's, whose second word may be left out.

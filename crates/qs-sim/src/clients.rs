@@ -22,7 +22,7 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
-pub(crate) use self::info::Tell;
+pub(crate) use self::info::{LOOPBACK_ADDRESS, Tell};
 pub(crate) use self::parms::{ClientParms, NUM_SPAWN_PARMS, Stayed};
 pub(crate) use self::slots::Watched;
 pub(crate) use self::userinfo::NameChanges;
@@ -1034,6 +1034,7 @@ impl ServerCall<'_, '_, '_> {
     }
 }
 
+mod commands;
 pub(crate) mod connection;
 mod entering;
 mod info;

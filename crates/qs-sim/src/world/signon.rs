@@ -16,12 +16,13 @@
 //! by the program's `PutClientInServer`, and its first move. QuakeWorld's clients enter by their
 //! own messages, in `quakeworld/userinfo.rs`.
 
+use qc_builtins::info::InfoTable;
 use qc_progs::{Game, Progs};
 use qc_types::Slot;
 use qc_vm::convert::float_to_int;
 
 use super::{World, WorldError};
-use crate::clients::{ClientId, ConnectParms, SlotKind};
+use crate::clients::{ClientId, ConnectParms, LOOPBACK_ADDRESS, SlotKind};
 use crate::spawn::{PlayerClass, ftoi};
 use crate::user_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage};
 
@@ -136,9 +137,7 @@ impl World {
             match self.game() {
                 Game::Hexen2 => {
                     let class = format!("playerclass {}\n", self.class_in_turn(id).number());
-                    self.call(progs)
-                        .client_command(id.edict(), class.as_bytes(), ClientStage::Connecting)
-                        .map_err(WorldError::Frame)?;
+                    self.reply_with(progs, id, class.as_bytes())?;
                 }
                 Game::Quake | Game::QuakeWorld => {}
             }
@@ -161,11 +160,23 @@ impl World {
         }
         replies.push(format!("color {top} {bottom}\n"));
         for text in replies {
-            self.call(progs)
-                .client_command(id.edict(), text.as_bytes(), ClientStage::Connecting)
-                .map_err(WorldError::Frame)?;
+            self.reply_with(progs, id, text.as_bytes())?;
         }
         Ok(())
+    }
+
+    /// The command `text` of client `id`, which is not in the game yet.
+    pub(super) fn reply_with(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        text: &[u8],
+    ) -> Result<(), WorldError> {
+        self.call(progs)
+            .client_command(id.edict(), text, ClientStage::Connecting)
+            .map_err(WorldError::Frame)?;
+        // FTE's program may give the command back.
+        self.do_waiting(progs)
     }
 
     /// The Hexen II class a client other than the first sends in slot `id` (H2-29.2, BOT-10.1):
@@ -225,6 +236,12 @@ impl World {
             };
             carried.map_or(ConnectParms::New, ConnectParms::Carried)
         };
+        if kind == SlotKind::Local
+            && matches!(parms, ConnectParms::New)
+            && self.keeps_out(progs, id)?
+        {
+            return Ok(());
+        }
         let mut call = self.call(progs);
         // NET-2.1: a host that did not settle the world has its baselines made now.
         if call.server.messages.baselines.is_empty() {
@@ -232,6 +249,24 @@ impl World {
         }
         call.connect_client(id, kind, parms)
             .map_err(WorldError::Frame)
+    }
+
+    /// Whether the program keeps out the client that asks for slot `id` of a game without packets
+    /// (FTEBI-38.8). The console says why.
+    fn keeps_out(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<bool, WorldError> {
+        let version = self.server.messages.protocol.version();
+        let info = self.server.builtins.engine().cvars.info();
+        let userinfo = info
+            .table(InfoTable::User(id.info_slot()))
+            .as_bytes()
+            .to_vec();
+        let mut call = self.call(progs);
+        let refusal = call.program_refuses(LOOPBACK_ADDRESS, &userinfo, Some(version));
+        let Some(reason) = refusal.map_err(WorldError::Frame)? else {
+            return Ok(false);
+        };
+        self.print([reason.as_slice(), b"\n"].concat());
+        Ok(true)
     }
 
     /// `Host_Spawn_f` (PHYS-10.1): client `id`'s edict cleared and named, its parms set, then

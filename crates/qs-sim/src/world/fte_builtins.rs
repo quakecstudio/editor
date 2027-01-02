@@ -5,13 +5,17 @@
 //
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/server/pr_cmds.c, PR_ResetBuiltins, ED_Spawned
 
-//! The builtin numbers of a program that FTEQW runs, set as the program loads (FTEBI-1).
+//! The builtin numbers of a program that FTEQW runs, set as the program loads (FTEBI-1), and the
+//! commands that the program leaves for after its functions have run (FTEBI-39).
 
 use qc_edict::EdictNumber;
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use qc_vm::ProgramNumber;
 
-use super::World;
+use super::{World, WorldError};
+use crate::clients::ClientSlot;
+use crate::console::Flow;
+use crate::server::{Sender, Waiting};
 use crate::spawn::{ParseRules, Parser, Token};
 use crate::user_commands::atoi;
 
@@ -63,6 +67,42 @@ impl World {
     pub(super) fn print_engine_text(&mut self) {
         let printed = core::mem::take(&mut self.server.builtins.engine_mut().console);
         self.print(printed);
+    }
+
+    /// Does the commands that the program has given while its functions ran, in order (FTEBI-39.1,
+    /// FTEBI-39.2).
+    pub(super) fn do_waiting(&mut self, progs: &Progs<'_>) -> Result<(), WorldError> {
+        for waiting in core::mem::take(&mut self.server.fte.waiting) {
+            let (Waiting::From(id, _) | Waiting::For(id, _)) = waiting;
+            // A command before it may have sent the client away.
+            let slot = self.server.clients.get(id);
+            if !slot.is_some_and(ClientSlot::is_in_use) {
+                continue;
+            }
+            match waiting {
+                Waiting::From(id, text) => match self.game() {
+                    Game::QuakeWorld => {
+                        self.user_command_from(Sender::Program, progs, id, &text)?;
+                    }
+                    Game::Quake | Game::Hexen2 => {
+                        self.do_client_command(progs, id, &text, Sender::Program)?;
+                    }
+                },
+                Waiting::For(id, text) => {
+                    self.server.fte.reader = Some(id);
+                    let before = self.server.console_out.len();
+                    let flow = self.execute_line(progs, &text);
+                    self.server.fte.reader = None;
+                    match flow {
+                        Flow::Host(command) => self.pending_host = Some(command),
+                        Flow::Next | Flow::Wait => {}
+                    }
+                    let told = self.call(progs).tell_printed(id, before);
+                    told.map_err(WorldError::Frame)?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
