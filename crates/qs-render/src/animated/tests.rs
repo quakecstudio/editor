@@ -193,6 +193,7 @@ fn surfaces_that_are_drawn() {
     assert_eq!(count(None, 0, 64.0), 0);
 }
 
+// spec FTEMDL-16.6: a skin is the material that the file names
 // spec FTEMDL-16.5: the entity's skin is shown, the first without it, and the pictures of a skin
 // follow each other; one that is not there is a checker
 #[test]

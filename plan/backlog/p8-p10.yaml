@@ -1206,6 +1206,8 @@ groups:
           - `crates/qs-sim/src/fteqw/client_program/pictures.rs`
           - `crates/qs-sim/src/fteqw/client_program/text.rs`
 
+          **Materials.** P9-18 reads and draws the materials of models. A picture is drawn with one too. When no script has its name, FTE's own is used: `Shader_Default2D` in `gl/gl_shader.c`, or the game's `default2d`. The branch has it as `Usual::Picture` in `crates/qs-render/src/material.rs`. A statement of `docs/spec/fte-materials.md` says it.
+
           **The spec.** CSM-21, CSM-22 and CSM-32 on the same branch. Check each statement against FTEQW's source at the pinned commit before it lands.
 
           **How it lands.** A difference between engines is an arm of a method on `GameProfile` (L-288), not a second implementation. The running preview host uses this code when the PR merges.
@@ -1250,6 +1252,8 @@ groups:
           - `crates/qs-render/src/painter/batches.rs`
           - `crates/qs-client/src/client/fteqw/program_scene.rs`
           - `crates/qs-client/src/client/fteqw/weapon.rs`
+
+          **Materials.** P9-18 reads and draws the materials of models. A program's polygons and the shell round an entity are drawn with materials too. Without a script FTE uses `Shader_PolygonShader` and `Shader_DefaultSkinShell` of `gl/gl_shader.c`. The branch has them as `Usual::Polygon` and `Usual::Shell` in `crates/qs-render/src/material.rs`.
 
           **The spec.** CSM-17 to CSM-20 on the same branch. The world's key `skyroom` says where the camera of the sky stands (`SV_BadField`), and FTEBI-49.5 gets it here. Check each statement against FTEQW's source at the pinned commit before it lands.
 
@@ -1696,6 +1700,8 @@ groups:
           - ENG-2
         summary: |
           P10-09 loads the maps. This draws them, with their curved patches, their light and their materials.
+
+          P9-18 draws materials on models alone, where a pass of the map's light becomes the light of the corners (FTEMAT-5.4). The surfaces of a map keep that pass. Most scripts of Nuclide are for such surfaces. FTE draws the surfaces of its other maps with materials too, so this issue does both.
         depends:
           - P10-09
         deliverable:
