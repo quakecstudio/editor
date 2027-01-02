@@ -42,8 +42,17 @@ impl Default for Spec<'_> {
     }
 }
 
-/// The slot of each field that the entities have, the value of each global, and what is printed.
-type Fitted = (Vec<(String, u32)>, Vec<u32>, Vec<String>);
+/// What became of an added program.
+struct Fitted {
+    /// The slot of each field that the entities have.
+    fields: Vec<(String, u32)>,
+    /// The value of each global of the program.
+    globals: Vec<u32>,
+    /// What is printed.
+    warnings: Vec<String>,
+    /// Whether the program can run.
+    result: Result<(), NoSuchField>,
+}
 
 impl Spec<'_> {
     fn bytes(&self) -> Vec<u8> {
@@ -81,7 +90,7 @@ impl Spec<'_> {
     }
 
     /// The program added to one that has the fields [`THERE`].
-    fn added(&self) -> Result<Fitted, NoSuchField> {
+    fn added(&self) -> Fitted {
         let there = Spec {
             fields: &THERE,
             ..Spec::default()
@@ -91,26 +100,29 @@ impl Spec<'_> {
         assert_eq!(fields.end(), SLOTS);
         let added = Progs::read(&bytes).unwrap();
         let mut globals: Vec<Slot> = added.globals().iter().collect();
-        fields.fit(&added, &mut globals)?;
+        let result = fields.fit(&added, &mut globals);
         let globals = globals.split_off(FIRST);
         let warnings = fields.take_warnings().into_iter();
-        Ok((
-            fields
+        Fitted {
+            fields: fields
                 .iter()
                 .map(|(name, _, slot)| (String::from_utf8_lossy(name).into_owned(), slot))
                 .collect(),
-            globals.into_iter().map(Slot::bits).collect(),
-            warnings
+            globals: globals.into_iter().map(Slot::bits).collect(),
+            warnings: warnings
                 .map(|line| String::from_utf8(line).unwrap())
                 .collect(),
-        ))
+            result,
+        }
     }
 }
 
-/// The last field named `name` of `fields`, which is the added program's when there are two.
-fn slot(fields: &[(String, u32)], name: &str) -> u32 {
-    let mut named = fields.iter().rev();
-    named.find(|(field, _)| field == name).unwrap().1
+impl Fitted {
+    /// The last field named `name`, which is the added program's when there are two.
+    fn slot(&self, name: &str) -> u32 {
+        let mut named = self.fields.iter().rev();
+        named.find(|(field, _)| field == name).unwrap().1
+    }
 }
 
 // spec FTEVM-24.4: a field is the one of its name that there is, or comes after the last, vectors
@@ -136,12 +148,13 @@ fn fields_are_found_by_name() {
         ],
         ..Spec::default()
     };
-    let (fields, globals, warnings) = spec.added().unwrap();
-    assert_eq!(slot(&fields, "way"), SLOTS);
-    assert_eq!(slot(&fields, "way_z"), SLOTS + 2);
-    assert_eq!(slot(&fields, "mine"), SLOTS + 3);
-    assert_eq!(globals, [SLOTS + 3, SLOTS, 1, 2, 1, 0, 5]);
-    assert_eq!(warnings, [""; 0]);
+    let fitted = spec.added();
+    assert_eq!(fitted.result, Ok(()));
+    assert_eq!(fitted.slot("way"), SLOTS);
+    assert_eq!(fitted.slot("way_z"), SLOTS + 2);
+    assert_eq!(fitted.slot("mine"), SLOTS + 3);
+    assert_eq!(fitted.globals, [SLOTS + 3, SLOTS, 1, 2, 1, 0, 5]);
+    assert_eq!(fitted.warnings, [""; 0]);
 }
 
 // spec FTEVM-24.9: fields that share a number, or a part of a vector, keep sharing it
@@ -156,12 +169,13 @@ fn a_union_stays_one() {
         ],
         ..Spec::default()
     };
-    let (fields, _, _) = spec.added().unwrap();
-    assert_eq!(slot(&fields, "whole"), SLOTS);
+    let fitted = spec.added();
+    assert_eq!(fitted.result, Ok(()));
+    assert_eq!(fitted.slot("whole"), SLOTS);
     for shared in ["whole_z", "part", "also"] {
-        assert_eq!(slot(&fields, shared), SLOTS + 2, "{shared}");
+        assert_eq!(fitted.slot(shared), SLOTS + 2, "{shared}");
     }
-    assert_eq!(slot(&fields, "alone"), SLOTS + 3);
+    assert_eq!(fitted.slot("alone"), SLOTS + 3);
 }
 
 // spec FTEVM-24.9: a field of another type is a new one, but a vector's first part is not, and a
@@ -181,11 +195,13 @@ fn a_field_of_another_type_is_a_new_one() {
         ],
         ..Spec::default()
     };
-    let (fields, globals, warnings) = spec.added().unwrap();
-    assert_eq!(slot(&fields, "health"), SLOTS);
-    assert_eq!(slot(&fields, "message"), SLOTS + 1);
-    assert_eq!(globals, [SLOTS, 2, SLOTS + 1]);
+    let fitted = spec.added();
+    assert_eq!(fitted.result, Ok(()));
+    assert_eq!(fitted.slot("health"), SLOTS);
+    assert_eq!(fitted.slot("message"), SLOTS + 1);
+    assert_eq!(fitted.globals, [SLOTS, 2, SLOTS + 1]);
     let line = "Field type mismatch on \"health\". 2 != 1\n";
+    let warnings = fitted.warnings;
     assert!(!warnings.is_empty());
     assert!(
         warnings.iter().all(|warning| warning == line),
@@ -202,10 +218,10 @@ fn a_global_may_name_no_field() {
         globals: &[("lost", FIELD, 9000)],
         format,
     };
-    let (_, globals, _) = spec(Format::V6).added().unwrap();
-    assert_eq!(globals, [9000]);
+    let fitted = spec(Format::V6).added();
+    assert_eq!((fitted.result, fitted.globals), (Ok(()), vec![9000]));
     for format in [Format::Fte16, Format::Fte32] {
-        let error = spec(format).added().unwrap_err();
+        let error = spec(format).added().result.unwrap_err();
         assert_eq!(
             error.to_string(),
             "Global field var with no matching field \"lost\", from offset 9000"

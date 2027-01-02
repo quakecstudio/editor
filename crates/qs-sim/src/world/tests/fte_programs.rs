@@ -5,11 +5,13 @@
 use std::rc::Rc;
 
 use qc_builtins::system::{Host, MemorySystem, System};
-use qc_progs::{Engine, Progs, ReadOptions};
+use qc_progs::{Def, Engine, Format, Progs, ReadOptions};
+use qc_types::Slot;
+use qs_bsp::BspVersion;
 
 use super::{
     P, Running, World, bsp, compile, compile_for_fteqw, compile_texts, entity, ledge, quake_on,
-    running_from,
+    running_from, running_on,
 };
 use crate::rerelease::BuiltinTable;
 use crate::{LoadOptions, QcValue, SaveError};
@@ -647,4 +649,72 @@ fn a_core_has_every_program() {
     assert!(first.contains("\"t_first\" \"2\"\n"), "{core}");
     assert!(!first.contains("t_held"), "{core}");
     assert!(second.contains("\"t_held\" \"3\"\n"), "{core}");
+}
+
+// spec FTEVM-24.5: a file of the 32-bit layout does not run without the function that it declares
+// `extern`
+#[test]
+fn a_wide_program_needs_its_functions() {
+    let added = addon(
+        "extern void() of_nobody;\n\
+         void() back = { of_nobody(); };\n",
+    );
+    let mut file = Progs::read_with(&added, ReadOptions::UNCHECKED)
+        .unwrap()
+        .to_file();
+    file.format = Format::Fte32;
+    file.layout = None;
+    let added = qc_progs::write(&file).unwrap();
+    let source = "void() ticker = { addprogs(\"more.dat\"); };";
+    let error = failure(source, &[("more.dat", &added)], &[]);
+    assert!(error.contains("of_nobody"), "{error}");
+}
+
+// spec FTEBI-52.6: a map of Half-Life's format has a program of its own, whose `init` runs in place
+// of the first's
+#[test]
+fn a_half_life_map_has_its_own_program() {
+    let added = addon("void(float before) init = { say(\"+of the map\"); };\n");
+    let source = "void(float before) init = { say(\"+first\"); }; void() ticker = {};\n";
+    let with: [(&str, &[u8]); 1] = [("hlbsp.dat", &added)];
+    for (version, files, expected) in [
+        (BspVersion::Valve, &with[..], "of the map"),
+        (BspVersion::Valve, &[], "first"),
+        (BspVersion::Bsp29, &with[..], "first"),
+    ] {
+        let mut map = bsp(&ledge());
+        map.version = version;
+        let run = running_on(
+            map,
+            compile_for_fteqw(&format!("{CALLS}{source}")),
+            &entity("ticker", "0 0 0", ""),
+            owned(files),
+            options(files, &[]),
+        );
+        assert_eq!(said(&run), [expected], "{version:?}");
+    }
+}
+
+// spec FTEVM-24.3: a text outside the program's own strings stays as it is, with a warning
+#[test]
+fn a_text_that_is_not_there_is_told() {
+    let added = addon("string t_text = \"a text\";\n");
+    let mut file = Progs::read_with(&added, ReadOptions::UNCHECKED)
+        .unwrap()
+        .to_file();
+    let named = |def: &&Def| {
+        let name = usize::try_from(def.s_name).unwrap();
+        file.strings[name..].starts_with(b"t_text\0")
+    };
+    let text = file.global_defs.iter().find(named).unwrap().ofs;
+    file.globals[usize::try_from(text).unwrap()] = Slot::from_i32(0x0100_0000);
+    let added = qc_progs::write(&file).unwrap();
+    let run = level(
+        "void() ticker = { say(strcat(\"+\", ftos(addprogs(\"more.dat\")))); };",
+        &[("more.dat", &added)],
+        &[],
+    );
+    assert_eq!(said(&run), ["1"]);
+    let warning = "PR_LoadProgs: invalid string value (1000000 >= ";
+    assert!(console(&run).contains(warning), "{}", console(&run));
 }

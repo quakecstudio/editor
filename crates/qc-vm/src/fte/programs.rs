@@ -95,10 +95,10 @@ impl ProgramNumber {
         usize::from(self.0).checked_sub(1)
     }
 
-    /// Function `index` of this program as the programs name it.
-    pub(super) fn function(self, index: i32) -> i32 {
+    /// This program's own function `function` as all the programs name it.
+    pub(super) fn function(self, function: i32) -> i32 {
         let bits = u32::from(self.0).wrapping_shl(PROGS_SHIFT);
-        (index.cast_unsigned() | bits).cast_signed()
+        (function.cast_unsigned() | bits).cast_signed()
     }
 }
 
